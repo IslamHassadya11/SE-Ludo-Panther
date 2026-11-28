@@ -31,9 +31,9 @@ public final class Assets {
     }
 
     /**
-     * Every text the screens show, in the chosen language (FR-06): English, Hebrew or Arabic. The texts are kept in one
-     * file per language next to this class ({@code texts_en.properties}, {@code texts_he.properties}, ...). A text
-     * missing in a translation falls back to English, so a screen never shows an empty label.
+     * Every text the screens show, in the chosen language (FR-06): English, Hebrew, Arabic or Russian. The texts are
+     * kept in one file per language next to this class ({@code texts_en.properties}, {@code texts_he.properties},
+     * ...). A text missing in a translation falls back to English, so a screen never shows an empty label.
      * <p>Hebrew and Arabic are written right to left: {@link #orientation()} tells the window to mirror its layout. The
      * board itself and the questions written by the admin are not changed.
      * <p>Values are put into a text with {@code {0}}, {@code {1}}, ... (for example a player's name).
@@ -165,6 +165,15 @@ public final class Assets {
         }
 
         /**
+         * @param question a question of the bank
+         * @return the question with its texts in the current language: Hebrew, Arabic or Russian where it is
+         *         translated, otherwise English
+         */
+        public static Question question(Question question) {
+            return question.in(language.code());
+        }
+
+        /**
          * @param topic a question topic
          * @return its name, e.g. "Design patterns"
          */
@@ -241,7 +250,8 @@ public final class Assets {
         public enum Language {
             ENGLISH("en", "English", false),
             HEBREW("he", "עברית", true),
-            ARABIC("ar", "العربية", true);
+            ARABIC("ar", "العربية", true),
+            RUSSIAN("ru", "Русский", false);
 
             private final String code;
             private final String nativeName;
@@ -490,6 +500,15 @@ public final class Assets {
         }
 
         /**
+         * @param answer an answer
+         * @return its line in the action log, for example "Right answer, Rami! Your panther moves forward 2."
+         */
+        public static String answeredForLog(Game.Answer answer) {
+            return get(answer.wasCorrect() ? "log.answeredRight" : "log.answeredWrong", answer.player().name(),
+                    answer.question().steps());
+        }
+
+        /**
          * @param answer the given answer
          * @return the result line (FR-44)
          */
@@ -594,9 +613,13 @@ public final class Assets {
      * <ul>
      *     <li>Sound effects are made by {@link Synth}. They are prepared once in the background when the program starts;
      *         a few copies of each are kept, so the same effect can sound twice at the same time.</li>
-     *     <li>The music is the prototype's own: "Night Panther", a calm theme on the menus, and "Panther Run", a lively
-     *         theme during a match. Both are made by {@link Synth} too, so no recording of anyone else is used. They loop
-     *         without end; the game-over screen has no music, so the fanfare is heard.</li>
+     *     <li>The music is the game's own: "Night Panther", the one default theme of every screen outside a match, and
+     *         one theme for each level during a match: "Panther Run" (Easy), "Panther Prowl" (Medium) and "Panther
+     *         Storm" (Hard). Settings and the Rules opened while playing keep the match's theme. All are made by
+     *         {@link Synth} too, so no recording of anyone else is used. They loop without end; the game-over screen
+     *         is quiet for a moment, so the fanfare is heard, and then the default theme returns.</li>
+     *     <li>A match's theme grows more intense as the game goes on ({@link #setIntensity(int)}): more drums, a
+     *         faster beat and a fuller melody. It changes at the same place in the bar, so the music does not jump.</li>
      *     <li>A computer without a sound device simply stays silent: sound never stops the game.</li>
      * </ul>
      * Only called from the Swing event thread; the preparing happens on one background thread.
@@ -605,8 +628,15 @@ public final class Assets {
 
         /** Loudness of the sound effects, 0–1. */
         private static final double EFFECTS_VOLUME = 0.7;
-        /** The music, made once when it is first needed. */
-        private static final Map<Music, byte[]> SONGS = new ConcurrentHashMap<>();
+        /** The music, made once when it is first needed: one entry per theme and intensity. */
+        private static final Map<String, byte[]> SONGS = new ConcurrentHashMap<>();
+        /** The highest intensity of a match's theme. */
+        public static final int MAX_INTENSITY = 2;
+        /**
+         * How long the game-over screen stays quiet for the winner's fanfare ({@link Effect#WIN}, about 2 seconds)
+         * before the default theme comes back.
+         */
+        public static final int FANFARE_MILLIS = 2500;
         /** Loudness of the music, quieter so the sound effects stay clear. */
         private static final double MUSIC_VOLUME = 0.55;
         /** Copies of each effect that can play at the same time. */
@@ -624,6 +654,8 @@ public final class Assets {
         private static volatile boolean musicOn = true;
         /** The music of the current screen, or {@code null} for silence. */
         private static volatile Music wanted;
+        /** How intense the music of the current screen should be, 0 to {@link #MAX_INTENSITY}. */
+        private static volatile int wantedIntensity;
         /** The music that is playing, or {@code null}. */
         private static Streamer playing;
         /** {@code false} once it is clear that this computer cannot play sound. */
@@ -636,13 +668,29 @@ public final class Assets {
         }
 
         /**
-         * The two themes of the game.
+         * The themes of the game: one for the menus and one for each level.
          */
         public enum Music {
             /** "Night Panther": the calm theme of the menus. */
             MENU,
-            /** "Panther Run": the lively theme of a match. */
-            GAME
+            /** "Panther Run": the lively theme of an Easy match. */
+            EASY,
+            /** "Panther Prowl": the driving theme of a Medium match. */
+            MEDIUM,
+            /** "Panther Storm": the fast, heavy theme of a Hard match. */
+            HARD;
+
+            /**
+             * @param level a game level
+             * @return the theme of that level
+             */
+            public static Music forLevel(Game.Level level) {
+                return switch (level) {
+                    case EASY -> EASY;
+                    case MEDIUM -> MEDIUM;
+                    case HARD -> HARD;
+                };
+            }
         }
 
         /**
@@ -733,8 +781,38 @@ public final class Assets {
          * @param music the theme of this screen, or {@code null} for silence
          */
         public static void playMusic(Music music) {
+            if (music != wanted) {
+                wantedIntensity = 0;
+            }
             wanted = music;
             LOADER.execute(Sound::updateMusic);
+        }
+
+        /**
+         * Makes the music of a match more or less intense; the menu theme always stays calm.
+         *
+         * @param intensity 0 (calm) to {@link #MAX_INTENSITY} (the final stretch); other values are kept in range
+         */
+        public static void setIntensity(int intensity) {
+            int kept = Math.max(0, Math.min(MAX_INTENSITY, intensity));
+            if (kept != wantedIntensity) {
+                wantedIntensity = kept;
+                LOADER.execute(Sound::updateMusic);
+            }
+        }
+
+        /**
+         * @return the music of the current screen, or {@code null} for silence
+         */
+        public static Music currentMusic() {
+            return wanted;
+        }
+
+        /**
+         * @return how intense the music of the current screen is, 0 to {@link #MAX_INTENSITY}
+         */
+        public static int currentIntensity() {
+            return wantedIntensity;
         }
 
         /**
@@ -762,17 +840,6 @@ public final class Assets {
         }
 
         /**
-         * Switches the music on and plays it right now, e.g. from the music button.
-         */
-        public static void startMusicNow() {
-            musicOn = true;
-            if (wanted == null) {
-                wanted = Music.MENU;
-            }
-            LOADER.execute(Sound::updateMusic);
-        }
-
-        /**
          * @return {@code true} if music is on
          */
         public static boolean isMusicOn() {
@@ -784,7 +851,11 @@ public final class Assets {
          */
         private static void updateMusic() {
             Music target = musicOn && available ? wanted : null;
+            int intensity = target == Music.MENU ? 0 : wantedIntensity;
             if (playing != null && playing.music == target && playing.isAlive()) {
+                if (playing.intensity != intensity) {
+                    playing.changeTo(song(target, intensity), intensity);
+                }
                 return;
             }
             if (playing != null) {
@@ -792,10 +863,17 @@ public final class Assets {
                 playing = null;
             }
             if (target != null) {
-                byte[] data = SONGS.computeIfAbsent(target, m -> Synth.toPcmBytes(Synth.renderSong(m), MUSIC_VOLUME));
-                playing = new Streamer(target, data);
+                playing = new Streamer(target, intensity, song(target, intensity));
                 playing.start();
             }
+        }
+
+        /**
+         * The sound data of a theme at an intensity, made the first time it is needed.
+         */
+        private static byte[] song(Music music, int intensity) {
+            return SONGS.computeIfAbsent(music.name() + intensity,
+                    key -> Synth.toPcmBytes(Synth.renderSong(music, intensity), MUSIC_VOLUME));
         }
 
         /**
@@ -825,19 +903,36 @@ public final class Assets {
         private static final class Streamer extends Thread {
 
             private final Music music;
-            private final byte[] data;
+            private byte[] data;
+            /** The intensity being played, or the one that will be played as soon as {@link #next} is taken. */
+            private volatile int intensity;
+            /** The same theme at another intensity, to be played from the same place in the bar. */
+            private volatile byte[] next;
             private volatile boolean running = true;
             private volatile SourceDataLine line;
 
             /**
-             * @param music the theme
-             * @param data  its sound data
+             * @param music     the theme
+             * @param intensity its intensity
+             * @param data      its sound data
              */
-            Streamer(Music music, byte[] data) {
+            Streamer(Music music, int intensity, byte[] data) {
                 super("music");
                 setDaemon(true);
                 this.music = music;
+                this.intensity = intensity;
                 this.data = data;
+            }
+
+            /**
+             * Goes on with the same theme at another intensity, from the same place in the song.
+             *
+             * @param newData   the theme at the new intensity
+             * @param newIntensity the new intensity
+             */
+            void changeTo(byte[] newData, int newIntensity) {
+                intensity = newIntensity;
+                next = newData;
             }
 
             /**
@@ -861,6 +956,14 @@ public final class Assets {
                     out.start();
                     while (running) {
                         for (int at = 0; at < data.length && running; at += 4410) {
+                            byte[] change = next;
+                            if (change != null) {
+                                // The same place in the song: each intensity has the same bars, only at another pace.
+                                double place = (double) at / data.length;
+                                data = change;
+                                next = null;
+                                at = (int) (place * data.length / 4410) * 4410;
+                            }
                             out.write(data, at, Math.min(4410, data.length - at));
                         }
                     }
@@ -910,19 +1013,7 @@ public final class Assets {
                         note(b, 0, 0.05, 1250, 0.5, Wave.SINE, 0.002, 0.03, 40, 0, 0);
                         yield b;
                     }
-                    case DICE -> {
-                        // Small wooden knocks that get quieter, like dice tumbling on a table.
-                        float[] b = buffer(0.7);
-                        Random random = new Random(7);
-                        double t = 0;
-                        for (int i = 0; i < 7; i++) {
-                            double amp = 0.55 * Math.pow(0.82, i);
-                            noise(b, t, 0.025, amp, 120, random);
-                            note(b, t, 0.05, 260 + random.nextInt(220), amp * 0.8, Wave.TRIANGLE, 0.001, 0.02, 60, 0, 0);
-                            t += 0.04 + random.nextDouble() * 0.05;
-                        }
-                        yield b;
-                    }
+                    case DICE -> diceKnocks();
                     case MOVE -> {
                         float[] b = buffer(0.22);
                         note(b, 0, 0.09, 520, 0.45, Wave.TRIANGLE, 0.003, 0.04, 20, 0, 640);
@@ -936,15 +1027,7 @@ public final class Assets {
                         noise(b, 0, 0.12, 0.35, 30, new Random(3));
                         yield b;
                     }
-                    case HOME -> {
-                        float[] b = arpeggio(new int[]{84, 88, 91, 96}, 0.08, 0.45, Wave.SINE, 0.45);
-                        float[] echo = Arrays.copyOf(b, b.length + (int) (0.18 * RATE));
-                        int delay = (int) (0.18 * RATE);
-                        for (int i = 0; i < b.length; i++) {
-                            echo[i + delay] += b[i] * 0.35f;
-                        }
-                        yield echo;
-                    }
+                    case HOME -> homeChime();
                     case RIGHT -> {
                         float[] b = buffer(0.7);
                         note(b, 0, 0.5, frequencyOf(88), 0.45, Wave.SINE, 0.003, 0.3, 5, 0, 0);
@@ -980,20 +1063,53 @@ public final class Assets {
                         note(b, 0, 0.04, 1500, 0.35, Wave.TRIANGLE, 0.001, 0.02, 80, 0, 0);
                         yield b;
                     }
-                    case WIN -> {
-                        // A short fanfare: a rising C major arpeggio, then the full chord.
-                        float[] b = buffer(1.9);
-                        int[] run = {60, 64, 67, 72};
-                        for (int i = 0; i < run.length; i++) {
-                            note(b, i * 0.15, 0.16, frequencyOf(run[i] + 12), 0.35, Wave.SQUARE, 0.004, 0.05, 2, 0, 0);
-                        }
-                        for (int n : new int[]{72, 76, 79, 84}) {
-                            note(b, 0.6, 1.25, frequencyOf(n), 0.22, Wave.TRIANGLE, 0.01, 0.6, 1.2, 0.004, 0);
-                        }
-                        note(b, 0.6, 1.25, frequencyOf(48), 0.3, Wave.TRIANGLE, 0.01, 0.6, 1.2, 0, 0);
-                        yield b;
-                    }
+                    case WIN -> winFanfare();
                 };
+            }
+
+            /**
+             * @return the sound of the dice: small wooden knocks that get quieter, like dice tumbling on a table
+             */
+            private static float[] diceKnocks() {
+                float[] b = buffer(0.7);
+                Random random = new Random(7);
+                double t = 0;
+                for (int i = 0; i < 7; i++) {
+                    double amp = 0.55 * Math.pow(0.82, i);
+                    noise(b, t, 0.025, amp, 120, random);
+                    note(b, t, 0.05, 260 + random.nextInt(220), amp * 0.8, Wave.TRIANGLE, 0.001, 0.02, 60, 0, 0);
+                    t += 0.04 + random.nextDouble() * 0.05;
+                }
+                return b;
+            }
+
+            /**
+             * @return the sound of a panther reaching home: a bright rising chime with a soft echo
+             */
+            private static float[] homeChime() {
+                float[] b = arpeggio(new int[]{84, 88, 91, 96}, 0.08, 0.45, Wave.SINE, 0.45);
+                float[] echo = Arrays.copyOf(b, b.length + (int) (0.18 * RATE));
+                int delay = (int) (0.18 * RATE);
+                for (int i = 0; i < b.length; i++) {
+                    echo[i + delay] += b[i] * 0.35f;
+                }
+                return echo;
+            }
+
+            /**
+             * @return the sound of winning: a short fanfare, a rising C major arpeggio and then the full chord
+             */
+            private static float[] winFanfare() {
+                float[] b = buffer(1.9);
+                int[] run = {60, 64, 67, 72};
+                for (int i = 0; i < run.length; i++) {
+                    note(b, i * 0.15, 0.16, frequencyOf(run[i] + 12), 0.35, Wave.SQUARE, 0.004, 0.05, 2, 0, 0);
+                }
+                for (int n : new int[]{72, 76, 79, 84}) {
+                    note(b, 0.6, 1.25, frequencyOf(n), 0.22, Wave.TRIANGLE, 0.01, 0.6, 1.2, 0.004, 0);
+                }
+                note(b, 0.6, 1.25, frequencyOf(48), 0.3, Wave.TRIANGLE, 0.01, 0.6, 1.2, 0, 0);
+                return b;
             }
 
             /**
@@ -1017,13 +1133,16 @@ public final class Assets {
             private static final int HOLD = 0;
 
             /**
-             * @param music a theme
+             * @param music     a theme
+             * @param intensity 0 (calm) to {@link Sound#MAX_INTENSITY}; the menu theme ignores it
              * @return its samples, between -1 and 1; the end joins the start without a click
              */
-            static float[] renderSong(Sound.Music music) {
+            static float[] renderSong(Sound.Music music, int intensity) {
                 return switch (music) {
                     case MENU -> nightPanther();
-                    case GAME -> pantherRun();
+                    case EASY -> levelTheme(PANTHER_RUN, intensity);
+                    case MEDIUM -> levelTheme(PANTHER_PROWL, intensity);
+                    case HARD -> levelTheme(PANTHER_STORM, intensity);
                 };
             }
 
@@ -1069,23 +1188,76 @@ public final class Assets {
             }
 
             /**
-             * "Panther Run": lively C-major theme for the game screen, 116 beats per minute, 16 bars, with drums, a
-             * pulsing bass, chords and a bouncy melody (an octave lower the second time).
+             * The notes of a level theme: 8 bars that are played twice (the second time the melody is an octave lower).
+             *
+             * @param bpm     beats per minute at the calmest intensity
+             * @param chords  three MIDI notes per bar
+             * @param bass    one MIDI bass note per bar
+             * @param melody  eight eighth notes per bar ({@link #HOLD} and {@link #REST} allowed)
+             * @param kickHz  pitch of the bass drum
              */
-            private static float[] pantherRun() {
-                double bar = 4 * 60.0 / 116;
-                int[][] chords = {{60, 64, 67}, {59, 62, 67}, {60, 64, 69}, {60, 65, 69},
-                        {60, 64, 67}, {59, 62, 67}, {60, 65, 69}, {59, 62, 67}};
-                int[] bass = {36, 43, 45, 41, 36, 43, 41, 43};
-                int[][] melody = {
-                        {72, 76, 79, 76, 84, HOLD, 79, HOLD},
-                        {79, HOLD, 74, 71, 74, HOLD, 79, HOLD},
-                        {81, HOLD, 76, 72, 76, HOLD, 81, 79},
-                        {77, HOLD, 72, 69, 72, 74, 76, 77},
-                        {79, HOLD, 76, HOLD, 72, 76, 79, 84},
-                        {83, HOLD, 79, HOLD, 74, HOLD, 79, 81},
-                        {81, 79, 77, 76, 77, HOLD, 81, HOLD},
-                        {79, HOLD, HOLD, HOLD, 74, HOLD, 71, HOLD}};
+            private record ThemeNotes(double bpm, int[][] chords, int[] bass, int[][] melody, double kickHz) {
+            }
+
+            /** "Panther Run": lively C-major theme of an Easy match, 116 beats per minute. */
+            private static final ThemeNotes PANTHER_RUN = new ThemeNotes(116,
+                    new int[][]{{60, 64, 67}, {59, 62, 67}, {60, 64, 69}, {60, 65, 69},
+                            {60, 64, 67}, {59, 62, 67}, {60, 65, 69}, {59, 62, 67}},
+                    new int[]{36, 43, 45, 41, 36, 43, 41, 43},
+                    new int[][]{
+                            {72, 76, 79, 76, 84, HOLD, 79, HOLD},
+                            {79, HOLD, 74, 71, 74, HOLD, 79, HOLD},
+                            {81, HOLD, 76, 72, 76, HOLD, 81, 79},
+                            {77, HOLD, 72, 69, 72, 74, 76, 77},
+                            {79, HOLD, 76, HOLD, 72, 76, 79, 84},
+                            {83, HOLD, 79, HOLD, 74, HOLD, 79, 81},
+                            {81, 79, 77, 76, 77, HOLD, 81, HOLD},
+                            {79, HOLD, HOLD, HOLD, 74, HOLD, 71, HOLD}}, 120);
+
+            /** "Panther Prowl": driving A-minor theme of a Medium match, 126 beats per minute. */
+            private static final ThemeNotes PANTHER_PROWL = new ThemeNotes(126,
+                    new int[][]{{57, 60, 64}, {53, 57, 60}, {55, 60, 64}, {55, 59, 62},
+                            {57, 60, 64}, {53, 57, 60}, {50, 53, 57}, {52, 56, 59}},
+                    new int[]{45, 41, 48, 43, 45, 41, 38, 40},
+                    new int[][]{
+                            {76, HOLD, 72, 76, 79, HOLD, 76, 72},
+                            {77, HOLD, 76, 74, 72, HOLD, 69, HOLD},
+                            {72, 74, 76, HOLD, 79, 76, 74, 72},
+                            {74, HOLD, 71, HOLD, 67, HOLD, 71, 74},
+                            {76, HOLD, 81, HOLD, 79, 76, 74, 76},
+                            {77, 76, 74, 72, 74, HOLD, 69, HOLD},
+                            {74, HOLD, 77, HOLD, 81, HOLD, 77, 74},
+                            {76, HOLD, 71, HOLD, 68, HOLD, 64, HOLD}}, 110);
+
+            /** "Panther Storm": fast, heavy D-minor theme of a Hard match, 140 beats per minute. */
+            private static final ThemeNotes PANTHER_STORM = new ThemeNotes(140,
+                    new int[][]{{62, 65, 69}, {58, 62, 65}, {60, 64, 67}, {57, 60, 64},
+                            {62, 65, 69}, {58, 62, 65}, {55, 58, 62}, {57, 61, 64}},
+                    new int[]{38, 34, 36, 33, 38, 34, 31, 33},
+                    new int[][]{
+                            {74, HOLD, 77, 74, 81, HOLD, 77, 74},
+                            {77, HOLD, 74, 70, 74, HOLD, 77, HOLD},
+                            {79, HOLD, 76, 72, 76, 79, 84, HOLD},
+                            {81, HOLD, 76, HOLD, 72, HOLD, 76, HOLD},
+                            {86, HOLD, 81, 77, 74, 77, 81, 86},
+                            {82, HOLD, 77, HOLD, 74, HOLD, 70, HOLD},
+                            {79, 82, 86, HOLD, 82, 79, 74, HOLD},
+                            {81, HOLD, HOLD, HOLD, 73, HOLD, 76, HOLD}}, 100);
+
+            /**
+             * A level theme at an intensity, 16 bars with drums, a pulsing bass, chords and a bouncy melody (an octave
+             * lower the second time).
+             * <ul>
+             *     <li>0, calm: a soft kick, quiet hi-hats, no snare.</li>
+             *     <li>1, the match is on: kick, snare and hi-hats on every eighth.</li>
+             *     <li>2, the final stretch: 6% faster, hi-hats on every sixteenth, an extra kick, a crash every four bars
+             *         and the melody doubled an octave higher.</li>
+             * </ul>
+             */
+            private static float[] levelTheme(ThemeNotes theme, int intensity) {
+                int level = Math.max(0, Math.min(Sound.MAX_INTENSITY, intensity));
+                double bpm = theme.bpm() * (level == Sound.MAX_INTENSITY ? 1.06 : 1.0);
+                double bar = 4 * 60.0 / bpm;
                 int bars = 16;
                 float[] b = buffer(bar * bars);
                 double eighth = bar / 8;
@@ -1093,26 +1265,41 @@ public final class Assets {
                 for (int i = 0; i < bars; i++) {
                     int c = i % 8;
                     double start = i * bar;
+                    if (level == Sound.MAX_INTENSITY && i % 4 == 0) {
+                        noise(b, start, 0.6, 0.16, 5, random);
+                    }
                     for (int beat = 0; beat < 4; beat++) {
                         double t = start + beat * bar / 4;
                         if (beat % 2 == 0) {
-                            note(b, t, 0.18, 120, 0.5, Wave.SINE, 0.001, 0.08, 18, 0, 45);
-                        } else {
+                            note(b, t, 0.18, theme.kickHz(), level == 0 ? 0.35 : 0.5, Wave.SINE, 0.001, 0.08, 18, 0, 45);
+                        } else if (level > 0) {
                             noise(b, t, 0.14, 0.22, 28, random);
                             note(b, t, 0.08, 190, 0.15, Wave.TRIANGLE, 0.001, 0.05, 30, 0, 0);
                         }
-                        for (int h = 0; h < 2; h++) {
-                            noise(b, t + h * eighth, 0.03, 0.06, 140, random);
+                        if (level == Sound.MAX_INTENSITY && beat == 3) {
+                            note(b, t + eighth, 0.15, theme.kickHz(), 0.4, Wave.SINE, 0.001, 0.07, 18, 0, 45);
                         }
-                        for (int n : chords[c]) {
+                        int hats = level == 0 ? 1 : level == 1 ? 2 : 4;
+                        for (int h = 0; h < hats; h++) {
+                            noise(b, t + h * bar / 4 / hats, 0.03, level == 0 ? 0.03 : 0.06, 140, random);
+                        }
+                        for (int n : theme.chords()[c]) {
                             note(b, t + eighth, eighth * 0.9, frequencyOf(n), 0.045, Wave.TRIANGLE, 0.004, 0.05, 6, 0, 0);
                         }
                     }
                     for (int k = 0; k < 8; k++) {
-                        int n = bass[c] + (k % 4 == 3 ? 7 : 0);
-                        note(b, start + k * eighth, eighth * 0.85, frequencyOf(n), 0.22, Wave.TRIANGLE, 0.004, 0.04, 3, 0, 0);
+                        if (level == 0 && k % 2 == 1) {
+                            continue;
+                        }
+                        int n = theme.bass()[c] + (k % 4 == 3 ? 7 : 0);
+                        note(b, start + k * eighth, eighth * (level == 0 ? 1.7 : 0.85), frequencyOf(n), 0.22,
+                                Wave.TRIANGLE, 0.004, 0.04, 3, 0, 0);
                     }
-                    melody(b, melody[c], start, eighth, i < 8 ? 0 : -12, 0.12, Wave.SQUARE, 0.004);
+                    int transpose = i < 8 ? 0 : -12;
+                    melody(b, theme.melody()[c], start, eighth, transpose, level == 0 ? 0.1 : 0.12, Wave.SQUARE, 0.004);
+                    if (level == Sound.MAX_INTENSITY) {
+                        melody(b, theme.melody()[c], start, eighth, transpose + 12, 0.05, Wave.SINE, 0.004);
+                    }
                 }
                 return normalize(b, 0.9);
             }
