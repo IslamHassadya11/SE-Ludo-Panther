@@ -44,7 +44,8 @@ public final class MainFrame extends JFrame {
         // Never bigger than the free part of the user's screen, even on a small or highly scaled screen.
         Rectangle usable = Widgets.ScreenFit.usableArea(null);
         setMinimumSize(new Dimension(Math.min(1024, usable.width), Math.min(640, usable.height)));
-        setSize(new Dimension(Math.min(1280, usable.width), Math.min(720, usable.height)));
+        // It opens large enough for the board, the side panel with one-line game actions and the test panel.
+        setSize(new Dimension(Math.min(1440, usable.width), Math.min(900, usable.height)));
         setLocationRelativeTo(null);
     }
 
@@ -54,15 +55,6 @@ public final class MainFrame extends JFrame {
      */
     public void addScreen(String name, JComponent screen) {
         content.add(screen, name);
-    }
-
-    /**
-     * Shows a screen; the old one slides away.
-     *
-     * @param name screen key to display
-     */
-    public void showScreen(String name) {
-        showScreen(name, true);
     }
 
     /**

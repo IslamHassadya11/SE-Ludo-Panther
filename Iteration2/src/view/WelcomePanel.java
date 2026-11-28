@@ -40,7 +40,8 @@ public final class WelcomePanel extends Widgets.Background {
     }
 
     private final Widgets.Button guest = new Widgets.Button(Assets.Texts.get("welcome.guestGo"), Theme.neonCyan(), true);
-    private final Widgets.Button admin = new Widgets.Button(Assets.Texts.get("welcome.adminGo"), new Color(0xFF4FB8), true);
+    private final Widgets.Button admin = new Widgets.Button(Assets.Texts.get("welcome.adminGo"), Theme.Brand.PINK,
+            true);
     private final Widgets.Button exit = new Widgets.Button(Assets.Texts.get("common.exit"), Theme.error(), true);
     private final Widgets.Logo logo = new Widgets.Logo(190);
     private final List<ActionListener> onGuest = new ArrayList<>();
@@ -68,11 +69,11 @@ public final class WelcomePanel extends Widgets.Background {
         cards.setOpaque(false);
         cards.add(new EntryCard(Theme.neonCyan(), null, Assets.Texts.get("welcome.guestTitle"),
                 Assets.Texts.get("welcome.guestText"), guest, onGuest));
-        cards.add(new EntryCard(new Color(0xFF4FB8), "feature_quiz_master", Assets.Texts.get("welcome.adminTitle"),
+        cards.add(new EntryCard(Theme.Brand.PINK, "feature_quiz_master", Assets.Texts.get("welcome.adminTitle"),
                 Assets.Texts.get("welcome.adminText"), admin, onAdmin));
         guest.addActionListener(e -> runAction(onGuest));
         admin.addActionListener(e -> runAction(onAdmin));
-        exit.setGradient(new Color(0xFF4D6D), new Color(0xFF7AA8));
+        exit.setGradient(Theme.Brand.RED, new Color(0xFF7AA8));
         EntryCard exitCard = new EntryCard(Theme.error(), "", Assets.Texts.get("welcome.exitTitle"),
                 Assets.Texts.get("welcome.exitText"), exit, onExit);
         exitCard.minWidth = 600;
@@ -97,7 +98,21 @@ public final class WelcomePanel extends Widgets.Background {
     public void doLayout() {
         // The logo grows with the window (up to its full sharp size) and shrinks on small screens.
         // It also shrinks on low windows (e.g. a laptop at 150% scaling), so Exit always stays on the screen.
-        logo.setLogoSize((int) Math.max(80, Math.min(240, getHeight() * 0.17)));
+        // The height that is really visible (the screen may sit in a scroll pane that is as tall as the screen asks),
+        // so a low window makes the logo smaller instead of scrolling.
+        Container visible = SwingUtilities.getAncestorOfClass(JViewport.class, this);
+        int height = visible != null && visible.getHeight() > 0 ? visible.getHeight() : getHeight();
+        // In a low window the logo gives up more of its room, so the cards and Exit fit.
+        int size = (int) Math.max(64, Math.min(240, height * (height < 760 ? 0.11 : 0.17)));
+        if (size != logo.getPreferredSize().width) {
+            logo.setLogoSize(size);
+            // The column around the logo keeps the sizes it measured last; it must measure the new size now.
+            for (Container part = logo.getParent(); part != null && part != this; part = part.getParent()) {
+                part.invalidate();
+            }
+            // The screen is shorter now: the scroll pane around it measures it again.
+            SwingUtilities.invokeLater(this::revalidate);
+        }
         super.doLayout();
     }
 
@@ -308,7 +323,7 @@ public final class WelcomePanel extends Widgets.Background {
             double cy = getHeight() / 2.0;
             double step = size * 0.74;
             double cx = getWidth() / 2.0;
-            Theme.Panther.paintAvatar(g2, cx - step, cy + size * 0.06, size * 0.92, new Color(0xFF4FB8), 0.25);
+            Theme.Panther.paintAvatar(g2, cx - step, cy + size * 0.06, size * 0.92, Theme.Brand.PINK, 0.25);
             Theme.Panther.paintAvatar(g2, cx + step, cy + size * 0.06, size * 0.92, new Color(0x2EE66B), 0.25);
             Theme.Panther.paintAvatar(g2, cx, cy - size * 0.04, size, new Color(0x3D9BFF), 0.45);
             g2.dispose();

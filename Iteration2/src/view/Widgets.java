@@ -13,7 +13,7 @@ import java.util.Arrays;
 
 /**
  * The screen parts shared by all screens, in one place: buttons ({@link Button},
- * {@link GearButton}), input fields ({@link TextField}, {@link PasswordField}), choices ({@link ChoicePill}), containers
+ * {@link GearButton}), input fields ({@link TextField}, {@link PasswordField}), containers
  * ({@link Background}, {@link Card}, {@link GlowCard}, {@link PageLayout}) and labels ({@link Title}, {@link Logo},
  * {@link PillLabel}). Each part is its own nested class because each one extends a
  * different Swing class (JButton, JTextField, JPanel, ...); this outer class only groups them and is never created.
@@ -223,6 +223,11 @@ public final class Widgets {
         private final int wrapWidth;
         private boolean centered;
         private String text = "";
+        /** {@code true} if the text wraps at the width it is given, so it never makes its box wider. */
+        private boolean flexible;
+
+        /** Width a flexible paragraph asks for; its box gives it the room it really has. */
+        private static final int FLEXIBLE_WIDTH = 120;
 
         /**
          * @param markup the text
@@ -246,6 +251,30 @@ public final class Widgets {
             this.centered = centered;
             repaint();
             return this;
+        }
+
+        /**
+         * Makes the text wrap at the width its box gives it (at most the wrap width), instead of asking for the full
+         * wrap width. A narrow window then gets more lines instead of a box that is too wide, where the other parts
+         * of the box would be squeezed and cut.
+         *
+         * @param flexible {@code true} to wrap at the given width
+         * @return this paragraph
+         */
+        public Paragraph setFlexible(boolean flexible) {
+            this.flexible = flexible;
+            revalidate();
+            return this;
+        }
+
+        @Override
+        public void setBounds(int x, int y, int width, int height) {
+            boolean wider = flexible && width != getWidth();
+            super.setBounds(x, y, width, height);
+            if (wider) {
+                // A new width means a new number of lines: the box measures the height again.
+                SwingUtilities.invokeLater(this::revalidate);
+            }
         }
 
         /**
@@ -283,9 +312,14 @@ public final class Widgets {
                         styled.addAttribute(java.awt.font.TextAttribute.FONT, font.deriveFont(Font.BOLD), from, to);
                     }
                 }
-                if (Assets.Texts.language().isRightToLeft()) {
+                // A line in Hebrew or Arabic reads right to left; a line with no Hebrew or Arabic letter (an English
+                // question in the Hebrew game, say) keeps its left-to-right order, so "?" and "." stay at its end.
+                if (Assets.Texts.language().isRightToLeft() && hasRightToLeftLetter(value)) {
                     styled.addAttribute(java.awt.font.TextAttribute.RUN_DIRECTION,
                             java.awt.font.TextAttribute.RUN_DIRECTION_RTL);
+                } else {
+                    styled.addAttribute(java.awt.font.TextAttribute.RUN_DIRECTION,
+                            java.awt.font.TextAttribute.RUN_DIRECTION_LTR);
                 }
                 lines.add(styled);
             }
@@ -300,6 +334,14 @@ public final class Widgets {
             return text;
         }
 
+        /**
+         * @param value a line of text
+         * @return {@code true} if it has a Hebrew or Arabic letter
+         */
+        static boolean hasRightToLeftLetter(String value) {
+            return value.chars().anyMatch(c -> c >= 0x0590 && c <= 0x08FF || c >= 0xFB1D && c <= 0xFEFC);
+        }
+
         @Override
         public void setFont(Font font) {
             super.setFont(font);
@@ -310,6 +352,12 @@ public final class Widgets {
 
         @Override
         public Dimension getPreferredSize() {
+            if (flexible) {
+                int width = getWidth() > 0 ? Math.min(getWidth(), wrapWidth) : wrapWidth;
+                double[] size = layout(null, width);
+                return new Dimension(Math.min((int) Math.ceil(size[0]) + 2, FLEXIBLE_WIDTH),
+                        (int) Math.ceil(size[1]) + 4);
+            }
             double[] size = layout(null, wrapWidth);
             return new Dimension((int) Math.ceil(size[0]) + 2, (int) Math.ceil(size[1]) + 4);
         }
@@ -372,6 +420,18 @@ public final class Widgets {
      * @return the scroll pane to show instead of the screen
      */
     public static JScrollPane scrollWhenSmall(JComponent screen) {
+        return scrollWhenSmall(screen, false);
+    }
+
+    /**
+     * Like {@link #scrollWhenSmall(JComponent)}; with {@code verticalOnly} the screen always gets the width of the
+     * window (its rows wrap, see {@link WrapLayout}) and only scrolls up and down.
+     *
+     * @param screen       a screen whose content has a natural size
+     * @param verticalOnly {@code true} to never scroll sideways
+     * @return the scroll pane to show instead of the screen
+     */
+    public static JScrollPane scrollWhenSmall(JComponent screen, boolean verticalOnly) {
         final class Holder extends JPanel implements Scrollable {
 
             Holder() {
@@ -396,7 +456,7 @@ public final class Widgets {
 
             @Override
             public boolean getScrollableTracksViewportWidth() {
-                return getParent() == null || getParent().getWidth() >= screen.getPreferredSize().width;
+                return verticalOnly || getParent() == null || getParent().getWidth() >= screen.getPreferredSize().width;
             }
 
             @Override
@@ -405,6 +465,9 @@ public final class Widgets {
             }
         }
         JScrollPane scroll = new JScrollPane(new Holder());
+        if (verticalOnly) {
+            scroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+        }
         scroll.setBorder(BorderFactory.createEmptyBorder());
         scroll.getViewport().setBackground(Theme.background());
         scroll.getVerticalScrollBar().setUnitIncrement(24);
@@ -444,6 +507,20 @@ public final class Widgets {
                     SwingUtilities.invokeLater(() -> keepOnScreen(window));
                 }
             }, AWTEvent.WINDOW_EVENT_MASK | AWTEvent.COMPONENT_EVENT_MASK);
+        }
+
+        /**
+         * The window a pop-up belongs to, so it opens on the same monitor as the game: the component itself if it is a
+         * window (for example the main window), otherwise the window it is in.
+         *
+         * @param component any component, or {@code null}
+         * @return its window, or {@code null}
+         */
+        public static Window windowOf(Component component) {
+            if (component == null) {
+                return null;
+            }
+            return component instanceof Window window ? window : SwingUtilities.getWindowAncestor(component);
         }
 
         /**
@@ -497,7 +574,26 @@ public final class Widgets {
          */
         public static void packAndPlace(Window window, Component parent) {
             window.pack();
-            window.setLocationRelativeTo(parent);
+            placeOver(window, parent);
+        }
+
+        /**
+         * Centers a pop-up over what it belongs to, on that window's monitor (also when the game was moved to a second
+         * monitor), and keeps it on that screen.
+         *
+         * @param window the pop-up
+         * @param parent what it belongs to (or {@code null})
+         */
+        public static void placeOver(Window window, Component parent) {
+            Component over = parent != null ? parent : window.getOwner();
+            if (over != null && over.isShowing()) {
+                window.setLocationRelativeTo(over);
+            } else {
+                // Nothing to center over: the middle of the monitor the program's window is on.
+                Rectangle area = usableArea(window.getOwner());
+                window.setLocation(area.x + (area.width - window.getWidth()) / 2,
+                        area.y + (area.height - window.getHeight()) / 2);
+            }
             keepOnScreen(window);
         }
 
@@ -518,6 +614,74 @@ public final class Widgets {
             scroll.getVerticalScrollBar().setUnitIncrement(24);
             scroll.getHorizontalScrollBar().setUnitIncrement(24);
             return scroll;
+        }
+    }
+
+    /**
+     * A flow layout that tells its container how tall it really is: when the window is too narrow for one row, the
+     * parts go on to a second row and the container grows for it, instead of the second row being cut off.
+     */
+    public static final class WrapLayout extends FlowLayout {
+
+        /**
+         * @param align the alignment of each row ({@link FlowLayout#LEADING}, ...)
+         * @param hgap  space between parts
+         * @param vgap  space between rows
+         */
+        public WrapLayout(int align, int hgap, int vgap) {
+            super(align, hgap, vgap);
+        }
+
+        @Override
+        public Dimension preferredLayoutSize(Container target) {
+            return size(target, true);
+        }
+
+        @Override
+        public Dimension minimumLayoutSize(Container target) {
+            Dimension minimum = size(target, false);
+            minimum.width -= getHgap() + 1;
+            return minimum;
+        }
+
+        /**
+         * The size of all rows at the width the container has now (or very wide before it has one).
+         */
+        private Dimension size(Container target, boolean preferred) {
+            synchronized (target.getTreeLock()) {
+                int targetWidth = target.getWidth();
+                Container parent = target.getParent();
+                if (targetWidth == 0 && parent != null) {
+                    targetWidth = parent.getWidth();
+                }
+                if (targetWidth == 0) {
+                    targetWidth = Integer.MAX_VALUE;
+                }
+                Insets insets = target.getInsets();
+                int maxWidth = targetWidth - insets.left - insets.right - getHgap() * 2;
+                Dimension total = new Dimension(0, 0);
+                int rowWidth = 0;
+                int rowHeight = 0;
+                for (Component part : target.getComponents()) {
+                    if (!part.isVisible()) {
+                        continue;
+                    }
+                    Dimension d = preferred ? part.getPreferredSize() : part.getMinimumSize();
+                    if (rowWidth > 0 && rowWidth + getHgap() + d.width > maxWidth) {
+                        total.width = Math.max(total.width, rowWidth);
+                        total.height += rowHeight + getVgap();
+                        rowWidth = 0;
+                        rowHeight = 0;
+                    }
+                    rowWidth += (rowWidth > 0 ? getHgap() : 0) + d.width;
+                    rowHeight = Math.max(rowHeight, d.height);
+                }
+                total.width = Math.max(total.width, rowWidth);
+                total.height += rowHeight;
+                total.width += insets.left + insets.right + getHgap() * 2;
+                total.height += insets.top + insets.bottom + getVgap() * 2;
+                return total;
+            }
         }
     }
 
@@ -583,7 +747,7 @@ public final class Widgets {
         public static Button backButton() {
             Button back = new Button(Assets.Texts.get("common.back"), Theme.neonPurple(), true);
             // The same comic gradient style as New Game on the main menu.
-            back.setGradient(new Color(0x2CE5FF), new Color(0x8B5CF6));
+            back.setGradient(Theme.Brand.CYAN, Theme.Brand.PURPLE);
             back.setSymbol("back");
             back.setFont(Theme.Fonts.baseFont(19, true));
             back.setBorder(BorderFactory.createEmptyBorder(12, 26, 12, 26));
@@ -646,36 +810,22 @@ public final class Widgets {
             combo.setBackground(Theme.surfaceHighlight());
             combo.setForeground(Theme.text());
             combo.setFocusable(false);
-            combo.setUI(new javax.swing.plaf.basic.BasicComboBoxUI() {
-                @Override
-                protected JButton createArrowButton() {
-                    JButton arrow = new JButton() {
-                        @Override
-                        protected void paintComponent(Graphics g) {
-                            Graphics2D g2 = (Graphics2D) g.create();
-                            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                            g2.setColor(Theme.surfaceHighlight());
-                            g2.fillRect(0, 0, getWidth(), getHeight());
-                            g2.setColor(Theme.gridColor());
-                            g2.drawLine(0, 4, 0, getHeight() - 5);
-                            double cx = getWidth() / 2.0;
-                            double cy = getHeight() / 2.0;
-                            Path2D p = new Path2D.Double();
-                            p.moveTo(cx - 6, cy - 3);
-                            p.lineTo(cx + 6, cy - 3);
-                            p.lineTo(cx, cy + 4);
-                            p.closePath();
-                            g2.setColor(Theme.text());
-                            g2.fill(p);
-                            g2.dispose();
-                        }
-                    };
-                    arrow.setBorder(BorderFactory.createEmptyBorder());
-                    arrow.setPreferredSize(new Dimension(32, 32));
-                    arrow.setFocusable(false);
-                    return arrow;
-                }
-            });
+            combo.setUI(new Keys.DropDownLook(() -> Keys.arrowButton(32, 32, (g2, arrow) -> {
+                // The arrow box has the face of the drop-down, a thin line next to the value and a filled triangle.
+                g2.setColor(Theme.surfaceHighlight());
+                g2.fillRect(0, 0, arrow.getWidth(), arrow.getHeight());
+                g2.setColor(Theme.gridColor());
+                g2.drawLine(0, 4, 0, arrow.getHeight() - 5);
+                double cx = arrow.getWidth() / 2.0;
+                double cy = arrow.getHeight() / 2.0;
+                Path2D p = new Path2D.Double();
+                p.moveTo(cx - 6, cy - 3);
+                p.lineTo(cx + 6, cy - 3);
+                p.lineTo(cx, cy + 4);
+                p.closePath();
+                g2.setColor(Theme.text());
+                g2.fill(p);
+            }), null));
             combo.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(Theme.gridColor(), 2, true),
                     BorderFactory.createEmptyBorder(2, 6, 2, 0)));
             Dimension size = combo.getPreferredSize();
@@ -963,15 +1113,6 @@ public final class Widgets {
         }
 
         /**
-         * @param filled {@code true} for the candy-filled look (e.g. to mark an answer as right or wrong)
-         */
-        public void setFilled(boolean filled) {
-            this.primary = filled;
-            setForeground(filled ? Theme.Comic.textColorOn(accent) : Theme.text());
-            repaint();
-        }
-
-        /**
          * Starts fading the hover glow in (1) or out (0).
          */
         private void animateHover(double target) {
@@ -1008,7 +1149,9 @@ public final class Widgets {
                 extra = Math.max(0, getFontMetrics(comic).stringWidth(upper) - getFontMetrics(getFont())
                         .stringWidth(getText()));
             }
-            return new Dimension(size.width + icon + extra, size.height + (int) Theme.Comic.DROP);
+            // Room so the label is never cut when Windows enlarges the screen (see Theme.textSlack).
+            int slack = Theme.textSlack(getFontMetrics(getFont()), getText()) + extra / 10;
+            return new Dimension(size.width + icon + extra + slack, size.height + (int) Theme.Comic.DROP);
         }
 
         /**
@@ -1085,8 +1228,8 @@ public final class Widgets {
             FontMetrics fm = g2.getFontMetrics();
             double room = getWidth() - 2 * inset - 18 - (iconName == null && symbol == null ? 0
                     : Math.min(h * 0.82, 44) + 8);
-            while (!plain && fm.stringWidth(text) > room && g2.getFont().getSize2D() > 9) {
-                g2.setFont(g2.getFont().deriveFont(g2.getFont().getSize2D() - 1));
+            if (!plain) {
+                g2.setFont(Theme.Fonts.fit(g2, text, g2.getFont(), room, 9));
                 fm = g2.getFontMetrics();
             }
             Color textColor = !enabled ? Theme.textMuted() : accent2 != null ? Color.WHITE
@@ -1096,51 +1239,10 @@ public final class Widgets {
                     - new java.awt.font.TextLayout(text, g2.getFont(), g2.getFontRenderContext()).getBounds().getCenterY();
             double shift = 0;
             if (symbol != null) {
-                double size = Math.min(h * 0.42, 16);
-                double total = size + 8 + fm.stringWidth(text);
-                double left = (getWidth() - total) / 2;
-                double cy = shape.getCenterY();
                 g2.setColor(textColor);
-                if ("back".equals(symbol)) {
-                    // An arrow pointing back: to the left, or to the right in Hebrew and Arabic, where it also
-                    // stands on the right of the word.
-                    boolean rtl = !getComponentOrientation().isLeftToRight();
-                    double ax = rtl ? left + fm.stringWidth(text) + 8 : left;
-                    g2.setStroke(new BasicStroke(3.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-                    double tip = rtl ? ax + size : ax;
-                    double tail = rtl ? ax : ax + size;
-                    double head = size * 0.45 * (rtl ? -1 : 1);
-                    g2.draw(new Line2D.Double(tip, cy, tail, cy));
-                    Path2D arrow = new Path2D.Double();
-                    arrow.moveTo(tip + head, cy - size * 0.45);
-                    arrow.lineTo(tip, cy);
-                    arrow.lineTo(tip + head, cy + size * 0.45);
-                    g2.draw(arrow);
-                    shift = (rtl ? -1 : 1) * (size + 8) / 2;
-                } else if ("play".equals(symbol)) {
-                    Path2D tri = new Path2D.Double();
-                    tri.moveTo(left, cy - size / 2);
-                    tri.lineTo(left + size * 0.9, cy);
-                    tri.lineTo(left, cy + size / 2);
-                    tri.closePath();
-                    g2.fill(tri);
-                } else {
-                    g2.fill(new RoundRectangle2D.Double(left, cy - size * 0.42, size * 0.84, size * 0.84, 3, 3));
-                }
-                if (!"back".equals(symbol)) {
-                    shift = (size + 8) / 2;
-                }
+                shift = paintSymbol(g2, text, fm, Math.min(h * 0.42, 16), shape.getCenterY());
             } else if (iconName != null) {
-                double iconSize = Math.min(h * 0.82, 44);
-                double total = iconSize + 8 + fm.stringWidth(text);
-                double left = (getWidth() - total) / 2;
-                Composite old = g2.getComposite();
-                if (!enabled) {
-                    g2.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, 0.45f));
-                }
-                Theme.drawIcon(g2, iconName, left + iconSize / 2, shape.getCenterY(), iconSize);
-                g2.setComposite(old);
-                shift = (iconSize + 8) / 2;
+                shift = paintIcon(g2, text, fm, Math.min(h * 0.82, 44), shape.getCenterY());
             }
             if (enabled && textColor.equals(Color.WHITE)) {
                 // Comic letters get a soft dark drop shadow so they pop off the color.
@@ -1159,6 +1261,72 @@ public final class Widgets {
                 g2.drawString(text, (float) ((getWidth() - fm.stringWidth(text)) / 2 + shift), (float) textY);
             }
             g2.dispose();
+        }
+
+        /**
+         * Paints the small symbol of the button next to its text, in the color that is set: an arrow that points back,
+         * a triangle for "play", or a square.
+         *
+         * @param g2   where to paint
+         * @param text the text of the button
+         * @param fm   the measures of its font
+         * @param size the size of the symbol
+         * @param cy   the middle line of the button
+         * @return how far the text moves aside to make room for the symbol
+         */
+        private double paintSymbol(Graphics2D g2, String text, FontMetrics fm, double size, double cy) {
+            double total = size + 8 + fm.stringWidth(text);
+            double left = (getWidth() - total) / 2;
+            if ("back".equals(symbol)) {
+                // An arrow pointing back: to the left, or to the right in Hebrew and Arabic, where it also
+                // stands on the right of the word.
+                boolean rtl = !getComponentOrientation().isLeftToRight();
+                double ax = rtl ? left + fm.stringWidth(text) + 8 : left;
+                g2.setStroke(new BasicStroke(3.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                double tip = rtl ? ax + size : ax;
+                double tail = rtl ? ax : ax + size;
+                double head = size * 0.45 * (rtl ? -1 : 1);
+                g2.draw(new Line2D.Double(tip, cy, tail, cy));
+                Path2D arrow = new Path2D.Double();
+                arrow.moveTo(tip + head, cy - size * 0.45);
+                arrow.lineTo(tip, cy);
+                arrow.lineTo(tip + head, cy + size * 0.45);
+                g2.draw(arrow);
+                return (rtl ? -1 : 1) * (size + 8) / 2;
+            }
+            if ("play".equals(symbol)) {
+                Path2D tri = new Path2D.Double();
+                tri.moveTo(left, cy - size / 2);
+                tri.lineTo(left + size * 0.9, cy);
+                tri.lineTo(left, cy + size / 2);
+                tri.closePath();
+                g2.fill(tri);
+            } else {
+                g2.fill(new RoundRectangle2D.Double(left, cy - size * 0.42, size * 0.84, size * 0.84, 3, 3));
+            }
+            return (size + 8) / 2;
+        }
+
+        /**
+         * Paints the icon of the button next to its text; the icon of a button that is switched off is faded.
+         *
+         * @param g2       where to paint
+         * @param text     the text of the button
+         * @param fm       the measures of its font
+         * @param iconSize the size of the icon
+         * @param cy       the middle line of the button
+         * @return how far the text moves aside to make room for the icon
+         */
+        private double paintIcon(Graphics2D g2, String text, FontMetrics fm, double iconSize, double cy) {
+            double total = iconSize + 8 + fm.stringWidth(text);
+            double left = (getWidth() - total) / 2;
+            Composite old = g2.getComposite();
+            if (!isEnabled()) {
+                g2.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, 0.45f));
+            }
+            Theme.drawIcon(g2, iconName, left + iconSize / 2, cy, iconSize);
+            g2.setComposite(old);
+            return (iconSize + 8) / 2;
         }
     }
 
@@ -1261,7 +1429,10 @@ public final class Widgets {
                 g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
                 g2.setFont(field.getFont());
                 g2.setColor(Theme.textMuted());
-                g2.drawString(placeholder, field.getInsets().left,
+                // The hint starts where reading starts: on the left, or on the right in Hebrew and Arabic.
+                int x = field.getComponentOrientation().isLeftToRight() ? field.getInsets().left
+                        : field.getWidth() - field.getInsets().right - g2.getFontMetrics().stringWidth(placeholder);
+                g2.drawString(placeholder, x,
                         (field.getHeight() + g2.getFontMetrics().getAscent() - g2.getFontMetrics().getDescent()) / 2);
             }
             g2.dispose();
@@ -1327,7 +1498,7 @@ public final class Widgets {
     public static final class Title extends JComponent {
 
         private String text;
-        private final float size;
+        private float size;
 
         /**
          * @param text title text
@@ -1337,6 +1508,19 @@ public final class Widgets {
             this.text = text;
             this.size = size;
             setOpaque(false);
+        }
+
+        /**
+         * Changes the size of the title, for example to make a screen fit a smaller window.
+         *
+         * @param newSize font size in points
+         */
+        public void setTitleSize(float newSize) {
+            if (newSize != size) {
+                size = newSize;
+                revalidate();
+                repaint();
+            }
         }
 
         /**
@@ -1418,72 +1602,6 @@ public final class Widgets {
     }
 
     /**
-     * Pill-shaped toggle used for choices (player count, level, colors). A color chip shows a color dot next to the
-     * color's name, so color is never the only cue (NFR-05).
-     */
-    public static final class ChoicePill extends JToggleButton {
-
-        private final Color accent;
-        private final Color dot;
-
-        /**
-         * @param text   label
-         * @param accent highlight color when selected
-         * @param dot    optional color dot shown before the label, or {@code null}
-         */
-        public ChoicePill(String text, Color accent, Color dot) {
-            super(text);
-            this.accent = accent;
-            this.dot = dot;
-            setFont(Theme.Fonts.BOLD);
-            setContentAreaFilled(false);
-            setBorderPainted(false);
-            setFocusPainted(false);
-            setOpaque(false);
-            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-            int left = dot == null ? 18 : 34;
-            setBorder(BorderFactory.createEmptyBorder(9, left, 10, 18));
-            addActionListener(e -> Assets.Sound.play(Assets.Sound.Effect.CLICK));
-        }
-
-        @Override
-        protected void paintComponent(Graphics g) {
-            Graphics2D g2 = (Graphics2D) g.create();
-            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-            boolean on = isSelected();
-            boolean enabled = isEnabled();
-            double h = getHeight() - 6 - 3;
-            RoundRectangle2D pill = new RoundRectangle2D.Double(3, 3, getWidth() - 6, h, h, h);
-            // Neon chip: the chosen one glows filled, the others are outlined in the accent color.
-            Theme.Comic.paintButton(g2, pill, accent, on, enabled, enabled && getModel().isRollover() ? 1 : 0, false);
-            if (dot != null) {
-                double r = 7;
-                double cx = 18;
-                double cy = 3 + h / 2;
-                if (on) {
-                    Theme.Glow.paintHalo(g2, cx, cy, r * 2.4, dot, 0.9);
-                }
-                g2.setColor(enabled ? dot : Theme.mix(dot, Theme.surface(), 0.35));
-                g2.fill(new Ellipse2D.Double(cx - r, cy - r, 2 * r, 2 * r));
-            }
-            g2.setFont(getFont());
-            FontMetrics fm = g2.getFontMetrics();
-            g2.setColor(!enabled ? Theme.textMuted() : on ? Theme.Comic.textColorOn(accent) : Theme.text());
-            // Centered on the letters really drawn, so tall Hebrew and Arabic letters are never cut.
-            String text = getText();
-            double y = 3 + h / 2;
-            if (!text.isEmpty()) {
-                y -= new java.awt.font.TextLayout(text, getFont(), g2.getFontRenderContext()).getBounds().getCenterY();
-            }
-            int x = getComponentOrientation().isLeftToRight() || dot != null ? getInsets().left
-                    : getWidth() - getInsets().right - fm.stringWidth(text);
-            g2.drawString(text, x, (float) y);
-            g2.dispose();
-        }
-    }
-
-    /**
      * A colorful card (admin login, main menu): a blue-purple-pink glow band at the top, soft color clouds and a frame
      * that glows from cyan through purple to pink, like the Panther Ludo logo.
      */
@@ -1511,9 +1629,9 @@ public final class Widgets {
             int h = getHeight();
             java.awt.geom.RoundRectangle2D card = new java.awt.geom.RoundRectangle2D.Double(6, 6, w - 12, h - 12,
                     30, 30);
-            Color cyan = new Color(0x2CE5FF);
-            Color purple = new Color(0x8B5CF6);
-            Color pink = new Color(0xFF4FB8);
+            Color cyan = Theme.Brand.CYAN;
+            Color purple = Theme.Brand.PURPLE;
+            Color pink = Theme.Brand.PINK;
             g2.setColor(light ? new Color(255, 255, 255, 235) : new Color(16, 18, 46, 235));
             g2.fill(card);
             Shape clip = g2.getClip();
@@ -1598,8 +1716,10 @@ public final class Widgets {
             this.accent = from;
             this.accent2 = to;
             setForeground(Color.WHITE);
-            // The same comic letters as the main buttons.
-            setFont(Theme.Fonts.comicFont(17f, getText()));
+            // The same comic letters as the main buttons, a little spaced out so they do not look squeezed.
+            Font comic = Theme.Fonts.comicFont(19f, getText());
+            setFont(comic.deriveFont(java.util.Map.of(java.awt.font.TextAttribute.TRACKING, 0.04f)));
+            setBorder(BorderFactory.createEmptyBorder(8, 18, 8, 18));
             repaint();
         }
 
@@ -1620,8 +1740,22 @@ public final class Widgets {
                 g2.setColor(new Color(255, 255, 255, 170));
                 g2.setStroke(new BasicStroke(1.4f));
                 g2.draw(pill);
+                // White comic letters with a dark ink outline, like the main buttons.
+                String shown = getText() == null ? "" : getText();
+                if (!shown.isEmpty()) {
+                    g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+                    java.awt.font.TextLayout layout = new java.awt.font.TextLayout(shown, getFont(),
+                            g2.getFontRenderContext());
+                    float tx = (float) ((getWidth() - layout.getAdvance()) / 2);
+                    float ty = (float) (2 + (h + layout.getAscent() - layout.getDescent()) / 2);
+                    Shape outline = layout.getOutline(java.awt.geom.AffineTransform.getTranslateInstance(tx, ty));
+                    g2.setColor(Theme.Comic.inkColor());
+                    g2.setStroke(new BasicStroke(3f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                    g2.draw(outline);
+                    g2.setColor(getForeground());
+                    g2.fill(outline);
+                }
                 g2.dispose();
-                super.paintComponent(g);
                 return;
             }
             // A bubbly pastel pill with an ink outline.
