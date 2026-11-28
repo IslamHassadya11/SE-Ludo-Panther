@@ -24,7 +24,9 @@ import java.util.random.RandomGenerator;
  *     <li>keeps a notice in the middle of the board for a few seconds, or until it is clicked, then lets the game
  *         continue (FR-29, TD-10);</li>
  *     <li>pauses the timer while the Rules, question or surprise window is open (FR-30, FR-42);</li>
- *     <li>opens the game-over screen once the last move has finished animating (FR-55).</li>
+ *     <li>opens the game-over screen once the last move has finished animating (FR-55);</li>
+ *     <li>plays the theme of the level and makes it more intense as panthers reach home;</li>
+ *     <li>shows the admin's test panel next to a test game ({@link TestModeController}, NFR-30).</li>
  * </ul>
  * The controller listens to the model ({@link Game.Listener}) to know when to start or stop these timers. Windows are
  * opened only after the model call that asked for them has returned, so a window never runs inside a model method.
@@ -41,6 +43,10 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
 
 
     private static GameController uniqueInstance;
+
+    /** The controllers this one works with; handed over by {@link #connect}. */
+    private AppController app;
+    private TestModeController testMode;
 
     private Game game;
     private int gameId;
@@ -64,6 +70,8 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
     private boolean autoPlaying;
     /** Plays the only possible move after a short pause. */
     private Timer autoMoveTimer;
+    /** {@code true} while the admin paused the countdown on the test panel (NFR-30). */
+    private boolean testPaused;
 
     /**
      * Use {@link #instance()}.
@@ -79,6 +87,18 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
             uniqueInstance = new GameController();
         }
         return uniqueInstance;
+    }
+
+    /**
+     * Hands this controller the controllers it works with. Called once by the application controller when it is
+     * built.
+     *
+     * @param app      the application controller
+     * @param testMode the controller of the admin's test mode
+     */
+    void connect(AppController app, TestModeController testMode) {
+        this.app = app;
+        this.testMode = testMode;
     }
 
     /**
@@ -104,6 +124,7 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
     private void showMatch() {
         turnTimer = Game.TurnTimer.standard();
         paused = false;
+        testPaused = false;
         autoPlaying = false;
         matchRunning = true;
         panel.setTimerEnabled(timerEnabled);
@@ -113,6 +134,8 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
         updateTimerDisplay();
         lastTickMillis = System.nanoTime();
         ticker.start();
+        Assets.Sound.setIntensity(game.tension());
+        testMode.attach(panel, game);
     }
 
     /**
@@ -167,6 +190,14 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
             game.removeListener(this);
             panel.unbind();
         }
+        testMode.detach();
+    }
+
+    /**
+     * @return the match on screen, or {@code null}
+     */
+    Game currentGame() {
+        return matchRunning ? game : null;
     }
 
     /**
@@ -247,7 +278,7 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
     @Override
     public void rulesRequested() {
         if (!matchRunning) {
-            AppController.instance().showGameRules();
+            app.showGameRules();
             return;
         }
         paused = true;
@@ -265,7 +296,7 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
      */
     @Override
     public void quitRequested() {
-        AppController.instance().quitGameRequested();
+        app.quitGameRequested();
     }
 
     /**
@@ -276,13 +307,10 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
         long now = System.nanoTime();
         long elapsed = (now - lastTickMillis) / 1_000_000;
         lastTickMillis = now;
-        if (!matchRunning || !timerEnabled || autoPlaying || game.isOver() || paused) {
+        if (!matchRunning || !timerEnabled || autoPlaying || game.isOver() || paused || testPaused) {
             return;
         }
-        Game.Phase phase = game.phase();
-        boolean playerMustAct = phase == Game.Phase.AWAITING_ROLL || phase == Game.Phase.CHOOSING_VICTIM
-                || phase == Game.Phase.AWAITING_MOVE && !hasOnlyMove();
-        if (!playerMustAct || panel.isBusy()) {
+        if (!playerMustAct()) {
             return;
         }
         boolean wasWarning = turnTimer.isWarning();
@@ -292,14 +320,111 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
         }
         updateTimerDisplay();
         if (turnTimer.isExpired()) {
-            // TD-15: the time is out, so the computer plays the rest of this turn only.
-            autoPlaying = true;
-            turnTimer.reset();
-            panel.setComputerPlaying(true);
-            updateTimerDisplay();
-            panel.showAutoPlay(game.currentPlayer());
-            scheduleAutoPlay();
+            timeRunOut();
         }
+    }
+
+    /**
+     * @return {@code true} if the current player has to do something now (roll, choose a move or a victim) and no
+     *         animation or window is in the way
+     */
+    private boolean playerMustAct() {
+        Game.Phase phase = game.phase();
+        boolean mustAct = phase == Game.Phase.AWAITING_ROLL || phase == Game.Phase.CHOOSING_VICTIM
+                || phase == Game.Phase.AWAITING_MOVE && !hasOnlyMove();
+        return mustAct && !panel.isBusy();
+    }
+
+    /**
+     * TD-15: the time is out, so the computer plays the rest of this turn only.
+     */
+    private void timeRunOut() {
+        autoPlaying = true;
+        turnTimer.reset();
+        panel.setComputerPlaying(true);
+        updateTimerDisplay();
+        panel.showAutoPlay(game.currentPlayer());
+        scheduleAutoPlay();
+    }
+
+    // ------------------------------------------------------------------ the timer controls of the test panel (NFR-30)
+
+    /**
+     * Switches the turn timer of the running test game on or off.
+     *
+     * @param on {@code true} for on
+     */
+    void setTestTimerOn(boolean on) {
+        timerEnabled = on;
+        turnTimer.reset();
+        lastTickMillis = System.nanoTime();
+        panel.setTimerEnabled(on);
+        updateTimerDisplay();
+    }
+
+    /**
+     * Sets the length of every turn of the running test game.
+     *
+     * @param seconds seconds per turn
+     */
+    void setTestTurnSeconds(int seconds) {
+        turnTimer.setLimitSeconds(seconds);
+        updateTimerDisplay();
+    }
+
+    /**
+     * Sets the time left in the current turn.
+     *
+     * @param seconds seconds left
+     */
+    void setTestSecondsLeft(int seconds) {
+        turnTimer.setRemainingSeconds(seconds);
+        updateTimerDisplay();
+    }
+
+    /**
+     * Stops or continues the countdown.
+     *
+     * @param pause {@code true} to stop it
+     */
+    void setTestPaused(boolean pause) {
+        testPaused = pause;
+        lastTickMillis = System.nanoTime();
+        updateTimerDisplay();
+    }
+
+    /**
+     * Ends the time of the current turn now, so the computer plays it.
+     *
+     * @throws IllegalStateException if the player has nothing to do now (a question, a surprise or an animation is
+     *                               on), or the computer already plays this turn
+     */
+    void testTimeOutNow() {
+        if (!matchRunning || game.isOver() || autoPlaying || !playerMustAct()) {
+            throw new IllegalStateException("The player has nothing to do now");
+        }
+        timeRunOut();
+    }
+
+    /**
+     * @return {@code true} if the turn timer is on
+     */
+    boolean isTimerOn() {
+        return timerEnabled;
+    }
+
+    /**
+     * @return {@code true} if the admin paused the countdown on the test panel
+     */
+    boolean isTestPaused() {
+        return testPaused;
+    }
+
+    /**
+     * @return the countdown of the current turn
+     */
+    Game.TurnTimer turnTimer() {
+        return turnTimer;
     }
 
     /**
@@ -307,6 +432,7 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
      */
     private void updateTimerDisplay() {
         panel.showTurnTimer(turnTimer);
+        testMode.timerChanged(turnTimer, timerEnabled, testPaused);
     }
 
     /**
@@ -346,9 +472,13 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
         return game.phase() == Game.Phase.AWAITING_MOVE && game.legalMoves().size() == 1;
     }
 
+    /**
+     * A move ends the automatic move that was waiting, and the music grows more intense as panthers reach home.
+     */
     @Override
     public void pieceMoved(Move.Result result) {
         stopTimer(autoMoveTimer);
+        Assets.Sound.setIntensity(game.tension());
     }
 
     /**
@@ -509,7 +639,7 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
         updateTimerDisplay();
         panel.runWhenIdle(() -> {
             if (matchRunning) {
-                AppController.instance().matchFinished(game, gameId);
+                app.matchFinished(game, gameId);
             }
         });
     }
