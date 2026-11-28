@@ -98,7 +98,9 @@ public final class Game {
     /** {@code true} if a player quit the match before it was decided ({@link #quit()}). */
     private boolean quitEarly;
     /** What every player did during the match, for the scoreboard and the game-over screen. */
-    private final Stats stats;
+    private final GameStats stats;
+    /** The admin's controls of a test game (NFR-30), or {@code null} in a normal game. */
+    private TestControls testControls;
 
     /**
      * Creates an Easy match (no question or surprise squares) and starts its clock (FR-54).
@@ -157,10 +159,76 @@ public final class Game {
         }
         ordered.sort(Comparator.comparing(Player::seat));
         this.players = Collections.unmodifiableList(ordered);
-        this.stats = new Stats(players);
+        this.stats = new GameStats(players);
+        // The statistics are the first observer, so they are up to date before any screen hears about an event.
+        listeners.add(stats);
         this.firstPlayerIndex = rng.nextInt(players.size());
         this.currentIndex = firstPlayerIndex;
         this.startedAt = clock.instant();
+    }
+
+    /**
+     * Creates a test game for the admin's test mode (NFR-30). It plays by the same rules as a normal game, but the
+     * admin can also use its {@link #testControls()}: choose the next roll, put a panther on a square, ask a question,
+     * draw a surprise or end the game. A test game is never saved to the game history.
+     *
+     * @param level     level of the match
+     * @param board     the board for this match
+     * @param setups    player names and colors
+     * @param dice      dice rules of the level
+     * @param bonusDice step die + UltraBoost die of the extra-roll surprise
+     * @param questions where question squares take their questions from
+     * @param surprises draws the event of a surprise square
+     * @param rng       random source used only to pick the first player
+     * @param clock     clock used to measure the game duration
+     * @return the test game
+     * @throws IllegalArgumentException if a name or color is invalid
+     */
+    public static Game testGame(Level level, Board board, List<Player.Setup> setups, Dice dice, Dice bonusDice,
+                                Question.Source questions, Supplier<Surprise> surprises, RandomGenerator rng,
+                                Clock clock) {
+        Deque<Dice.Roll> chosenRolls = new ArrayDeque<>();
+        Game game = new Game(level, board, setups, new ChosenDice(dice, chosenRolls),
+                new ChosenDice(bonusDice, chosenRolls), questions, surprises, rng, clock);
+        game.testControls = game.new TestControls(chosenRolls);
+        return game;
+    }
+
+    /**
+     * @return {@code true} for a test game of the admin's test mode, which is never saved to the history
+     */
+    public boolean isTestGame() {
+        return testControls != null;
+    }
+
+    /**
+     * @return the admin's controls of this test game
+     * @throws IllegalStateException in a normal game: nobody can change a normal game by hand (NFR-30)
+     */
+    public TestControls testControls() {
+        if (testControls == null) {
+            throw new IllegalStateException("Only a test game has test controls");
+        }
+        return testControls;
+    }
+
+    /**
+     * How close the match is to its end, for the music, which grows more intense as the game goes on: 0 while no
+     * player has brought a panther home, 1 once someone has, and 2 once someone has three home.
+     *
+     * @return 0, 1 or 2
+     */
+    public int tension() {
+        int most = 0;
+        for (Player player : players) {
+            int home = (int) player.pieces().stream().filter(Piece::isFinished).count();
+            if (!player.hasFinishedAll()) {
+                most = Math.max(most, home);
+            } else {
+                most = Math.max(most, Player.PIECES_PER_PLAYER - 1);
+            }
+        }
+        return most >= Player.PIECES_PER_PLAYER - 1 ? 2 : most >= 1 ? 1 : 0;
     }
 
     /**
@@ -205,9 +273,6 @@ public final class Game {
             regularRollOwed = false;
         }
         Dice.Roll roll = (bonus ? bonusDice : dice).roll();
-        if (roll.isSix()) {
-            stats.recordSix(player);
-        }
         lastRoll = roll;
         lastRollWasBonus = bonus;
         int sixes;
@@ -293,7 +358,6 @@ public final class Game {
             throw new IllegalArgumentException("No answer " + choice);
         }
         lastAnswer = new Answer(currentPlayer(), question, choice, choice == question.correctIndex());
-        stats.recordAnswer(lastAnswer.player(), lastAnswer.wasCorrect());
         phase = Phase.SHOWING_ANSWER;
         Answer given = lastAnswer;
         listeners.forEach(l -> l.questionAnswered(given));
@@ -458,10 +522,6 @@ public final class Game {
         Piece piece = move.piece();
         Player owner = piece.owner();
         List<Piece> captured = List.of();
-        if (move.kind() == Move.Kind.FULL || move.kind() == Move.Kind.STOP_BEFORE_BLOCK
-                || move.kind() == Move.Kind.QUESTION_FORWARD) {
-            stats.recordSquaresWalked(owner, move.to() - move.from());
-        }
         if (move.to() == Piece.IN_CASTLE) {
             piece.sendToCastle();
         } else {
@@ -469,7 +529,6 @@ public final class Game {
             if (move.changesPosition()) {
                 captured = List.copyOf(Move.capturedBy(piece, players));
                 captured.forEach(Piece::sendToCastle);
-                captured.forEach(victim -> stats.recordCapture(owner, victim.owner()));
             }
         }
         boolean pieceFinished = move.changesPosition() && piece.isFinished();
@@ -501,9 +560,22 @@ public final class Game {
      * @param level difficulty of the question
      */
     void askQuestion(Piece piece, Level level) {
+        askQuestion(piece, level, null);
+    }
+
+    /**
+     * Asks the current player a question of a difficulty and, in the admin's test mode, of a chosen topic.
+     *
+     * @param piece the piece the question is about
+     * @param level difficulty of the question
+     * @param topic the topic, or {@code null} for any topic
+     * @throws java.util.NoSuchElementException if there is no such question; the game then stays as it was
+     */
+    private void askQuestion(Piece piece, Level level, Question.Topic topic) {
+        Question next = questions.next(level, topic);
         Player player = currentPlayer();
         effectPiece = piece;
-        question = questions.next(level);
+        question = next;
         phase = Phase.AWAITING_ANSWER;
         Question asked = question;
         listeners.forEach(l -> l.questionAsked(player, asked));
@@ -515,9 +587,17 @@ public final class Game {
      * @param piece the piece on the surprise square
      */
     void drawSurprise(Piece piece) {
+        showSurprise(piece, surprises.get());
+    }
+
+    /**
+     * Shows a surprise before it is applied (FR-46, FR-47).
+     *
+     * @param piece the piece on the surprise square
+     * @param drawn the surprise
+     */
+    private void showSurprise(Piece piece, Surprise drawn) {
         Player player = currentPlayer();
-        Surprise drawn = surprises.get();
-        stats.recordSurprise(player);
         List<Piece> victims = drawn == Surprise.OPPONENT_BACK
                 ? List.copyOf(Move.piecesThatCanGoBack(player, players)) : List.of();
         surprise = new SurpriseEvent(player, piece, drawn, victims);
@@ -649,7 +729,7 @@ public final class Game {
     /**
      * @return what every player did so far (captures, sixes, questions, ...)
      */
-    public Stats stats() {
+    public GameStats stats() {
         return stats;
     }
 
@@ -755,6 +835,14 @@ public final class Game {
      */
     public boolean nextRollIsBonus() {
         return phase == Phase.AWAITING_ROLL && bonusRollsOwed > 0;
+    }
+
+    /**
+     * @return how many faces the multiplier die of the next roll has: those of the level's die (0 on Easy), or of the
+     *         UltraBoost die for a surprise extra roll (FR-53)
+     */
+    public int nextRollMultiplierFaces() {
+        return nextRollIsBonus() ? Dice.ULTRA_BOOST_FACES : level.multiplierDieFaces();
     }
 
     /**
@@ -907,11 +995,12 @@ public final class Game {
      * of its board (squares, stars, question and surprise squares) and of its dice.
      */
     public enum Level {
-        EASY("Easy", 52, 4, 4, 0, 0, 4, 0, ""),
-        MEDIUM("Medium", 116, 8, 8, 2, 2, 4, 3, "Boost"),
-        HARD("Hard", 188, 12, 12, 3, 3, 4, Dice.ULTRA_BOOST_FACES, "UltraBoost");
+        EASY("Easy", 1, 52, 4, 4, 0, 0, 4, 0, "", 1),
+        MEDIUM("Medium", 2, 116, 8, 8, 2, 2, 4, 3, "Boost", 2),
+        HARD("Hard", 3, 188, 12, 12, 3, 3, 4, Dice.ULTRA_BOOST_FACES, Dice.ULTRA_BOOST_NAME, 3);
 
         private final String displayName;
+        private final int sharedTracks;
         private final int sharedTrackSquares;
         private final int protectionSquares;
         private final int arrowSquares;
@@ -920,9 +1009,11 @@ public final class Game {
         private final int startSquares;
         private final int multiplierDieFaces;
         private final String multiplierDieName;
+        private final int answerSteps;
 
         /**
          * @param displayName                  human-readable level name
+         * @param sharedTracks                 number of shared tracks, one inside the other
          * @param sharedTrackSquares           number of shared-track squares (home lanes excluded)
          * @param protectionSquares            number of star (protection) squares
          * @param arrowSquares                 number of fixed arrow squares
@@ -931,11 +1022,13 @@ public final class Game {
          * @param startSquares                 number of fixed start squares
          * @param multiplierDieFaces           faces of the multiplier die, or 0 when the level uses the step die only
          * @param multiplierDieName            display name of the multiplier die, or empty when there is none
+         * @param answerSteps                  steps a question of this difficulty moves a piece (FR-43)
          */
-        Level(String displayName, int sharedTrackSquares, int protectionSquares, int arrowSquares,
+        Level(String displayName, int sharedTracks, int sharedTrackSquares, int protectionSquares, int arrowSquares,
               int questionSquaresPerDifficulty, int surpriseSquares, int startSquares, int multiplierDieFaces,
-              String multiplierDieName) {
+              String multiplierDieName, int answerSteps) {
             this.displayName = displayName;
+            this.sharedTracks = sharedTracks;
             this.sharedTrackSquares = sharedTrackSquares;
             this.protectionSquares = protectionSquares;
             this.arrowSquares = arrowSquares;
@@ -944,6 +1037,7 @@ public final class Game {
             this.startSquares = startSquares;
             this.multiplierDieFaces = multiplierDieFaces;
             this.multiplierDieName = multiplierDieName;
+            this.answerSteps = answerSteps;
         }
 
         /**
@@ -951,6 +1045,13 @@ public final class Game {
          */
         public String displayName() {
             return displayName;
+        }
+
+        /**
+         * @return number of shared tracks, one inside the other: 1 on Easy, 2 on Medium, 3 on Hard
+         */
+        public int sharedTracks() {
+            return sharedTracks;
         }
 
         /**
@@ -1017,6 +1118,14 @@ public final class Game {
         }
 
         /**
+         * @return how many steps a question of this difficulty moves a piece: forward for a right answer, back for
+         *         a wrong one (FR-43)
+         */
+        public int answerSteps() {
+            return answerSteps;
+        }
+
+        /**
          * @return {@code true} if this level rolls a Boost/UltraBoost die in addition to the step die
          */
         public boolean hasMultiplierDie() {
@@ -1026,152 +1135,6 @@ public final class Game {
         @Override
         public String toString() {
             return displayName;
-        }
-    }
-
-    /**
-     * What every player did during a match: captures (and of whom), times captured, sixes, squares walked, questions
-     * answered right and wrong, and surprises drawn. The {@link Game} updates it as the match runs; the game screen shows
-     * the captures live and the game-over screen shows the whole table and "who ate who". Read-only for everyone else.
-     */
-    public static final class Stats {
-
-        private final Map<Player, int[]> counters = new HashMap<>();
-        /** eaten.get(eater).get(victim) = how often the eater captured a panther of the victim. */
-        private final Map<Player, Map<Player, Integer>> eaten = new HashMap<>();
-
-        /** The counters kept for every player, in the order of the {@code int[]}. */
-        private enum Counter {
-            CAPTURES, CAPTURED, SIXES, SQUARES, RIGHT, WRONG, SURPRISES
-        }
-
-        /**
-         * @param players the players of the match
-         */
-        Stats(List<Player> players) {
-            for (Player player : players) {
-                counters.put(player, new int[Counter.values().length]);
-                eaten.put(player, new HashMap<>());
-            }
-        }
-
-        // ------------------------------------------------------------------ updates (only the Game calls these)
-
-        /** @param player rolled a 6 with the step die */
-        void recordSix(Player player) {
-            add(player, Counter.SIXES, 1);
-        }
-
-        /**
-         * @param player  the player whose panther moved forward
-         * @param squares how many squares it moved
-         */
-        void recordSquaresWalked(Player player, int squares) {
-            if (squares > 0) {
-                add(player, Counter.SQUARES, squares);
-            }
-        }
-
-        /**
-         * @param eater  the player who captured
-         * @param victim the player whose panther went back to its castle
-         */
-        void recordCapture(Player eater, Player victim) {
-            add(eater, Counter.CAPTURES, 1);
-            add(victim, Counter.CAPTURED, 1);
-            eaten.get(eater).merge(victim, 1, Integer::sum);
-        }
-
-        /**
-         * @param player  the player who answered
-         * @param correct whether the answer was right
-         */
-        void recordAnswer(Player player, boolean correct) {
-            add(player, correct ? Counter.RIGHT : Counter.WRONG, 1);
-        }
-
-        /** @param player stopped on a surprise square */
-        void recordSurprise(Player player) {
-            add(player, Counter.SURPRISES, 1);
-        }
-
-        /** Adds to one counter of one player. */
-        private void add(Player player, Counter counter, int amount) {
-            counters.get(player)[counter.ordinal()] += amount;
-        }
-
-        /** Reads one counter of one player; 0 for someone who is not in the match. */
-        private int get(Player player, Counter counter) {
-            int[] values = counters.get(player);
-            return values == null ? 0 : values[counter.ordinal()];
-        }
-
-        // ------------------------------------------------------------------ queries
-
-        /**
-         * @param player a player of the match
-         * @return how many opponent panthers this player captured
-         */
-        public int captures(Player player) {
-            return get(player, Counter.CAPTURES);
-        }
-
-        /**
-         * @param player a player of the match
-         * @return how often this player's panthers were captured
-         */
-        public int timesCaptured(Player player) {
-            return get(player, Counter.CAPTURED);
-        }
-
-        /**
-         * @param eater  the capturing player
-         * @param victim the captured player
-         * @return how often the eater captured a panther of the victim
-         */
-        public int captures(Player eater, Player victim) {
-            Map<Player, Integer> victims = eaten.get(eater);
-            return victims == null ? 0 : victims.getOrDefault(victim, 0);
-        }
-
-        /**
-         * @param player a player of the match
-         * @return sixes rolled with the step die
-         */
-        public int sixes(Player player) {
-            return get(player, Counter.SIXES);
-        }
-
-        /**
-         * @param player a player of the match
-         * @return squares moved forward by dice rolls and right answers
-         */
-        public int squaresWalked(Player player) {
-            return get(player, Counter.SQUARES);
-        }
-
-        /**
-         * @param player a player of the match
-         * @return questions answered right
-         */
-        public int questionsRight(Player player) {
-            return get(player, Counter.RIGHT);
-        }
-
-        /**
-         * @param player a player of the match
-         * @return questions answered wrong
-         */
-        public int questionsWrong(Player player) {
-            return get(player, Counter.WRONG);
-        }
-
-        /**
-         * @param player a player of the match
-         * @return surprise squares this player stopped on
-         */
-        public int surprises(Player player) {
-            return get(player, Counter.SURPRISES);
         }
     }
 
@@ -1266,6 +1229,244 @@ public final class Game {
          */
         default void gameOver(List<Player> ranking, Duration duration) {
         }
+
+        /**
+         * Called when the admin changed a test game by hand, for example put a panther on another square, so the
+         * screens draw it again.
+         */
+        default void testChanged() {
+        }
+    }
+
+    /**
+     * The admin's controls of a test game (NFR-30). Each control only works while the game waits for a roll, so a
+     * question, surprise or move on screen is never cut off. A control never throws for a choice that does not fit
+     * the game: it leaves the game as it was and answers with an {@link Outcome} that says why.
+     */
+    public final class TestControls {
+
+        /**
+         * What the game answers to a choice of the admin.
+         */
+        public enum Outcome {
+            /** The choice was carried out. */
+            DONE,
+            /** Refused: the game does not wait for a roll now. */
+            NOT_NOW,
+            /** Refused: a value of the choice does not fit the dice, the panther or the player whose turn it is. */
+            DOES_NOT_FIT,
+            /** Refused: the current player has no panther on the board. */
+            NO_PANTHER_ON_BOARD,
+            /** Refused: the question bank has no question of that difficulty about that topic. */
+            NO_SUCH_QUESTION;
+
+            /**
+             * @return {@code true} if the choice was carried out
+             */
+            public boolean isDone() {
+                return this == DONE;
+            }
+        }
+
+        /** The rolls the admin chose; they are used before the real dice roll again. */
+        private final Deque<Dice.Roll> chosenRolls;
+
+        /**
+         * @param chosenRolls the queue shared with the dice of the test game
+         */
+        private TestControls(Deque<Dice.Roll> chosenRolls) {
+            this.chosenRolls = chosenRolls;
+        }
+
+        /**
+         * Chooses the result of the next roll.
+         *
+         * @param step       step-die value, 1–6
+         * @param multiplier Boost or UltraBoost value (1 to the faces of the level's die), or 0 on Easy
+         * @return {@link Outcome#DONE}, or {@link Outcome#DOES_NOT_FIT} if a value does not fit the dice of this level
+         */
+        public Outcome setNextRoll(int step, int multiplier) {
+            boolean bonusNext = bonusRollsOwed > 0;
+            int faces = bonusNext ? Dice.ULTRA_BOOST_FACES : level.multiplierDieFaces();
+            if (step < 1 || step > Dice.STEP_DIE_FACES
+                    || (faces == 0 ? multiplier != Dice.Roll.NO_MULTIPLIER : multiplier < 1 || multiplier > faces)) {
+                return Outcome.DOES_NOT_FIT;
+            }
+            chosenRolls.clear();
+            chosenRolls.add(new Dice.Roll(step, multiplier));
+            return Outcome.DONE;
+        }
+
+        /**
+         * @return the chosen next roll, or empty if the dice roll normally
+         */
+        public Optional<Dice.Roll> chosenRoll() {
+            return Optional.ofNullable(chosenRolls.peek());
+        }
+
+        /**
+         * Puts a panther on a square of its path, or back in its castle, without any effect of that square.
+         *
+         * @param piece    a panther of the game
+         * @param progress {@link Piece#IN_CASTLE}, or a square of its path before its home square
+         * @return {@link Outcome#DONE}; {@link Outcome#NOT_NOW} if the game does not wait for a roll;
+         *         {@link Outcome#DOES_NOT_FIT} if the panther is not in this game, or the square is not on its path or
+         *         is its home square
+         */
+        public Outcome placePiece(Piece piece, int progress) {
+            if (phase != Phase.AWAITING_ROLL) {
+                return Outcome.NOT_NOW;
+            }
+            if (!players.contains(piece.owner()) || progress < Piece.IN_CASTLE || progress >= piece.lastIndex()) {
+                return Outcome.DOES_NOT_FIT;
+            }
+            if (progress == Piece.IN_CASTLE) {
+                piece.sendToCastle();
+            } else {
+                piece.setProgress(progress);
+            }
+            listeners.forEach(Listener::testChanged);
+            return Outcome.DONE;
+        }
+
+        /**
+         * Moves one of the current player's panthers this many squares now, as a real move: the normal movement rules
+         * apply (a Double Block stops it, the home square needs the exact count), it captures, and the square it stops
+         * on starts its question or surprise. Afterwards the same player rolls again, as after a 6, so the admin can go
+         * on testing with that player.
+         *
+         * @param piece a panther of the current player that is on the board
+         * @param steps squares to move: positive forward, negative back (not 0)
+         * @return {@link Outcome#DONE}; {@link Outcome#NOT_NOW} if the game does not wait for a roll;
+         *         {@link Outcome#DOES_NOT_FIT} if it is not a panther of the current player, it is in its castle or
+         *         home, or it cannot move that far
+         */
+        public Outcome movePiece(Piece piece, int steps) {
+            if (phase != Phase.AWAITING_ROLL) {
+                return Outcome.NOT_NOW;
+            }
+            if (piece.owner() != currentPlayer() || piece.isInCastle() || piece.isFinished()) {
+                return Outcome.DOES_NOT_FIT;
+            }
+            int target = steps == 0 ? piece.progress() : Move.progressAfterEffect(piece, steps, players);
+            if (target == piece.progress()) {
+                return Outcome.DOES_NOT_FIT;
+            }
+            regularRollOwed = true;
+            Move move = new Move(piece, steps > 0 ? Move.Kind.FULL : Move.Kind.SURPRISE_BACK, piece.progress(), target);
+            applyMove(move);
+            if (piece.isFinished()) {
+                endAction();
+            } else {
+                resolveLanding(piece);
+            }
+            return Outcome.DONE;
+        }
+
+        /**
+         * Asks the current player a question of a difficulty now, about their panther that is furthest on the board.
+         *
+         * @param difficulty the difficulty of the question
+         * @return as {@link #askQuestion(Level, Question.Topic)} for any topic
+         */
+        public Outcome askQuestion(Level difficulty) {
+            return askQuestion(difficulty, null);
+        }
+
+        /**
+         * Asks the current player a question of a difficulty and a topic now, about their panther that is furthest on
+         * the board. A wrong or right answer then plays by the normal rules of that difficulty.
+         *
+         * @param difficulty the difficulty of the question
+         * @param topic      the topic of the question, or {@code null} for any topic
+         * @return {@link Outcome#DONE}; {@link Outcome#NOT_NOW} if the game does not wait for a roll;
+         *         {@link Outcome#NO_PANTHER_ON_BOARD} if the current player has no panther on the board;
+         *         {@link Outcome#NO_SUCH_QUESTION} if the question bank has no question of that difficulty about that
+         *         topic
+         */
+        public Outcome askQuestion(Level difficulty, Question.Topic topic) {
+            if (phase != Phase.AWAITING_ROLL) {
+                return Outcome.NOT_NOW;
+            }
+            Optional<Piece> piece = pieceOnBoard();
+            if (piece.isEmpty()) {
+                return Outcome.NO_PANTHER_ON_BOARD;
+            }
+            try {
+                Game.this.askQuestion(piece.get(), difficulty, topic);
+            } catch (NoSuchElementException noSuchQuestion) {
+                return Outcome.NO_SUCH_QUESTION;
+            }
+            return Outcome.DONE;
+        }
+
+        /**
+         * Shows a surprise now for the current player's panther that is furthest on the board.
+         *
+         * @param kind the surprise
+         * @return {@link Outcome#DONE}; {@link Outcome#NOT_NOW} if the game does not wait for a roll;
+         *         {@link Outcome#NO_PANTHER_ON_BOARD} if the current player has no panther on the board
+         */
+        public Outcome drawSurprise(Surprise kind) {
+            if (phase != Phase.AWAITING_ROLL) {
+                return Outcome.NOT_NOW;
+            }
+            Optional<Piece> piece = pieceOnBoard();
+            if (piece.isEmpty()) {
+                return Outcome.NO_PANTHER_ON_BOARD;
+            }
+            showSurprise(piece.get(), kind);
+            return Outcome.DONE;
+        }
+
+        /**
+         * Ends the game now, as if it had been played to the end: players who finished keep their places, the others
+         * follow by how far their panthers got.
+         *
+         * @return {@link Outcome#DONE}, or {@link Outcome#NOT_NOW} if the game does not wait for a roll
+         */
+        public Outcome finishNow() {
+            if (phase != Phase.AWAITING_ROLL) {
+                return Outcome.NOT_NOW;
+            }
+            unfinishedPlayers().stream()
+                    .filter(p -> !ranking.contains(p))
+                    .sorted(Comparator.comparingInt(TestControls::distance).reversed())
+                    .forEach(ranking::add);
+            finish();
+            return Outcome.DONE;
+        }
+
+        /**
+         * How far all panthers of a player got together, castle panthers counting as 0.
+         */
+        private static int distance(Player player) {
+            return player.pieces().stream().mapToInt(p -> Math.max(0, p.progress() + 1)).sum();
+        }
+
+        /**
+         * @return the current player's panther that is furthest on the board, not yet home; empty if there is none
+         */
+        private Optional<Piece> pieceOnBoard() {
+            return currentPlayer().pieces().stream()
+                    .filter(p -> !p.isInCastle() && !p.isFinished())
+                    .max(Comparator.comparingInt(Piece::progress));
+        }
+    }
+
+    /**
+     * The dice of a test game: the next roll the admin chose, otherwise the real dice.
+     *
+     * @param dice   the real dice
+     * @param chosen the rolls the admin chose, shared by the normal dice and the extra-roll dice
+     */
+    private record ChosenDice(Dice dice, Deque<Dice.Roll> chosen) implements Dice {
+
+        @Override
+        public Roll roll() {
+            Roll next = chosen.poll();
+            return next != null ? next : dice.roll();
+        }
     }
 
     /**
@@ -1287,8 +1488,9 @@ public final class Game {
         /** Time left at which the countdown turns red. */
         private static final long URGENT_MILLIS = 10_000;
 
-        private final long limitMillis;
-        private final long warningMillis;
+        private long limitMillis;
+        private long warningMillis;
+        private final long standardWarningMillis;
         private long remainingMillis;
 
         /**
@@ -1304,7 +1506,40 @@ public final class Game {
             }
             this.limitMillis = limitSeconds * 1000L;
             this.warningMillis = warningSeconds * 1000L;
+            this.standardWarningMillis = warningMillis;
             this.remainingMillis = limitMillis;
+        }
+
+        /**
+         * Changes the length of every turn from now on, for the test mode (NFR-30), and starts the countdown again
+         * with it. The warning comes at the usual time, or at once if the turn is shorter than that.
+         *
+         * @param limitSeconds seconds per turn, at least 1
+         * @throws IllegalArgumentException if it is less than 1
+         */
+        public void setLimitSeconds(int limitSeconds) {
+            if (limitSeconds <= 0) {
+                throw new IllegalArgumentException("Invalid turn time: " + limitSeconds);
+            }
+            limitMillis = limitSeconds * 1000L;
+            warningMillis = Math.min(standardWarningMillis, limitMillis);
+            remainingMillis = limitMillis;
+        }
+
+        /**
+         * Sets how much time the current turn has left, for the test mode (NFR-30).
+         *
+         * @param seconds seconds left; kept between 0 and the length of a turn
+         */
+        public void setRemainingSeconds(int seconds) {
+            remainingMillis = Math.max(0, Math.min(limitMillis, seconds * 1000L));
+        }
+
+        /**
+         * @return the length of a turn in seconds
+         */
+        public int limitSeconds() {
+            return (int) (limitMillis / 1000);
         }
 
         /**
@@ -1426,6 +1661,12 @@ public final class Game {
         boolean nextRollIsBonus();
 
         /**
+         * @return how many faces the multiplier die of the next roll has: those of the level's die (0 on Easy), or of
+         *         the UltraBoost die for a surprise extra roll (FR-53)
+         */
+        int nextRollMultiplierFaces();
+
+        /**
          * @return what the game is waiting for right now
          */
         Phase phase();
@@ -1488,7 +1729,7 @@ public final class Game {
         /**
          * @return what every player did so far (captures, sixes, questions, ...)
          */
-        Stats stats();
+        GameStats stats();
 
         /**
          * @return the pieces the player may choose for the "move an opponent back" surprise, or an empty set
@@ -1505,6 +1746,16 @@ public final class Game {
          * @return {@code true} if the most recent roll was a surprise extra roll with the UltraBoost die (FR-53)
          */
         boolean lastRollWasBonus();
+
+        /**
+         * @return {@code true} for a test game of the admin's test mode
+         */
+        boolean isTestGame();
+
+        /**
+         * @return how close the match is to its end, 0–2, for the music
+         */
+        int tension();
     }
 
     /**
@@ -1546,6 +1797,11 @@ public final class Game {
         @Override
         public boolean nextRollIsBonus() {
             return Game.this.nextRollIsBonus();
+        }
+
+        @Override
+        public int nextRollMultiplierFaces() {
+            return Game.this.nextRollMultiplierFaces();
         }
 
         @Override
@@ -1604,7 +1860,7 @@ public final class Game {
         }
 
         @Override
-        public Stats stats() {
+        public GameStats stats() {
             return Game.this.stats();
         }
 
@@ -1621,6 +1877,16 @@ public final class Game {
         @Override
         public boolean lastRollWasBonus() {
             return Game.this.lastRollWasBonus();
+        }
+
+        @Override
+        public boolean isTestGame() {
+            return Game.this.isTestGame();
+        }
+
+        @Override
+        public int tension() {
+            return Game.this.tension();
         }
     }
 }

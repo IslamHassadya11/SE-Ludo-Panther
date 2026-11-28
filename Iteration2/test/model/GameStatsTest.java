@@ -44,7 +44,7 @@ class GameStatsTest {
         TestGames.place(victim, mover.path().get(landing));
         game.roll();
         game.move(mover);
-        Game.Stats stats = game.stats();
+        GameStats stats = game.stats();
         assertEquals(1, stats.captures(green));
         assertEquals(1, stats.timesCaptured(other));
         assertEquals(1, stats.captures(green, other));
