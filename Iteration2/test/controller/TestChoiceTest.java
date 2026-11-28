@@ -1,6 +1,8 @@
 package controller;
 
+import controller.TestModeController.TestChoice;
 import model.*;
+import model.Game.TestControls.Outcome;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -8,13 +10,9 @@ import view.Assets;
 import view.GamePanel;
 import view.SetupPanel;
 import view.TestPanel;
-import view.Widgets;
 
-import java.awt.Component;
-import java.awt.Container;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.NoSuchElementException;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -35,11 +33,11 @@ class TestChoiceTest {
 
         final List<String> steps = new ArrayList<>();
         private final boolean allowed;
-        private final RuntimeException refusal;
+        private final Outcome answer;
 
-        Recorder(boolean allowed, RuntimeException refusal) {
+        Recorder(boolean allowed, Outcome answer) {
             this.allowed = allowed;
-            this.refusal = refusal;
+            this.answer = answer;
         }
 
         @Override
@@ -49,15 +47,13 @@ class TestChoiceTest {
         }
 
         @Override
-        protected void apply(Game game) {
+        protected Outcome apply(Game game) {
             steps.add("apply");
-            if (refusal != null) {
-                throw refusal;
-            }
+            return answer;
         }
 
         @Override
-        protected void explainRefusal(TestPanel panel, RuntimeException refusal) {
+        protected void explainRefusal(TestPanel panel, Outcome refusal) {
             steps.add("explainRefusal");
             super.explainRefusal(panel, refusal);
         }
@@ -91,18 +87,10 @@ class TestChoiceTest {
     }
 
     /**
-     * @return {@code true} if a paragraph inside the component shows exactly this text
+     * Carries out a choice for the test game on screen, its panel and the admin account of the tests.
      */
-    private static boolean shows(Container part, String text) {
-        for (Component child : part.getComponents()) {
-            if (child instanceof Widgets.Paragraph paragraph && text.equals(paragraph.getText())) {
-                return true;
-            }
-            if (child instanceof Container inner && shows(inner, text)) {
-                return true;
-            }
-        }
-        return false;
+    private boolean carryOut(TestChoice choice) {
+        return choice.carryOut(game, panel, AdminController.instance().admin());
     }
 
     /**
@@ -111,8 +99,8 @@ class TestChoiceTest {
     @Test
     void acceptedChoiceRunsItsStepsInOrder() {
         startTestGame();
-        Recorder choice = new Recorder(true, null);
-        assertTrue(choice.carryOut(game, panel));
+        Recorder choice = new Recorder(true, Outcome.DONE);
+        assertTrue(carryOut(choice));
         assertEquals(List.of("isAllowed", "apply"), choice.steps);
     }
 
@@ -122,8 +110,8 @@ class TestChoiceTest {
     @Test
     void choiceThatIsNotAllowedIsNotApplied() {
         startTestGame();
-        Recorder choice = new Recorder(false, null);
-        assertFalse(choice.carryOut(game, panel));
+        Recorder choice = new Recorder(false, Outcome.DONE);
+        assertFalse(carryOut(choice));
         assertEquals(List.of("isAllowed"), choice.steps);
     }
 
@@ -132,13 +120,13 @@ class TestChoiceTest {
      */
     @Test
     void refusedChoiceIsExplained() {
-        for (RuntimeException refusal : List.of(new IllegalStateException("not now"),
-                new IllegalArgumentException("not this value"), new NoSuchElementException("nothing fits"))) {
+        for (Outcome refusal : List.of(Outcome.NOT_NOW, Outcome.DOES_NOT_FIT, Outcome.NO_PANTHER_ON_BOARD,
+                Outcome.NO_SUCH_QUESTION)) {
             startTestGame();
             Recorder choice = new Recorder(true, refusal);
-            assertFalse(choice.carryOut(game, panel));
+            assertFalse(carryOut(choice));
             assertEquals(List.of("isAllowed", "apply", "explainRefusal"), choice.steps);
-            assertTrue(shows(panel, Assets.Texts.get("test.refused")));
+            assertTrue(ControllerTestData.shows(panel, Assets.Texts.get("test.refused")));
             cleanUp();
         }
     }
@@ -148,28 +136,29 @@ class TestChoiceTest {
      */
     @Test
     void nothingRunsWithoutATestGameAndTheAdmin() {
-        Recorder noGame = new Recorder(true, null);
+        Recorder noGame = new Recorder(true, Outcome.DONE);
         ControllerTestData.logIn();
-        assertFalse(noGame.carryOut(null, null));
+        assertFalse(noGame.carryOut(null, null, AdminController.instance().admin()));
         assertTrue(noGame.steps.isEmpty());
 
         startTestGame();
         Game normal = new Game(Game.Level.EASY, Board.build(Game.Level.EASY, new java.util.SplittableRandom(1)),
                 PLAYERS, () -> Dice.Roll.stepOnly(1), new java.util.SplittableRandom(2), java.time.Clock.systemUTC());
-        Recorder normalGame = new Recorder(true, null);
-        assertFalse(normalGame.carryOut(normal, panel), "a normal game has no test choices");
+        Recorder normalGame = new Recorder(true, Outcome.DONE);
+        assertFalse(normalGame.carryOut(normal, panel, AdminController.instance().admin()),
+                "a normal game has no test choices");
         assertTrue(normalGame.steps.isEmpty());
 
         ControllerTestData.logOut();
-        Recorder loggedOut = new Recorder(true, null);
-        assertFalse(loggedOut.carryOut(game, panel));
+        Recorder loggedOut = new Recorder(true, Outcome.DONE);
+        assertFalse(carryOut(loggedOut));
         assertTrue(loggedOut.steps.isEmpty());
-        assertTrue(shows(panel, Assets.Texts.get("test.refused")));
+        assertTrue(ControllerTestData.shows(panel, Assets.Texts.get("test.refused")));
 
         ControllerTestData.logIn();
         game.testControls().finishNow();
-        Recorder gameOver = new Recorder(true, null);
-        assertFalse(gameOver.carryOut(game, panel));
+        Recorder gameOver = new Recorder(true, Outcome.DONE);
+        assertFalse(carryOut(gameOver));
         assertTrue(gameOver.steps.isEmpty());
     }
 
@@ -182,14 +171,14 @@ class TestChoiceTest {
         startTestGame();
         Player waiting = game.players().stream().filter(p -> p != game.currentPlayer()).findFirst().orElseThrow();
         Piece piece = waiting.pieces().get(0);
-        assertTrue(new TestChoice.Place(piece, 5).carryOut(game, panel));
-        assertFalse(new TestChoice.MovePanther(piece, 2).carryOut(game, panel));
+        assertTrue(carryOut(new TestChoice.Place(piece, 5)));
+        assertFalse(carryOut(new TestChoice.MovePanther(piece, 2)));
         assertEquals(5, piece.progress());
-        assertTrue(shows(panel, Assets.Texts.get("test.moveTurnOnly", game.currentPlayer().name())));
+        assertTrue(ControllerTestData.shows(panel, Assets.Texts.get("test.moveTurnOnly", game.currentPlayer().name())));
 
         Piece own = game.currentPlayer().pieces().get(0);
-        assertTrue(new TestChoice.Place(own, 5).carryOut(game, panel));
-        assertTrue(new TestChoice.MovePanther(own, 2).carryOut(game, panel));
+        assertTrue(carryOut(new TestChoice.Place(own, 5)));
+        assertTrue(carryOut(new TestChoice.MovePanther(own, 2)));
         assertEquals(7, own.progress());
     }
 
@@ -200,15 +189,15 @@ class TestChoiceTest {
     void choicesReachTheGame() {
         startTestGame();
         Piece piece = game.currentPlayer().pieces().get(0);
-        assertTrue(new TestChoice.Place(piece, 10).carryOut(game, panel));
-        assertTrue(new TestChoice.AskQuestion(Game.Level.HARD, Question.Topic.MVC).carryOut(game, panel));
+        assertTrue(carryOut(new TestChoice.Place(piece, 10)));
+        assertTrue(carryOut(new TestChoice.AskQuestion(Game.Level.HARD, Question.Topic.MVC)));
         assertEquals(Question.Topic.MVC, game.question().orElseThrow().topic());
-        assertFalse(new TestChoice.ShowSurprise(Surprise.EXTRA_ROLL).carryOut(game, panel),
+        assertFalse(carryOut(new TestChoice.ShowSurprise(Surprise.EXTRA_ROLL)),
                 "no surprise while a question is open");
-        assertTrue(shows(panel, Assets.Texts.get("test.refused")));
+        assertTrue(ControllerTestData.shows(panel, Assets.Texts.get("test.refused")));
 
         startTestGame();
-        assertTrue(new TestChoice.Finish().carryOut(game, panel));
+        assertTrue(carryOut(new TestChoice.Finish()));
         assertTrue(game.isOver());
     }
 
@@ -220,10 +209,10 @@ class TestChoiceTest {
     void missingQuestionHasItsOwnExplanation() {
         startTestGame();
         TestChoice.AskQuestion ask = new TestChoice.AskQuestion(Game.Level.HARD, Question.Topic.AGILE);
-        ask.explainRefusal(panel, new NoSuchElementException("none"));
-        assertTrue(shows(panel, Assets.Texts.get("test.noQuestion", Assets.Texts.level(Game.Level.HARD),
-                Assets.Texts.topic(Question.Topic.AGILE))));
-        ask.explainRefusal(panel, new IllegalStateException("not now"));
-        assertTrue(shows(panel, Assets.Texts.get("test.refused")));
+        ask.explainRefusal(panel, Outcome.NO_SUCH_QUESTION);
+        assertTrue(ControllerTestData.shows(panel, Assets.Texts.get("test.noQuestion",
+                Assets.Texts.level(Game.Level.HARD), Assets.Texts.topic(Question.Topic.AGILE))));
+        ask.explainRefusal(panel, Outcome.NOT_NOW);
+        assertTrue(ControllerTestData.shows(panel, Assets.Texts.get("test.refused")));
     }
 }
