@@ -81,6 +81,43 @@ public final class Theme {
         }
 
         /**
+         * Shrinks a font until a text fits its room, but never below a smallest size (NFR-03).
+         *
+         * @param g        the graphics the text is measured with
+         * @param text     the text
+         * @param font     the font to start from
+         * @param maxWidth the room for the text
+         * @param minSize  the smallest size the font may get
+         * @return the font, made smaller in steps of one point if the text did not fit
+         */
+        public static Font fit(Graphics g, String text, Font font, double maxWidth, float minSize) {
+            Font fitted = font;
+            while (fitted.getSize2D() > minSize && g.getFontMetrics(fitted).stringWidth(text) > maxWidth) {
+                fitted = fitted.deriveFont(fitted.getSize2D() - 1);
+            }
+            return fitted;
+        }
+
+        /**
+         * Cuts a text that is too long for its room and ends it with "…".
+         *
+         * @param metrics  the measures of the font the text is drawn with
+         * @param text     the text
+         * @param maxWidth the room for the text
+         * @return the text itself if it fits, otherwise its start followed by "…"
+         */
+        public static String shortened(FontMetrics metrics, String text, double maxWidth) {
+            if (metrics.stringWidth(text) <= maxWidth) {
+                return text;
+            }
+            String start = text;
+            while (start.length() > 1 && metrics.stringWidth(start + "…") > maxWidth) {
+                start = start.substring(0, start.length() - 1);
+            }
+            return start + "…";
+        }
+
+        /**
          * The comic "Bangers" font of titles and pop-up bursts (SIL Open Font License, see fonts/OFL-Bangers.txt).
          * Falls back to the normal bold font if it cannot be loaded.
          *
@@ -525,6 +562,45 @@ public final class Theme {
     }
 
     /**
+     * @param level a level
+     * @return the face of the comic key of that level on the setup screen and in the question window: green for Easy,
+     *         yellow for Medium, red for Hard
+     */
+    public static Color levelKey(model.Game.Level level) {
+        return switch (level) {
+            case EASY -> new Color(0x4ADE80);
+            case MEDIUM -> new Color(0xFACC15);
+            case HARD -> new Color(0xF87171);
+        };
+    }
+
+    /**
+     * @param level a level
+     * @return the darker side of the comic key of that level
+     */
+    public static Color levelKeySide(model.Game.Level level) {
+        return switch (level) {
+            case EASY -> new Color(0x16A34A);
+            case MEDIUM -> new Color(0xCA8A04);
+            case HARD -> new Color(0xDC2626);
+        };
+    }
+
+    /**
+     * @param topic a topic of the questions
+     * @return the color of that topic in Question Management: the colors of the title stripe
+     */
+    public static Color topicColor(model.Question.Topic topic) {
+        return switch (topic) {
+            case AGILE -> new Color(0x67E8F9);
+            case MVC -> new Color(0xC4B5FD);
+            case DESIGN_PATTERNS -> new Color(0xF9A8D4);
+            case QUALITY_ASSURANCE -> new Color(0xA5B4FC);
+            case SOFTWARE_DESIGN -> new Color(0xD8B4FE);
+        };
+    }
+
+    /**
      * @return castles and lanes of corners nobody sits in
      */
     public static Color emptySeat() {
@@ -574,7 +650,7 @@ public final class Theme {
     public static Color[] aurora() {
         return switch (mode) {
             case DARK -> new Color[]{new Color(0x1DE9B6), new Color(0x7C4DFF), new Color(0x00B0FF)};
-            case LIGHT -> new Color[]{new Color(0x12C9A0), new Color(0x8B5CF6), new Color(0x2E9BFF)};
+            case LIGHT -> new Color[]{new Color(0x12C9A0), Brand.PURPLE, Brand.BLUE};
         };
     }
 
@@ -816,16 +892,54 @@ public final class Theme {
         /** Black panther with neon LEDs (default). */
         public static final Palette DARK = new Palette(
                 new Color(0x06060B), new Color(0x0D0D16), new Color(0x161625), new Color(0x22223A), new Color(0x3A3A5E),
-                new Color(0xF2F2F8), new Color(0xB4B4CC), new Color(0x0A0A12), new Color(0xB86BFF), new Color(0x2CE5FF),
+                new Color(0xF2F2F8), new Color(0xB4B4CC), new Color(0x0A0A12), new Color(0xB86BFF), Brand.CYAN,
                 new Color(0xFFC93D), new Color(0xFFB020), new Color(0xFF7A88), new Color(0x55557A), new Color(0x241338),
                 true);
 
         /** Light lavender surfaces with deeper accents so text stays readable. */
         public static final Palette LIGHT = new Palette(
                 new Color(0xDCD8EA), new Color(0xF4F2FA), new Color(0xFFFFFF), new Color(0xE8E5F3), new Color(0xA9A3C2),
-                new Color(0x1A1530), new Color(0x4B4565), new Color(0xFFFFFF), new Color(0x7B3FE4), new Color(0x007A96),
+                new Color(0x1A1530), new Color(0x4B4565), new Color(0xFFFFFF), Brand.DEEP_PURPLE, new Color(0x007A96),
                 new Color(0x9A6500), new Color(0xA35A00), new Color(0xC0152F), new Color(0x9C98B5), new Color(0xE6DDF7),
                 false);
+    }
+
+    /**
+     * The fixed colors of the Panther Ludo look, the same in light and dark mode: the neon stripe (pink, purple, cyan)
+     * and the colors of the comic keys and buttons. Screens use these names instead of repeating the numbers.
+     */
+    public static final class Brand {
+
+        /** Neon pink: the first color of the neon stripe. */
+        public static final Color PINK = new Color(0xFF4FB8);
+        /** Neon purple: the middle color of the neon stripe. */
+        public static final Color PURPLE = new Color(0x8B5CF6);
+        /** Neon cyan: the last color of the neon stripe. */
+        public static final Color CYAN = new Color(0x2CE5FF);
+        /** Bright blue of buttons and links. */
+        public static final Color BLUE = new Color(0x2E9BFF);
+        /** Gold of the winner, the stars and the game keys. */
+        public static final Color GOLD = new Color(0xFFD23F);
+        /** Deep pink: the darker side of pink keys and buttons. */
+        public static final Color DEEP_PINK = new Color(0xE83E8C);
+        /** Deep purple: the darker side of purple keys and buttons. */
+        public static final Color DEEP_PURPLE = new Color(0x7B3FE4);
+        /** Light purple: the lighter side of purple buttons. */
+        public static final Color LIGHT_PURPLE = new Color(0x9B6BFF);
+        /** Neon red of Exit, Delete and errors. */
+        public static final Color RED = new Color(0xFF4D6D);
+        /** Light pink: the face of pink keys. */
+        public static final Color LIGHT_PINK = new Color(0xFF8FC8);
+        /** Sky blue of the timer lines in the test log. */
+        public static final Color SKY = new Color(0x0EA5E9);
+        /** Dark ink of outlines and letters on bright keys. */
+        public static final Color INK = new Color(0x1B1640);
+
+        /**
+         * Only constants; no objects of this class are created.
+         */
+        private Brand() {
+        }
     }
 
     /**
@@ -847,7 +961,7 @@ public final class Theme {
          * @return the outline color: deep ink on light screens, near black on dark ones
          */
         public static Color inkColor() {
-            return Theme.mode() == Theme.Mode.LIGHT ? new Color(0x1B1640) : new Color(0x07051A);
+            return Theme.mode() == Theme.Mode.LIGHT ? Brand.INK : new Color(0x07051A);
         }
 
         /**
@@ -868,7 +982,7 @@ public final class Theme {
          */
         public static Color textColorOn(Color fill) {
             double l = (0.299 * fill.getRed() + 0.587 * fill.getGreen() + 0.114 * fill.getBlue()) / 255;
-            return l > 0.68 ? new Color(0x1B1640) : Color.WHITE;
+            return l > 0.68 ? Brand.INK : Color.WHITE;
         }
 
         /**
@@ -1019,12 +1133,8 @@ public final class Theme {
             g2.setColor(inkColor());
             g2.setStroke(new BasicStroke(4f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
             g2.draw(star);
-            Font font = Fonts.comicFont(size, text);
+            Font font = Fonts.fit(g2, text, Fonts.comicFont(size, text), w * 0.66, 12);
             FontMetrics fm = g2.getFontMetrics(font);
-            while (font.getSize2D() > 12 && fm.stringWidth(text) > w * 0.66) {
-                font = font.deriveFont(font.getSize2D() - 1);
-                fm = g2.getFontMetrics(font);
-            }
             outlinedText(g2, text, font, 0, (fm.getAscent() - fm.getDescent()) / 2.0, Color.WHITE,
                     Math.max(3f, font.getSize2D() / 9));
             g2.dispose();
@@ -1056,36 +1166,6 @@ public final class Theme {
             g2.draw(outline);
             g2.setColor(fill);
             g2.fill(outline);
-            g2.dispose();
-        }
-
-        /**
-         * Paints a comic speech balloon: paper fill, ink outline and a small tail.
-         *
-         * @param g       graphics
-         * @param body    the balloon body
-         * @param tailX   where the tail points to (x)
-         * @param tailY   where the tail points to (y)
-         * @param fill    balloon color
-         */
-        public static void balloon(Graphics2D g, RoundRectangle2D body, double tailX, double tailY, Color fill) {
-            Graphics2D g2 = (Graphics2D) g.create();
-            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            double cy = Math.max(body.getY() + 18, Math.min(body.getMaxY() - 18, tailY));
-            boolean left = tailX < body.getCenterX();
-            double edge = left ? body.getX() + 2 : body.getMaxX() - 2;
-            Path2D tail = new Path2D.Double();
-            tail.moveTo(edge, cy - 12);
-            tail.lineTo(tailX, tailY);
-            tail.lineTo(edge, cy + 8);
-            tail.closePath();
-            Area shape = new Area(body);
-            shape.add(new Area(tail));
-            g2.setColor(fill);
-            g2.fill(shape);
-            g2.setColor(inkColor());
-            g2.setStroke(new BasicStroke(3f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-            g2.draw(shape);
             g2.dispose();
         }
     }

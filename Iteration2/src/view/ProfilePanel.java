@@ -37,8 +37,8 @@ public final class ProfilePanel extends Widgets.Background {
         void profileClosed();
     }
 
-    private static final Color BLUE = new Color(0x2E9BFF);
-    private static final Color PINK = new Color(0xFF4FB8);
+    private static final Color BLUE = Theme.Brand.BLUE;
+    private static final Color PINK = Theme.Brand.PINK;
 
     private final Widgets.TextField username = new Widgets.TextField(20, Assets.Texts.get("login.username"));
     private final Widgets.PasswordField current = new Widgets.PasswordField(20, Assets.Texts.get("profile.current"));

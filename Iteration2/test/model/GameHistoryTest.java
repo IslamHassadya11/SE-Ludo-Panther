@@ -42,6 +42,26 @@ class GameHistoryTest {
     }
 
     /**
+     * The players with the most wins come first; with the same number of wins the names decide, and only as many
+     * players as asked for are returned.
+     */
+    @Test
+    void topWinnersAreCountedAndOrdered() {
+        LocalDateTime when = LocalDateTime.of(2026, 11, 1, 10, 0, 0);
+        Duration time = Duration.ofMinutes(5);
+        List<GameHistory.GameRecord> games = List.of(
+                new GameHistory.GameRecord(1, Game.Level.EASY, when, List.of("Omer", "Dana"), time),
+                new GameHistory.GameRecord(2, Game.Level.EASY, when, List.of("Dana", "Omer"), time),
+                new GameHistory.GameRecord(3, Game.Level.HARD, when, List.of("Omer", "Lior"), time),
+                new GameHistory.GameRecord(4, Game.Level.HARD, when, List.of("Lior", "Dana"), time),
+                new GameHistory.GameRecord(5, Game.Level.HARD, when, List.of("Avi", "Dana"), time));
+        assertEquals(List.of(new GameHistory.Winner("Omer", 2), new GameHistory.Winner("Avi", 1),
+                new GameHistory.Winner("Dana", 1)), GameHistory.topWinners(games, 3));
+        assertEquals(1, GameHistory.topWinners(games, 1).size());
+        assertTrue(GameHistory.topWinners(List.of(), 3).isEmpty());
+    }
+
+    /**
      * A damaged row is skipped and counted, the others still load (NFR-26).
      */
     @Test
