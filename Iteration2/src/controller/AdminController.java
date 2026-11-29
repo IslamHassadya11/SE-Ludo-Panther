@@ -22,12 +22,18 @@ import java.util.function.*;
  *         responsive (NFR-10). Password arrays are wiped after use.</li>
  *     <li>Question management works on the {@link QuestionBank}: add, edit and delete are saved at once (FR-65–68).
  *         </li>
+ *     <li>Questions are imported from and exported to CSV and Excel files through a {@link QuestionFileCreator}
+ *         (Factory Method pattern), picked by the file name. Before an import the admin sees what it will do and every
+ *         row with an error.</li>
  * </ul>
  */
 public final class AdminController implements AdminLoginPanel.Listener, AdminHomePanel.Listener,
         ProfilePanel.Listener {
 
     private static AdminController uniqueInstance;
+
+    /** The application controller, which shows the screens; handed over by {@link #connect}. */
+    private AppController app;
 
     private final Admin admin = new Admin(Settings.dataDirectory());
     private final QuestionBank bank = QuestionBank.instance();
@@ -49,6 +55,16 @@ public final class AdminController implements AdminLoginPanel.Listener, AdminHom
             uniqueInstance = new AdminController();
         }
         return uniqueInstance;
+    }
+
+    /**
+     * Hands this controller the controllers it works with. Called once by the application controller when it is
+     * built.
+     *
+     * @param app the application controller
+     */
+    void connect(AppController app) {
+        this.app = app;
     }
 
     /**
@@ -86,7 +102,7 @@ public final class AdminController implements AdminLoginPanel.Listener, AdminHom
         } catch (RuntimeException ex) {
             Popups.Message.unexpectedError(loginPanel, ex);
         }
-        AppController.instance().showAdminLogin();
+        app.showAdminLogin();
     }
 
     /**
@@ -101,7 +117,7 @@ public final class AdminController implements AdminLoginPanel.Listener, AdminHom
         homePanel.clear();
         homePanel.setUser(username);
         refreshQuestions();
-        AppController.instance().showAdminHome();
+        app.showAdminHome();
     }
 
     /**
@@ -109,7 +125,7 @@ public final class AdminController implements AdminLoginPanel.Listener, AdminHom
      */
     void openProfile() {
         profilePanel.reset(admin.username().orElse(""));
-        AppController.instance().showProfile();
+        app.showProfile();
     }
 
     /**
@@ -131,7 +147,7 @@ public final class AdminController implements AdminLoginPanel.Listener, AdminHom
             switch (result.status()) {
                 case SUCCESS -> {
                     loginPanel.reset();
-                    AppController.instance().openMenuInstantly();
+                    app.openMenuInstantly();
                 }
                 case FAILED -> loginPanel.showFailure(result.waitSeconds());
                 case LOCKED -> loginPanel.showLocked(result.waitSeconds());
@@ -164,7 +180,7 @@ public final class AdminController implements AdminLoginPanel.Listener, AdminHom
             loginPanel.setBusy(false);
             if (problems.isEmpty()) {
                 loginPanel.reset();
-                AppController.instance().openMenuInstantly();
+                app.openMenuInstantly();
             } else if (admin.hasAccount()) {
                 loginPanel.setCreating(false);
             } else {
@@ -192,7 +208,7 @@ public final class AdminController implements AdminLoginPanel.Listener, AdminHom
             profilePanel.setBusy(false);
             String name = admin.username().orElse("");
             profilePanel.showResult(problems, name);
-            AppController.instance().refreshSession();
+            app.refreshSession();
         }, () -> profilePanel.setBusy(false));
     }
 
@@ -201,7 +217,7 @@ public final class AdminController implements AdminLoginPanel.Listener, AdminHom
      */
     @Override
     public void profileClosed() {
-        AppController.instance().showMenu();
+        app.showMenu();
     }
 
     /**
@@ -209,7 +225,7 @@ public final class AdminController implements AdminLoginPanel.Listener, AdminHom
      */
     @Override
     public void loginCancelled() {
-        AppController.instance().showWelcome();
+        app.showWelcome();
     }
 
     /**
@@ -217,7 +233,7 @@ public final class AdminController implements AdminLoginPanel.Listener, AdminHom
      */
     @Override
     public void menuRequested() {
-        AppController.instance().showMenu();
+        app.showMenu();
     }
 
     /**
@@ -228,7 +244,7 @@ public final class AdminController implements AdminLoginPanel.Listener, AdminHom
         homePanel.clear();
         loginPanel.reset();
         admin.enterAsGuest();
-        AppController.instance().showWelcome();
+        app.showWelcome();
     }
 
     // ------------------------------------------------------------------ question management (FR-63–68)
@@ -312,6 +328,63 @@ public final class AdminController implements AdminLoginPanel.Listener, AdminHom
                 }
             }
         }
+    }
+
+    /**
+     * Import: reads the chosen CSV file or Excel workbook, shows what importing it would do and every row with an
+     * error, and imports the questions the way the admin chose (add or replace). The bank is saved once (FR-68).
+     */
+    @Override
+    public void importRequested() {
+        if (!admin.isAdmin()) {
+            return;
+        }
+        Optional<java.nio.file.Path> file = ImportDialog.chooseImportFile(homePanel);
+        if (file.isEmpty()) {
+            return;
+        }
+        QuestionFile.Contents contents;
+        try {
+            contents = QuestionFileCreator.forFile(file.get()).load(file.get());
+        } catch (QuestionFile.NotAQuestionFileException e) {
+            Popups.Message.error(homePanel, Assets.Texts.get("import.notQuestions." + e.reason().name()),
+                    Assets.Texts.get("import.notQuestionsFix"));
+            return;
+        } catch (IOException e) {
+            Popups.Message.error(homePanel, Assets.Texts.get("import.cannotRead"), Assets.Texts.get("import.cannotReadFix"));
+            return;
+        }
+        ImportDialog.show(homePanel, file.get().getFileName().toString(), contents,
+                mode -> bank.planImport(contents.questions(), mode)).ifPresent(plan -> {
+            try {
+                int added = bank.importQuestions(plan);
+                refreshQuestions();
+                homePanel.showDone(Assets.Texts.get("import.done", added));
+            } catch (IllegalStateException e) {
+                Popups.Message.error(homePanel, Assets.Texts.get("import.tooFewTotal", QuestionBank.MIN_TOTAL),
+                        Assets.Texts.get("admin.tooFewFix"));
+            } catch (IOException e) {
+                saveFailed();
+            }
+        });
+    }
+
+    /**
+     * Export: writes every question of the bank to a CSV file or an Excel workbook the admin chooses.
+     */
+    @Override
+    public void exportRequested() {
+        if (!admin.isAdmin()) {
+            return;
+        }
+        ImportDialog.chooseExportFile(homePanel).ifPresent(file -> {
+            try {
+                bank.export(QuestionFileCreator.forFile(file), file);
+                homePanel.showDone(Assets.Texts.get("export.done", bank.questions().size(), file.getFileName()));
+            } catch (IOException | IllegalStateException e) {
+                Popups.Message.error(homePanel, Assets.Texts.get("export.failed"), Assets.Texts.get("export.failedFix"));
+            }
+        });
     }
 
     /**
