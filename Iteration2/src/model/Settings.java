@@ -11,8 +11,9 @@ import java.util.Properties;
 
 /**
  * The Settings choices of the players (appearance, language, turn timer, sound, music and the comic effects),
- * remembered between runs in {@code data/settings.properties} (NFR-39). The model only stores the choices as
- * named values; the controller reads them and applies them to the screens.
+ * remembered between runs in {@code data/settings.properties} (NFR-39). One object of this class holds the current
+ * choices while the program runs: the controller writes every change to it and applies it to the screens. The model
+ * only stores the choices as named values.
  */
 public final class Settings {
 
@@ -120,11 +121,25 @@ public final class Settings {
     /** Name of the folder of the ready-to-run game (the JAR with its launchers). */
     private static final String APP_FOLDER = "ludoAPP";
 
+    /** Another data folder for this run only (the automated screen test), or {@code null}. */
+    private static volatile Path dataDirectoryForThisRun;
+
     /**
-     * @return the {@code data} folder next to the program (not created here)
+     * @return the {@code data} folder next to the program (not created here), or the folder chosen for this run
      */
     public static Path dataDirectory() {
-        return programDirectory().resolve(DATA_FOLDER);
+        Path chosen = dataDirectoryForThisRun;
+        return chosen != null ? chosen : programDirectory().resolve(DATA_FOLDER);
+    }
+
+    /**
+     * Uses another data folder for this run only, so the automated screen test never changes the players' games,
+     * questions or settings. Must be called before anything reads the data folder.
+     *
+     * @param folder the data folder of this run
+     */
+    public static void useDataDirectoryForThisRun(Path folder) {
+        dataDirectoryForThisRun = folder;
     }
 
     /**
