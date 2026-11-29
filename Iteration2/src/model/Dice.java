@@ -16,6 +16,8 @@ public interface Dice {
     int RELEASE_ROLL = 6;
     /** Faces of the UltraBoost die rolled by the "extra roll" surprise on every level (FR-53). */
     int ULTRA_BOOST_FACES = 6;
+    /** Name of the UltraBoost die: the multiplier die of the Hard level and of the "extra roll" surprise (FR-53). */
+    String ULTRA_BOOST_NAME = "UltraBoost";
 
     /**
      * @return the next roll
