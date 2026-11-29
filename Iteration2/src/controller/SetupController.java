@@ -15,13 +15,21 @@ import java.util.random.RandomGenerator;
  * type, offers only the levels that can be played, and builds the match when Start Game is pressed: a new random
  * board, the dice of the level and a fresh deck of the question bank. Then it hands the match to the
  * {@link AppController}, which shows it.
+ * <p>The same screen sets up a test game of the admin's test mode (NFR-30): only the logged-in admin can open it that
+ * way, the screen says so, and the match is built as a test game, which is never saved to the history.
  * <p>Singleton: the program has exactly one setup controller.
  */
 public final class SetupController implements SetupPanel.Listener {
 
     private static SetupController uniqueInstance;
 
+    /** The controllers this one works with; handed over by {@link #connect}. */
+    private AppController app;
+    private AdminController admins;
+
     private SetupPanel panel;
+    /** {@code true} while the screen sets up a test game for the admin. */
+    private boolean testMode;
 
     /**
      * Use {@link #instance()}.
@@ -40,6 +48,18 @@ public final class SetupController implements SetupPanel.Listener {
     }
 
     /**
+     * Hands this controller the controllers it works with. Called once by the application controller when it is
+     * built.
+     *
+     * @param app    the application controller
+     * @param admins the controller of the admin, who knows whether the admin is logged in
+     */
+    void connect(AppController app, AdminController admins) {
+        this.app = app;
+        this.admins = admins;
+    }
+
+    /**
      * Connects the controller to the setup screen (again after the window was rebuilt).
      *
      * @param panel the setup screen
@@ -54,6 +74,17 @@ public final class SetupController implements SetupPanel.Listener {
      * the screen says why (NFR-27).
      */
     void open() {
+        open(false);
+    }
+
+    /**
+     * Prepares the setup screen for a normal match or for a test game of the admin's test mode.
+     *
+     * @param test {@code true} for a test game; refused unless the admin is logged in (NFR-30)
+     */
+    void open(boolean test) {
+        testMode = test && admins.admin().isAdmin();
+        panel.setTestMode(testMode);
         QuestionBank bank = QuestionBank.instance();
         Set<Game.Level> playable = EnumSet.noneOf(Game.Level.class);
         for (Game.Level level : Game.Level.values()) {
@@ -69,7 +100,7 @@ public final class SetupController implements SetupPanel.Listener {
 
     /**
      * Builds a real match: a new random board for the corners that have a player (FR-16), the dice of the level, a
-     * fresh deck of the question bank and the system clock.
+     * fresh deck of the question bank and the system clock. In the admin's test mode the match is a test game.
      *
      * @param level  difficulty level
      * @param setups player names and colors, in seat order
@@ -90,6 +121,11 @@ public final class SetupController implements SetupPanel.Listener {
             throw new IllegalArgumentException(String.join(" ", errors));
         }
         Board board = Board.build(level, Board.Seat.forPlayers(setups.size()), rng);
+        if (testMode && admins.admin().isAdmin()) {
+            return Game.testGame(level, board, setups, Dice.forLevel(level, rng),
+                    new Dice.Boosted(rng, Dice.ULTRA_BOOST_FACES), bank.newDeck(rng),
+                    () -> Surprise.draw(rng), rng, Clock.systemUTC());
+        }
         return new Game(level, board, setups, Dice.forLevel(level, rng),
                 new Dice.Boosted(rng, Dice.ULTRA_BOOST_FACES), bank.newDeck(rng),
                 () -> Surprise.draw(rng), rng, Clock.systemUTC());
@@ -114,7 +150,7 @@ public final class SetupController implements SetupPanel.Listener {
                     .orElse(ex.getMessage()), Assets.Texts.get("bank.easyOnly"));
             return;
         }
-        AppController.instance().startMatch(game);
+        app.startMatch(game);
     }
 
     /**
@@ -122,7 +158,14 @@ public final class SetupController implements SetupPanel.Listener {
      */
     @Override
     public void setupClosed() {
-        AppController.instance().showMenu();
+        app.showMenu();
+    }
+
+    /**
+     * @return {@code true} while the setup screen prepares a test game of the admin
+     */
+    boolean isTestMode() {
+        return testMode;
     }
 
     /**
