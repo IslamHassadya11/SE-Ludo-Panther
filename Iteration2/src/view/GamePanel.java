@@ -79,7 +79,10 @@ public final class GamePanel extends Widgets.Background implements Game.Listener
     /** How long the short "whose turn it is" message stays in the middle of the board. */
     public static final int TURN_BANNER_MILLIS = 1100;
 
-    private static final int SIDE_WIDTH = 350;
+    /** The widest the side panel gets: wide enough for most game actions on one line. */
+    private static final int SIDE_WIDTH = 440;
+    /** The narrowest the side panel gets, when the board needs the room. */
+    private static final int SIDE_MIN_WIDTH = 350;
     private static final int TEXT_WIDTH = 300;
 
     private final BoardPanel board = new BoardPanel();
@@ -93,7 +96,18 @@ public final class GamePanel extends Widgets.Background implements Game.Listener
     private final RollFormula formula = new RollFormula();
     /** The HUD title, e.g. "EASY GAME", and the board facts under it. */
     private final JLabel hudTitle = new JLabel(" ");
-    private final JLabel hudSubtitle = new JLabel(" ");
+    /** The column of the admin's test panel next to a test game, or {@code null}. */
+    private JComponent testColumn;
+    /** The red bar over a test game of the admin's test mode (NFR-30). */
+    private final JLabel testBanner = new JLabel(Assets.Texts.get("test.banner"), SwingConstants.CENTER);
+    /** The facts of the level under the title, each in its own small label: the squares and the dice. */
+    /** The column with the dice, the prompt and the turn order. */
+    private JPanel sidePanel;
+    /** The side panel in its scroll pane, which scrolls only when the window is too low for the whole panel. */
+    private JScrollPane sideColumn;
+    private final JPanel hudFacts = new JPanel(new FlowLayout(FlowLayout.LEADING, 6, 0));
+    private final FactChip squaresFact = new FactChip();
+    private final FactChip diceFact = new FactChip();
     private final Widgets.Paragraph promptLabel = new Widgets.Paragraph(" ", Theme.Fonts.BOLD, Theme.text(),
             TEXT_WIDTH);
     private final EventLog eventLog = new EventLog();
@@ -133,7 +147,33 @@ public final class GamePanel extends Widgets.Background implements Game.Listener
     public GamePanel() {
         // The same animated night background as the menu screens.
         super(new BorderLayout());
+        add(topBar(), BorderLayout.NORTH);
 
+        JPanel stage = new JPanel(new BorderLayout());
+        stage.setOpaque(false);
+        stage.add(board, BorderLayout.CENTER);
+        add(stage, BorderLayout.CENTER);
+
+        // The side panel is on the right of the board, or on the left in Hebrew and Arabic (see placeColumns).
+        sidePanel = sideContent();
+        JScrollPane sideScroll = new JScrollPane(sidePanel, ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,
+                ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+        sideScroll.setBorder(BorderFactory.createEmptyBorder());
+        sideScroll.setOpaque(false);
+        sideScroll.getViewport().setOpaque(false);
+        sideScroll.getVerticalScrollBar().setUnitIncrement(32);
+        sideColumn = sideScroll;
+        add(sideColumn, BorderLayout.EAST);
+
+        bindKeys();
+        board.setOnPieceClicked(piece -> onPieceClicked.accept(piece));
+    }
+
+    /**
+     * @return the bar along the top: the level and its facts, the game number, the round and the game time where
+     *         reading starts, Rules and Quit Game at the other end, and above them the red line of a test game
+     */
+    private JPanel topBar() {
         JPanel top = new JPanel(new BorderLayout());
         top.setOpaque(false);
         top.setBorder(BorderFactory.createEmptyBorder(10, 14, 0, 18));
@@ -143,10 +183,15 @@ public final class GamePanel extends Widgets.Background implements Game.Listener
         titleBox.setOpaque(false);
         titleBox.setLayout(new BoxLayout(titleBox, BoxLayout.Y_AXIS));
         hudTitle.setForeground(Theme.text());
-        hudSubtitle.setFont(Theme.Fonts.BASE);
-        hudSubtitle.setForeground(Theme.textMuted());
+        hudFacts.setOpaque(false);
+        hudFacts.setAlignmentX(Component.LEFT_ALIGNMENT);
+        hudFacts.setBorder(BorderFactory.createEmptyBorder(2, 0, 0, 0));
+        hudFacts.add(squaresFact);
+        hudFacts.add(diceFact);
+        ((FlowLayout) hudFacts.getLayout()).setHgap(6);
+        hudTitle.setAlignmentX(Component.LEFT_ALIGNMENT);
         titleBox.add(hudTitle);
-        titleBox.add(hudSubtitle);
+        titleBox.add(hudFacts);
         titleBox.setBorder(BorderFactory.createEmptyBorder(0, 4, 0, 14));
         left.add(titleBox);
         clockPill.setFont(Theme.Fonts.CLOCK);
@@ -177,20 +222,71 @@ public final class GamePanel extends Widgets.Background implements Game.Listener
         right.add(Box.createHorizontalStrut(Widgets.CORNER_ROOM));
         top.add(left, BorderLayout.LINE_START);
         top.add(right, BorderLayout.LINE_END);
-        add(top, BorderLayout.NORTH);
+        testBanner.setOpaque(true);
+        testBanner.setBackground(Theme.error());
+        testBanner.setForeground(Color.WHITE);
+        testBanner.setFont(Theme.Fonts.BOLD);
+        testBanner.setBorder(BorderFactory.createEmptyBorder(5, 8, 5, 8));
+        testBanner.setVisible(false);
+        top.add(testBanner, BorderLayout.NORTH);
+        return top;
+    }
 
-        JPanel stage = new JPanel(new BorderLayout());
-        stage.setOpaque(false);
-        stage.add(board, BorderLayout.CENTER);
-        add(stage, BorderLayout.CENTER);
+    /**
+     * The side panel takes only the width the board does not need, between its narrowest and widest. In a window
+     * too low for all of it (a small screen or display scaling), it scrolls instead of cutting off its bottom.
+     */
+    private final class SidePanel extends JPanel implements Scrollable {
+        @Override
+        public Dimension getPreferredSize() {
+            return new Dimension(sideWidth(), contentHeight());
+        }
 
-        JPanel side = new JPanel();
+        /**
+         * @return the height all parts of the side panel need
+         */
+        int contentHeight() {
+            return getLayout().preferredLayoutSize(this).height;
+        }
+
+        @Override
+        public Dimension getPreferredScrollableViewportSize() {
+            return getPreferredSize();
+        }
+
+        @Override
+        public int getScrollableUnitIncrement(Rectangle visible, int orientation, int direction) {
+            return 32;
+        }
+
+        @Override
+        public int getScrollableBlockIncrement(Rectangle visible, int orientation, int direction) {
+            return visible.height;
+        }
+
+        @Override
+        public boolean getScrollableTracksViewportWidth() {
+            return true;
+        }
+
+        @Override
+        public boolean getScrollableTracksViewportHeight() {
+            return getParent() instanceof JViewport viewport && viewport.getHeight() >= contentHeight();
+        }
+    }
+
+    /**
+     * @return the side panel with everything of the turn: the current player, the dice and the Roll button, the roll
+     *         in words, what to do now, the game actions and the turn order
+     */
+    private JPanel sideContent() {
+        JPanel side = new SidePanel();
         side.setLayout(new BoxLayout(side, BoxLayout.Y_AXIS));
         side.setOpaque(false);
         side.setBorder(BorderFactory.createEmptyBorder(12, 4, 16, 18));
-        side.setPreferredSize(new Dimension(SIDE_WIDTH, 600));
 
-        rollButton.setPreferredSize(new Dimension(SIDE_WIDTH - 22, 58));
+        rollButton.setPreferredSize(new Dimension(SIDE_MIN_WIDTH - 22, 58));
+        rollButton.setMaximumSize(new Dimension(SIDE_WIDTH - 22, 58));
         rollButton.setFont(Theme.Fonts.baseFont(19, true));
         rollButton.setFocusable(false);
         rollButton.setToolTipText(Assets.Texts.get("game.rollTip"));
@@ -205,7 +301,7 @@ public final class GamePanel extends Widgets.Background implements Game.Listener
         diceRow.add(dice, BorderLayout.CENTER);
         diceRow.add(rollButton, BorderLayout.SOUTH);
         diceRow.setMaximumSize(new Dimension(SIDE_WIDTH - 22, DiceView.HEIGHT + 62));
-        diceRow.setMinimumSize(new Dimension(SIDE_WIDTH - 22, DiceView.HEIGHT + 62));
+        diceRow.setMinimumSize(new Dimension(SIDE_MIN_WIDTH - 22, DiceView.HEIGHT + 62));
 
         addToSidePanel(side, playerCard);
         addToSidePanel(side, Box.createVerticalStrut(4));
@@ -226,9 +322,14 @@ public final class GamePanel extends Widgets.Background implements Game.Listener
         addToSidePanel(side, Box.createVerticalStrut(4));
         addToSidePanel(side, playersList);
         side.add(Box.createVerticalGlue());
-        // The side panel is always on the right of the board, in every language.
-        add(side, BorderLayout.EAST);
+        return side;
+    }
 
+    /**
+     * Connects the keyboard: Space or Enter rolls, Escape quits, F1 opens the rules, and the numbers 1 to 4 choose a
+     * panther.
+     */
+    private void bindKeys() {
         Runnable roll = () -> {
             if (rollButton.isEnabled()) {
                 rollButton.doClick();
@@ -244,7 +345,6 @@ public final class GamePanel extends Widgets.Background implements Game.Listener
             bindKey(String.valueOf(n), "piece" + n, choose);
             bindKey("NUMPAD" + n, "numpad" + n, choose);
         }
-        board.setOnPieceClicked(piece -> onPieceClicked.accept(piece));
     }
 
     /**
@@ -300,6 +400,8 @@ public final class GamePanel extends Widgets.Background implements Game.Listener
     public void bind(Game.State game, int gameId) {
         unbind();
         this.game = game;
+        placeColumns();
+        testBanner.setVisible(game.isTestGame());
         gameNumberPill.setText(Assets.Texts.get("game.id", gameId));
         board.setGame(game);
         game.addListener(this);
@@ -311,7 +413,8 @@ public final class GamePanel extends Widgets.Background implements Game.Listener
         hudTitle.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 10));
         String dice = game.level().multiplierDieName().isEmpty() ? Assets.Texts.get("hud.stepDie")
                 : Assets.Texts.get("hud.stepAnd", game.level().multiplierDieName());
-        hudSubtitle.setText(Assets.Texts.get("hud.squares", game.board().sharedTrack().size()) + "  ·  " + dice);
+        squaresFact.setText(Assets.Texts.get("hud.squares", game.board().sharedTrack().size()));
+        diceFact.setText(dice);
         playerRows.clear();
         playersList.removeAll();
         for (Player player : game.players()) {
@@ -549,8 +652,14 @@ public final class GamePanel extends Widgets.Background implements Game.Listener
     @Override
     public void pieceMoved(Move.Result result) {
         String tag = !result.captured().isEmpty() ? "EAT" : result.pieceFinished() ? "HOME" : "MOVE";
-        eventLog.addEntry(tag, Theme.neonOf(result.move().piece().owner().color()),
-                Assets.Texts.move(result, game.ranking()));
+        Move.Kind moved = result.move().kind();
+        boolean answerMove = moved == Move.Kind.QUESTION_FORWARD || moved == Move.Kind.QUESTION_BACK;
+        // The answer already has its line in the log ("Right answer, Rami! …"); its move gets one only when it
+        // captured or brought the panther home.
+        if (!answerMove || !result.captured().isEmpty() || result.pieceFinished()) {
+            eventLog.addEntry(tag, Theme.neonOf(result.move().piece().owner().color()),
+                    Assets.Texts.move(result, game.ranking()));
+        }
         Move.Kind kind = result.move().kind();
         if (kind == Move.Kind.RELEASE) {
             Assets.Sound.play(Assets.Sound.Effect.RELEASE);
@@ -640,7 +749,7 @@ public final class GamePanel extends Widgets.Background implements Game.Listener
     public void questionAnswered(Game.Answer answer) {
         Assets.Sound.play(answer.wasCorrect() ? Assets.Sound.Effect.RIGHT : Assets.Sound.Effect.WRONG);
         eventLog.addEntry(answer.wasCorrect() ? "SMART" : "OOPS", answer.wasCorrect() ? Theme.success() : Theme.error(),
-                Assets.Texts.answered(answer));
+                Assets.Texts.answeredForLog(answer));
         int steps = answer.question().steps();
         board.comicBurst(Assets.Texts.get((answer.wasCorrect() ? "pop.right" : "pop.wrong") + (1 + new Random().nextInt(3))),
                 Assets.Texts.get(answer.wasCorrect() ? "pop.forward" : "pop.back", steps), answer.player());
@@ -667,6 +776,63 @@ public final class GamePanel extends Widgets.Background implements Game.Listener
     @Override
     public void victimRolled(Piece victim, int stepRoll, int steps) {
         setPrompt(Assets.Texts.victimRolled(victim, stepRoll, steps));
+        refreshControls();
+    }
+
+    /**
+     * Shows the admin's test panel in a column next to the board of a test game (on the left, or on the right in Hebrew
+     * and Arabic), or removes it. The board becomes smaller to
+     * make room for it.
+     *
+     * @param controls the test panel, or {@code null} to remove it
+     */
+    public void setTestControls(JComponent controls) {
+        if (testColumn != null) {
+            remove(testColumn);
+            testColumn = null;
+        }
+        if (controls != null) {
+            JScrollPane scroll = new JScrollPane(controls, ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,
+                    ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+            scroll.setBorder(BorderFactory.createEmptyBorder(8, 10, 10, 0));
+            scroll.setOpaque(false);
+            scroll.getViewport().setOpaque(false);
+            // Fast, smooth wheel scrolling: a big step per notch, and a whole page per click on the track.
+            scroll.getVerticalScrollBar().setUnitIncrement(TestPanel.SCROLL_STEP);
+            scroll.getVerticalScrollBar().setBlockIncrement(TestPanel.SCROLL_STEP * 6);
+            testColumn = scroll;
+        }
+        placeColumns();
+        revalidate();
+        repaint();
+    }
+
+    /**
+     * Puts the side panel and the test panel on their sides of the board in the reading direction of the language: in
+     * English and Russian the test panel is on the left and the side panel on the right; in Hebrew and Arabic they swap.
+     */
+    private void placeColumns() {
+        boolean rtl = Assets.Texts.language().isRightToLeft();
+        if (sidePanel != null) {
+            remove(sideColumn);
+            // The wider margin is on the outer edge of the window.
+            sidePanel.setBorder(BorderFactory.createEmptyBorder(12, rtl ? 18 : 4, 16, rtl ? 4 : 18));
+            add(sideColumn, rtl ? BorderLayout.WEST : BorderLayout.EAST);
+        }
+        if (testColumn != null) {
+            remove(testColumn);
+            testColumn.setBorder(BorderFactory.createEmptyBorder(8, rtl ? 0 : 10, 10, rtl ? 10 : 0));
+            add(testColumn, rtl ? BorderLayout.EAST : BorderLayout.WEST);
+        }
+    }
+
+    /**
+     * The admin moved a panther of a test game by hand: the board and the side panel are drawn again.
+     */
+    @Override
+    public void testChanged() {
+        board.repaint();
+        playersList.repaint();
         refreshControls();
     }
 
@@ -756,7 +922,7 @@ public final class GamePanel extends Widgets.Background implements Game.Listener
      */
     private String diceCaption() {
         return game.lastRollWasBonus() || game.nextRollIsBonus()
-                ? Game.Level.HARD.multiplierDieName() : game.level().multiplierDieName();
+                ? Dice.ULTRA_BOOST_NAME : game.level().multiplierDieName();
     }
 
     /**
@@ -764,13 +930,6 @@ public final class GamePanel extends Widgets.Background implements Game.Listener
      */
     private java.awt.Color colorOfCurrent() {
         return Theme.neonOf(game.currentPlayer().color());
-    }
-
-    /**
-     * Pops up a message in the middle of the board in a player's color.
-     */
-    private void showBanner(String title, String text, Player player, int millis, Runnable onClose) {
-        showBanner(title, text, player, millis, onClose, null);
     }
 
     /**
@@ -822,6 +981,22 @@ public final class GamePanel extends Widgets.Background implements Game.Listener
     }
 
     /**
+     * @return the width of the side panel: what is left next to the square board and the test panel, at least
+     *         {@link #SIDE_MIN_WIDTH} and at most {@link #SIDE_WIDTH}
+     */
+    private int sideWidth() {
+        if (getWidth() == 0) {
+            return SIDE_MIN_WIDTH;
+        }
+        Component top = ((BorderLayout) getLayout()).getLayoutComponent(BorderLayout.NORTH);
+        int boardSide = getHeight() - (top == null ? 0 : top.getPreferredSize().height) - getInsets().top
+                - getInsets().bottom;
+        int test = testColumn == null ? 0 : testColumn.getPreferredSize().width;
+        int left = getWidth() - getInsets().left - getInsets().right - test - boardSide - 24;
+        return Math.max(SIDE_MIN_WIDTH, Math.min(SIDE_WIDTH, left));
+    }
+
+    /**
      * Adds a component to the side panel, left-aligned.
      */
     private static void addToSidePanel(JPanel panel, Component component) {
@@ -849,10 +1024,10 @@ public final class GamePanel extends Widgets.Background implements Game.Listener
          */
         EventLog() {
             setOpaque(false);
-            setPreferredSize(new Dimension(SIDE_WIDTH - 22, 150));
+            setPreferredSize(new Dimension(SIDE_MIN_WIDTH - 22, 150));
             setMaximumSize(new Dimension(SIDE_WIDTH, 150));
             // On a short window the log gives up its height first, so the player card and the dice stay whole.
-            setMinimumSize(new Dimension(SIDE_WIDTH - 22, 40));
+            setMinimumSize(new Dimension(SIDE_MIN_WIDTH - 22, 40));
         }
 
         /**
@@ -887,13 +1062,19 @@ public final class GamePanel extends Widgets.Background implements Game.Listener
             String heading = Assets.Texts.get("game.log");
             g2.drawString(heading, (float) Widgets.startX(this, 0, small.stringWidth(heading)), small.getAscent());
             double y = small.getHeight() + 4;
-            for (int i = 0; i < entries.size() && y < getHeight() - 8; i++) {
+            for (int i = 0; i < entries.size(); i++) {
                 Entry e = entries.get(i);
                 String tag = Assets.Texts.get("log." + e.tag());
                 Font tagFont = Theme.Fonts.comicFont(14f, tag);
                 FontMetrics tf = g2.getFontMetrics(tagFont);
                 double pw = tf.stringWidth(tag) + 12;
                 double ph = 17;
+                // Only whole entries: an entry that does not fit any more is left out, so nothing is drawn over the
+                // turn order below the log.
+                int lineCount = Math.min(2, wrap(small, e.text(), getWidth() - pw - 12).size());
+                if (y + Math.max(ph, lineCount * small.getHeight()) > getHeight()) {
+                    break;
+                }
                 java.awt.geom.RoundRectangle2D pill = new java.awt.geom.RoundRectangle2D.Double(Widgets.startX(this, 0, pw), y, pw,
                         ph, 6, 6);
                 g2.setColor(e.color());
@@ -972,9 +1153,13 @@ public final class GamePanel extends Widgets.Background implements Game.Listener
 
     /**
      * One line of the turn-order list and scoreboard (FR-05): mini panther, name and color, how many opponents the player
-     * has eaten ("CHOMP ×n"), one LED per piece that is home, and the final place once the player has finished.
+     * has eaten ("CHOMP ×n"), a small home icon with how many of the player's panthers are home ("1/4"), and the final
+     * place once the player has finished.
      */
     public static final class RankingRow extends JComponent {
+
+        /** Size of the home icon next to the number of panthers home. */
+        private static final int HOME_ICON = 16;
 
         private final Player player;
         private boolean current;
@@ -1020,7 +1205,10 @@ public final class GamePanel extends Widgets.Background implements Game.Listener
             Theme.Panther.paintAvatar(g2, Widgets.startX(this, 7, 30) + 15, cy, 30, Theme.colorOf(player.color()),
                     current ? 0.4 : 0);
 
-            int ledsWidth = player.pieces().size() * 14 + 8;
+            // How many panthers are home, as a small home icon and "1/4".
+            String homeText = Assets.Texts.directional(player.finishedCount() + "/" + player.pieces().size());
+            g2.setFont(Theme.Fonts.SMALL);
+            int ledsWidth = HOME_ICON + 4 + g2.getFontMetrics().stringWidth(homeText) + 10;
             String placeText = place > 0 ? Assets.Texts.ordinal(place) : "";
             g2.setFont(Theme.Fonts.SMALL);
             int placeWidth = place > 0 ? g2.getFontMetrics().stringWidth(placeText) + 12 : 0;
@@ -1033,12 +1221,7 @@ public final class GamePanel extends Widgets.Background implements Game.Listener
             FontMetrics fm = g2.getFontMetrics();
             String label = Assets.Texts.nameAndColor(player);
             double maxWidth = getWidth() - 44 - ledsWidth - placeWidth - chompWidth - 8;
-            if (fm.stringWidth(label) > maxWidth) {
-                while (label.length() > 1 && fm.stringWidth(label + "…") > maxWidth) {
-                    label = label.substring(0, label.length() - 1);
-                }
-                label += "…";
-            }
+            label = Theme.Fonts.shortened(fm, label, maxWidth);
             g2.setColor(Theme.text());
             g2.drawString(label, (float) Widgets.startX(this, 44, fm.stringWidth(label)),
                     (float) (cy + (fm.getAscent() - fm.getDescent()) / 2.0));
@@ -1048,16 +1231,13 @@ public final class GamePanel extends Widgets.Background implements Game.Listener
             g2.setColor(captures > 0 ? Theme.pantherGold() : Theme.alpha(Theme.textMuted(), 0.6));
             g2.drawString(chomp, (float) Widgets.startX(this, x - chompWidth + 6, chompWidth - 12),
                     (float) (cy + g2.getFontMetrics().getAscent() / 2.0 - 1));
-            int home = player.finishedCount();
-            for (int i = 0; i < player.pieces().size(); i++) {
-                double lx = Widgets.startX(this, x + 8 + i * 14, 0);
-                if (i < home) {
-                    Theme.Glow.paintLed(g2, lx, cy, 3, color, 1);
-                } else {
-                    g2.setColor(Theme.gridColor());
-                    g2.fill(new java.awt.geom.Ellipse2D.Double(lx - 3, cy - 3, 6, 6));
-                }
-            }
+            Icon homeIcon = Theme.iconOf("square_home", HOME_ICON);
+            homeIcon.paintIcon(this, g2, (int) Widgets.startX(this, x + 6, HOME_ICON), (int) (cy - HOME_ICON / 2.0));
+            g2.setFont(Theme.Fonts.SMALL);
+            g2.setColor(player.finishedCount() > 0 ? Theme.text() : Theme.textMuted());
+            FontMetrics hm = g2.getFontMetrics();
+            g2.drawString(homeText, (float) Widgets.startX(this, x + 6 + HOME_ICON + 4, hm.stringWidth(homeText)),
+                    (float) (cy + (hm.getAscent() - hm.getDescent()) / 2.0));
             if (place > 0) {
                 g2.setFont(Theme.Fonts.SMALL);
                 g2.setColor(place == 1 ? Theme.pantherGold() : Theme.textMuted());
@@ -1135,7 +1315,7 @@ public final class GamePanel extends Widgets.Background implements Game.Listener
                     {"×"}, {"("},
                     {String.valueOf(roll.multiplier()), Theme.pantherGold(), multiplierName},
                     {"−"}, {"1"}, {")"}, {"="},
-                    {String.valueOf(roll.trackSteps()), new Color(0xFF4FB8), Assets.Texts.get("formula.steps")}};
+                    {String.valueOf(roll.trackSteps()), Theme.Brand.PINK, Assets.Texts.get("formula.steps")}};
             Font number = Theme.Fonts.comicFont(30f);
             Font operator = Theme.Fonts.baseFont(22, true);
             Font caption = Theme.Fonts.comicFont(12f);
@@ -1184,57 +1364,6 @@ public final class GamePanel extends Widgets.Background implements Game.Listener
             String lane = Assets.Texts.get("formula.homeLane", roll.homeLaneSteps());
             FontMetrics lm = g2.getFontMetrics();
             g2.drawString(lane, (float) (rtl ? getWidth() / scale - lm.stringWidth(lane) - 2 : 2), 86f);
-            g2.dispose();
-        }
-    }
-
-    /**
-     * An on/off switch: a small pill with a sliding knob and a label next to it.
-     */
-    public static final class ToggleSwitch extends JToggleButton {
-
-        private final Color accent;
-
-        /**
-         * @param text   label
-         * @param accent color when on
-         */
-        public ToggleSwitch(String text, Color accent) {
-            super(text);
-            this.accent = accent;
-            setFont(Theme.Fonts.SMALL);
-            setContentAreaFilled(false);
-            setBorderPainted(false);
-            setFocusPainted(false);
-            setFocusable(false);
-            setOpaque(false);
-            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-            addActionListener(e -> Assets.Sound.play(Assets.Sound.Effect.CLICK));
-            FontMetrics fm = getFontMetrics(getFont());
-            setPreferredSize(new Dimension(56 + fm.stringWidth(text), 36));
-        }
-
-        @Override
-        protected void paintComponent(Graphics g) {
-            Graphics2D g2 = (Graphics2D) g.create();
-            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-            double cy = getHeight() / 2.0;
-            RoundRectangle2D pill = new RoundRectangle2D.Double(2, cy - 11, 40, 22, 22, 22);
-            g2.setColor(isSelected() ? accent
-                    : Theme.mode() == Theme.Mode.LIGHT ? new Color(0xE2DEF0) : Theme.surfaceHighlight());
-            g2.fill(pill);
-            Theme.Glow.paintGlowStroke(g2, pill, isSelected() ? accent : Theme.textMuted(), 1.2f, isSelected() ? 0.6 : 0.2);
-            double knob = isSelected() ? 2 + 40 - 19 : 5;
-            Ellipse2D k = new Ellipse2D.Double(knob, cy - 7, 14, 14);
-            g2.setColor(new Color(0, 0, 0, 50));
-            g2.fill(new Ellipse2D.Double(knob, cy - 6, 14, 14));
-            g2.setColor(Color.WHITE);
-            g2.fill(k);
-            g2.setFont(getFont());
-            g2.setColor(Theme.text());
-            FontMetrics fm = g2.getFontMetrics();
-            g2.drawString(getText(), 50f, (float) (cy + (fm.getAscent() - fm.getDescent()) / 2.0));
             g2.dispose();
         }
     }
@@ -1368,22 +1497,12 @@ public final class GamePanel extends Widgets.Background implements Game.Listener
             g2.drawString(nowPlaying, (float) Widgets.startX(this, textX, g2.getFontMetrics().stringWidth(nowPlaying)), (float) top);
             String name = player.name().toUpperCase(java.util.Locale.ROOT);
             String colorName = Assets.Texts.color(player.color()).toUpperCase(java.util.Locale.ROOT);
-            Font nameFont = Theme.Fonts.comicFont(30f, name);
+            int colorWidth = g2.getFontMetrics(Theme.Fonts.comicFont(17f, colorName)).stringWidth(colorName) + 8;
+            Font nameFont = Theme.Fonts.fit(g2, name, Theme.Fonts.comicFont(30f, name), maxWidth - colorWidth, 16);
             g2.setFont(nameFont);
             FontMetrics nf = g2.getFontMetrics();
-            int colorWidth = g2.getFontMetrics(Theme.Fonts.comicFont(17f, colorName)).stringWidth(colorName) + 8;
-            while (nameFont.getSize2D() > 16 && nf.stringWidth(name) + colorWidth > maxWidth) {
-                nameFont = nameFont.deriveFont(nameFont.getSize2D() - 1);
-                g2.setFont(nameFont);
-                nf = g2.getFontMetrics();
-            }
             // A name that is still too long is cut with "…".
-            if (nf.stringWidth(name) + colorWidth > maxWidth) {
-                while (name.length() > 1 && nf.stringWidth(name + "…") + colorWidth > maxWidth) {
-                    name = name.substring(0, name.length() - 1);
-                }
-                name = name + "…";
-            }
+            name = Theme.Fonts.shortened(nf, name, maxWidth - colorWidth);
             g2.setColor(Theme.text());
             int nameWidth = nf.stringWidth(name);
             g2.drawString(Assets.Texts.directional(name), (float) Widgets.startX(this, textX, nameWidth), (float) (top + 28));
@@ -1400,17 +1519,6 @@ public final class GamePanel extends Widgets.Background implements Game.Listener
             g2.setColor(countdown && warning || computer ? ringColor : Theme.text());
             g2.drawString(status, (float) Widgets.startX(this, textX, sm.stringWidth(status)), (float) (top + 64));
             g2.dispose();
-        }
-
-        /**
-         * Shrinks the font of a long name until it fits, but never below 16 pt (NFR-03).
-         */
-        private static Font fit(Graphics2D g2, String text, double maxWidth, Font preferred) {
-            Font font = preferred;
-            while (font.getSize() > 16 && g2.getFontMetrics(font).stringWidth(text) > maxWidth) {
-                font = font.deriveFont((float) font.getSize() - 1);
-            }
-            return font;
         }
     }
 
@@ -1767,6 +1875,37 @@ public final class GamePanel extends Widgets.Background implements Game.Listener
         private static double[] normalize(double x, double y, double z) {
             double l = Math.sqrt(x * x + y * y + z * z);
             return new double[]{x / l, y / l, z / l};
+        }
+    }
+
+    /**
+     * A small rounded label for one fact of the level under the title ("116 squares", "Step die + Boost die").
+     */
+    private static final class FactChip extends JLabel {
+
+        /**
+         * Creates an empty label.
+         */
+        FactChip() {
+            super(" ");
+            setFont(Theme.Fonts.baseFont(13, true));
+            setForeground(Theme.textMuted());
+            setBorder(BorderFactory.createEmptyBorder(2, 10, 2, 10));
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            java.awt.geom.RoundRectangle2D pill = new java.awt.geom.RoundRectangle2D.Double(1, 1, getWidth() - 2,
+                    getHeight() - 2, getHeight() - 2, getHeight() - 2);
+            g2.setColor(Theme.alpha(Theme.surface(), 0.75));
+            g2.fill(pill);
+            g2.setColor(Theme.alpha(Theme.textMuted(), 0.45));
+            g2.setStroke(new BasicStroke(1.3f));
+            g2.draw(pill);
+            g2.dispose();
+            super.paintComponent(g);
         }
     }
 }

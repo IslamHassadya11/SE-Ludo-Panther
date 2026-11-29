@@ -12,7 +12,8 @@ import java.util.List; // java.util.List, not java.awt.List
 /**
  * The victory screen (FR-55): a comic "VICTORY!" burst with confetti, the podium with every player's panther, "who ate
  * who" (the food chain of the match) and a table of match statistics, plus the level, game time and whether the game
- * was saved to the history. It follows the appearance (dark or light).
+ * was saved to the history. It follows the appearance (dark or light). The comic AWARDS! button opens the awards of the
+ * match ({@link AwardsPage}).
  */
 public final class GameOverPanel extends Widgets.Background {
 
@@ -35,6 +36,11 @@ public final class GameOverPanel extends Widgets.Background {
          * Game History was pressed.
          */
         void historyChosen();
+
+        /**
+         * AWARDS! was pressed.
+         */
+        void awardsChosen();
     }
 
     /** Colors of the podium steps: gold, silver, bronze and purple. */
@@ -43,7 +49,7 @@ public final class GameOverPanel extends Widgets.Background {
 
     private final FactTile levelChip = new FactTile("tile_dice", Theme.neonPurple());
     private final FactTile timeChip = new FactTile(null, Theme.neonCyan());
-    private final FactTile playersChip = new FactTile("icon_players", new Color(0xFF4FB8));
+    private final FactTile playersChip = new FactTile("icon_players", Theme.Brand.PINK);
     private final FactTile gameChip = new FactTile("icon_game_number", Theme.neonCyan());
     private final FactTile savedChip = new FactTile(null, Theme.success());
     private int gameId = -1;
@@ -52,6 +58,7 @@ public final class GameOverPanel extends Widgets.Background {
     private final Widgets.Button newGame = new Widgets.Button(Assets.Texts.get("menu.newGame"), Theme.neonPurple(), true);
     private final Widgets.Button menu = new Widgets.Button(Assets.Texts.get("admin.mainMenu"), Theme.neonCyan(), false);
     private final Widgets.Button history = new Widgets.Button(Assets.Texts.get("menu.history"), Theme.neonCyan(), false);
+    private final JButton awards = AwardsPage.awardsButton();
 
     /**
      * Builds the screen.
@@ -63,7 +70,8 @@ public final class GameOverPanel extends Widgets.Background {
         JPanel top = new JPanel(new BorderLayout());
         top.setOpaque(false);
         // The facts of the game as a row of neon chips: level, time, players, game number and "saved".
-        JPanel infos = new JPanel(new FlowLayout(FlowLayout.LEADING, 8, 4));
+        // In a narrow window the chips go on to a second row, and the top bar grows for it.
+        JPanel infos = new JPanel(new Widgets.WrapLayout(FlowLayout.LEADING, 8, 4));
         infos.setOpaque(false);
         for (FactTile chip : new FactTile[]{levelChip, timeChip, playersChip, gameChip, savedChip}) {
             infos.add(chip);
@@ -72,12 +80,13 @@ public final class GameOverPanel extends Widgets.Background {
         top.add(infos, BorderLayout.CENTER);
         JPanel buttons = new JPanel(new FlowLayout(FlowLayout.TRAILING, 8, 0));
         buttons.setOpaque(false);
+        buttons.add(awards);
         history.setIconName("icon_history");
         menu.setIconName("square_home");
         // The same comic gradient style as New Game.
-        menu.setGradient(new Color(0x2CE5FF), new Color(0x8B5CF6));
-        history.setGradient(new Color(0x2E9BFF), new Color(0x2CE5FF));
-        newGame.setGradient(new Color(0x8B5CF6), new Color(0xFF4FB8));
+        menu.setGradient(Theme.Brand.CYAN, Theme.Brand.PURPLE);
+        history.setGradient(Theme.Brand.BLUE, Theme.Brand.CYAN);
+        newGame.setGradient(Theme.Brand.PURPLE, Theme.Brand.PINK);
         newGame.setIconName("feature_dice_king");
         for (Widgets.Button button : new Widgets.Button[]{menu, history, newGame}) {
             button.setFont(Theme.Fonts.BOLD);
@@ -107,6 +116,16 @@ public final class GameOverPanel extends Widgets.Background {
                 saved ? Theme.success() : Theme.error(), saved ? FactTile.CHECK : FactTile.CROSS);
         savedChip.setVisible(true);
         gameChip.setFact(Assets.Texts.get("over.chip.game"), "#" + gameId, null, 0);
+    }
+
+    /**
+     * Says that this was a test game of the admin's test mode, which is never saved to the game history (NFR-30).
+     */
+    public void showTestGame() {
+        gameId = -1;
+        savedChip.setFact(null, Assets.Texts.get("test.notSaved"), Theme.error(), FactTile.CROSS);
+        savedChip.setVisible(true);
+        gameChip.setVisible(false);
     }
 
     /**
@@ -151,6 +170,7 @@ public final class GameOverPanel extends Widgets.Background {
         setOnNewGame(listener::newGameChosen);
         setOnMenu(listener::menuChosen);
         setOnHistory(listener::historyChosen);
+        awards.addActionListener(e -> listener.awardsChosen());
     }
 
     /**
@@ -232,7 +252,7 @@ public final class GameOverPanel extends Widgets.Background {
         private final double[][] confetti = new double[CONFETTI][5];
         private List<Player> ranking = List.of();
         private List<Player> players = List.of();
-        private Game.Stats stats;
+        private GameStats stats;
         private String caption = "";
         private long shownAt;
 
@@ -505,46 +525,120 @@ public final class GameOverPanel extends Widgets.Background {
         }
 
         /**
-         * The food chain: every player's avatar around the middle, an arrow from eater to victim with how often,
-         * or "PEACEFUL GAME!" when nobody was eaten.
+         * The food chain, in a comic card with a pink-to-purple band that holds the title, "the food chain" and the top
+         * eater: the panthers in a ring, each with its name and how many it ate and lost, and an arrow from each eater
+         * to each panther it ate with how often; or a green "PEACEFUL GAME!" burst in the middle when nobody was eaten.
          */
         private void paintFoodChain(Graphics2D g2, double x, double y, double width, double height) {
-            RoundRectangle2D card = new RoundRectangle2D.Double(x, y, width, height, 22, 22);
-            g2.setColor(Theme.alpha(Theme.surface(), 0.94));
-            g2.fill(card);
-            g2.setColor(Theme.gridColor());
-            g2.setStroke(new BasicStroke(2f));
-            g2.draw(card);
+            Rectangle2D bounds = new Rectangle2D.Double(x, y, width, height);
             boolean rtl = !getComponentOrientation().isLeftToRight();
-            comicText(g2, Assets.Texts.get("over.whoAteWho"), rtl ? x + width - 120 : x + 120, y + 30, 32,
-                    Theme.pantherGold(), 210);
-            g2.setFont(Theme.Fonts.BASE);
-            g2.setColor(Theme.textMuted());
-            String foodChain = Assets.Texts.get("over.foodChain");
-            int chainWidth = g2.getFontMetrics().stringWidth(foodChain);
-            g2.drawString(foodChain, (float) (rtl ? x + width - 22 - chainWidth : x + 22), (float) (y + 64));
+            double band = 56;
+            paintChainCard(g2, bounds, band, rtl);
+            double titleEnd = paintChainTitle(g2, bounds, rtl);
 
+            // The panthers in a ring under the band, each with its name and how many it ate and lost; an arrow in the
+            // eater's color with "×n" from each eater to each panther it ate.
             int n = players.size();
+            double areaTop = y + band + 3;
+            double areaHeight = height - band - 3;
             double cx = x + width / 2;
-            double cy = y + height * 0.58;
-            double radius = Math.min(width * 0.3, height * 0.3);
-            double avatar = Math.min(60, height * 0.22);
+            double cy = areaTop + areaHeight * 0.5;
+            double radius = Math.min(width * 0.3, areaHeight * 0.32);
+            double avatar = Math.min(60, areaHeight * 0.2);
             Point2D[] at = new Point2D[n];
             for (int i = 0; i < n; i++) {
                 double a = -Math.PI / 2 + i * 2 * Math.PI / n;
                 at[i] = new Point2D.Double(cx + Math.cos(a) * radius * 1.25, cy + Math.sin(a) * radius);
             }
+            int eats = paintEatArrows(g2, at, avatar);
+            if (eats == 0) {
+                // Nobody was eaten: a green "PEACEFUL GAME!" burst in the free middle of the ring.
+                Theme.Comic.paintBurst(g2, cx, cy, Math.min(width * 0.5, 290), Math.min(areaHeight * 0.3, 100),
+                        Theme.success(), Assets.Texts.get("over.peaceful").toUpperCase(Locale.ROOT), 28f, -0.05);
+            }
+            for (int i = 0; i < n; i++) {
+                paintRingPanther(g2, players.get(i), at[i], avatar, bounds, rtl);
+            }
+            Player top = topEater();
+            if (eats > 0 && top != null) {
+                paintTopEater(g2, top, bounds, titleEnd, rtl);
+            }
+        }
+
+        /**
+         * Paints the comic card of the food chain: a hard ink shadow, a soft paper gradient, a pink-to-purple band
+         * for the title and an ink frame.
+         *
+         * @param g2     where to paint
+         * @param bounds the place of the card
+         * @param band   the height of the band along its top
+         * @param rtl    {@code true} in Hebrew and Arabic, where the band runs the other way
+         */
+        private void paintChainCard(Graphics2D g2, Rectangle2D bounds, double band, boolean rtl) {
+            double x = bounds.getX();
+            double y = bounds.getY();
+            double width = bounds.getWidth();
+            double height = bounds.getHeight();
+            RoundRectangle2D card = new RoundRectangle2D.Double(x, y, width, height, 22, 22);
+            boolean light = Theme.mode() == Theme.Mode.LIGHT;
+            g2.setColor(Theme.Comic.cardShadow());
+            g2.fill(new RoundRectangle2D.Double(x + 6, y + 8, width, height, 22, 22));
+            g2.setPaint(new GradientPaint((float) x, (float) y, light ? Color.WHITE : Theme.surface(), (float) x,
+                    (float) (y + height), light ? new Color(0xF3EEFF) : Theme.surfaceHighlight()));
+            g2.fill(card);
+            Shape clip = g2.getClip();
+            g2.clip(card);
+            g2.setPaint(new GradientPaint((float) x, (float) y, rtl ? Theme.Brand.DEEP_PURPLE : Theme.Brand.DEEP_PINK,
+                    (float) (x + width), (float) y, rtl ? Theme.Brand.DEEP_PINK : Theme.Brand.DEEP_PURPLE));
+            g2.fill(new Rectangle2D.Double(x, y, width, band));
+            g2.setColor(Theme.Comic.inkColor());
+            g2.fill(new Rectangle2D.Double(x, y + band, width, 3));
+            g2.setClip(clip);
+            g2.setColor(Theme.Comic.inkColor());
+            g2.setStroke(new BasicStroke(3f));
+            g2.draw(card);
+        }
+
+        /**
+         * Paints the title and "the food chain" on one line in the band, in the same comic letters, from the reading
+         * side.
+         *
+         * @param g2     where to paint
+         * @param bounds the place of the card
+         * @param rtl    {@code true} in Hebrew and Arabic
+         * @return how far from the reading side of the card the two texts reach
+         */
+        private double paintChainTitle(Graphics2D g2, Rectangle2D bounds, boolean rtl) {
+            double x = bounds.getX();
+            double y = bounds.getY();
+            double width = bounds.getWidth();
+            String whoAteWho = Assets.Texts.get("over.whoAteWho");
+            double titleWidth = comicWidth(g2, whoAteWho, 32, 230);
+            comicText(g2, whoAteWho, rtl ? x + width - 22 - titleWidth / 2 : x + 22 + titleWidth / 2, y + 28, 32,
+                    Color.WHITE, 230);
+            String foodChain = Assets.Texts.get("over.foodChain");
+            double chainWidth = comicWidth(g2, foodChain, 18, 180);
+            double chainStart = 22 + titleWidth + 14;
+            comicText(g2, foodChain, rtl ? x + width - chainStart - chainWidth / 2 : x + chainStart + chainWidth / 2,
+                    y + 32, 18, new Color(0xFFE3F1), 180);
+            return chainStart + chainWidth;
+        }
+
+        /**
+         * Paints an arrow from each eater to each panther it ate: first every arrow, then every "×n" label on top, so
+         * no arrow is ever drawn over a number.
+         *
+         * @param g2     where to paint
+         * @param at     where each player's panther stands in the ring
+         * @param avatar the size of a panther
+         * @return how many times a panther was eaten in the whole game
+         */
+        private int paintEatArrows(Graphics2D g2, Point2D[] at, double avatar) {
+            int n = players.size();
             int eats = 0;
-            Player top = null;
-            int best = 0;
-            // First every arrow, then every "×n" label on top, so no arrow is ever drawn over a number.
             List<Runnable> labels = new ArrayList<>();
             for (int i = 0; i < n; i++) {
                 Player eater = players.get(i);
-                if (stats.captures(eater) > best) {
-                    best = stats.captures(eater);
-                    top = eater;
-                }
                 for (int j = 0; j < n; j++) {
                     int times = stats.captures(eater, players.get(j));
                     if (times > 0) {
@@ -554,49 +648,106 @@ public final class GameOverPanel extends Widgets.Background {
                 }
             }
             labels.forEach(Runnable::run);
-            for (int i = 0; i < n; i++) {
-                Player player = players.get(i);
-                Theme.Panther.paintAvatar(g2, at[i].getX(), at[i].getY(), avatar, Theme.colorOf(player.color()),
-                        0.25);
-                boolean rightSide = at[i].getX() >= cx - 1;
-                String name = Assets.Texts.directional(player.name().toUpperCase(Locale.ROOT));
-                String line = Assets.Texts.get("over.ateEaten", stats.captures(player), stats.timesCaptured(player));
-                g2.setFont(Theme.Fonts.comicFont(20f, name));
-                FontMetrics nf = g2.getFontMetrics();
-                g2.setColor(Theme.text());
-                g2.setFont(Theme.Fonts.SMALL);
-                FontMetrics lf = g2.getFontMetrics();
-                double tx = rightSide ? at[i].getX() + avatar / 2 + 10
-                        : at[i].getX() - avatar / 2 - 10 - Math.max(nf.stringWidth(name), lf.stringWidth(line));
-                g2.setFont(Theme.Fonts.comicFont(20f, name));
-                g2.drawString(name, (float) tx, (float) (at[i].getY() - 2));
-                g2.setFont(Theme.Fonts.SMALL);
-                g2.setColor(Theme.textMuted());
-                g2.drawString(line, (float) tx, (float) (at[i].getY() + lf.getAscent() + 2));
+            return eats;
+        }
+
+        /**
+         * @return the player who ate the most panthers (the first of them in the ring if several ate the same), or
+         *         {@code null} if nobody ate
+         */
+        private Player topEater() {
+            Player top = null;
+            int best = 0;
+            for (Player eater : players) {
+                if (stats.captures(eater) > best) {
+                    best = stats.captures(eater);
+                    top = eater;
+                }
             }
-            if (eats == 0) {
-                // Nobody was eaten: no arrows, so the middle is free.
-                Graphics2D g = (Graphics2D) g2.create();
-                g.rotate(-0.06, cx, cy);
-                comicText(g, Assets.Texts.get("over.peaceful"), cx, cy, 30, Theme.success(), width * 0.4);
-                g.dispose();
-            } else if (top != null) {
-                // The top eater goes in the top corner across from the title, away from the arrows and their numbers
-                // in the middle.
-                String text = Assets.Texts.get("over.topEater", top.name());
-                double maxWidth = width * 0.42;
-                double textWidth = comicWidth(g2, text, 24, maxWidth);
-                double icon = 30;
-                double edge = 22;
-                double textCx = rtl ? x + edge + textWidth / 2 : x + width - edge - textWidth / 2;
-                double iconCx = rtl ? textCx + textWidth / 2 + 6 + icon / 2 : textCx - textWidth / 2 - 6 - icon / 2;
-                double ty = y + 32;
-                Graphics2D g = (Graphics2D) g2.create();
-                g.rotate(-0.04, textCx, ty);
-                Theme.drawIcon(g, "feature_star_player", iconCx, ty, icon);
-                comicText(g, text, textCx, ty, 24, Theme.error(), maxWidth);
-                g.dispose();
+            return top;
+        }
+
+        /**
+         * Paints one panther of the ring with its name and how many it ate and lost, beside it or, when there is no
+         * room beside it (long words), under it inside the card.
+         *
+         * @param g2     where to paint
+         * @param player the player
+         * @param at     where the panther stands
+         * @param avatar the size of a panther
+         * @param bounds the place of the card
+         * @param rtl    {@code true} in Hebrew and Arabic
+         */
+        private void paintRingPanther(Graphics2D g2, Player player, Point2D at, double avatar, Rectangle2D bounds,
+                                      boolean rtl) {
+            double x = bounds.getX();
+            double width = bounds.getWidth();
+            double cx = x + width / 2;
+            Theme.Panther.paintAvatar(g2, at.getX(), at.getY(), avatar, Theme.colorOf(player.color()), 0.25);
+            boolean rightSide = at.getX() >= cx - 1;
+            String name = Assets.Texts.directional(player.name().toUpperCase(Locale.ROOT));
+            String line = Assets.Texts.get("over.ateEaten", timesText("over.ate", stats.captures(player)),
+                    timesText("over.eaten", stats.timesCaptured(player)));
+            g2.setFont(Theme.Fonts.comicFont(20f, name));
+            FontMetrics nf = g2.getFontMetrics();
+            g2.setColor(Theme.text());
+            g2.setFont(Theme.Fonts.SMALL);
+            FontMetrics lf = g2.getFontMetrics();
+            double textWidth = Math.max(nf.stringWidth(name), lf.stringWidth(line));
+            double tx = rightSide ? at.getX() + avatar / 2 + 10 : at.getX() - avatar / 2 - 10 - textWidth;
+            double nameY = at.getY() - 2;
+            double lineY = at.getY() + lf.getAscent() + 2;
+            if (tx < x + 12 || tx + textWidth > x + width - 12) {
+                // No room beside the panther (long words): the name and the line go under it, inside the card.
+                tx = Math.max(x + 12, Math.min(x + width - 12 - textWidth, at.getX() - textWidth / 2));
+                nameY = at.getY() + avatar / 2 + nf.getAscent() + 2;
+                lineY = nameY + lf.getAscent() + 4;
             }
+            g2.setFont(Theme.Fonts.comicFont(20f, name));
+            double nameX = tx + (textWidth - nf.stringWidth(name)) * (rtl ? 1 : 0);
+            g2.drawString(name, (float) nameX, (float) nameY);
+            g2.setFont(Theme.Fonts.SMALL);
+            g2.setColor(Theme.textMuted());
+            double lineX = tx + (textWidth - lf.stringWidth(line)) * (rtl ? 1 : 0);
+            g2.drawString(line, (float) lineX, (float) lineY);
+        }
+
+        /**
+         * Paints the top eater in the top corner across from the title, away from the arrows and their numbers in the
+         * middle; it is made smaller if it would run into the title.
+         *
+         * @param g2       where to paint
+         * @param top      the player who ate the most
+         * @param bounds   the place of the card
+         * @param titleEnd how far from the reading side the title reaches
+         * @param rtl      {@code true} in Hebrew and Arabic
+         */
+        private void paintTopEater(Graphics2D g2, Player top, Rectangle2D bounds, double titleEnd, boolean rtl) {
+            double x = bounds.getX();
+            double y = bounds.getY();
+            double width = bounds.getWidth();
+            String text = Assets.Texts.get("over.topEater", top.name());
+            double maxWidth = Math.max(80, Math.min(width * 0.42, width - titleEnd - 22 - 50));
+            double textWidth = comicWidth(g2, text, 24, maxWidth);
+            double icon = 30;
+            double edge = 22;
+            double textCx = rtl ? x + edge + textWidth / 2 : x + width - edge - textWidth / 2;
+            double iconCx = rtl ? textCx + textWidth / 2 + 6 + icon / 2 : textCx - textWidth / 2 - 6 - icon / 2;
+            double ty = y + 28;
+            Graphics2D g = (Graphics2D) g2.create();
+            g.rotate(-0.04, textCx, ty);
+            Theme.drawIcon(g, "feature_star_player", iconCx, ty, icon);
+            comicText(g, text, textCx, ty, 24, Color.WHITE, maxWidth);
+            g.dispose();
+        }
+
+        /**
+         * @param key   "over.ate" or "over.eaten"
+         * @param times how often
+         * @return the count in words, for example "ate once" or "eaten twice"
+         */
+        private static String timesText(String key, int times) {
+            return Assets.Texts.get(key + "." + (times <= 2 ? String.valueOf(times) : "n"), times);
         }
 
         /**
@@ -665,25 +816,28 @@ public final class GameOverPanel extends Widgets.Background {
     // ------------------------------------------------------------------ the statistics table
 
     /**
-     * The match statistics: one tinted row per player, in ranking order.
+     * The match statistics: one rounded row per player in ranking order, with the player's color on the side, the
+     * avatar, a medal with the place and big numbers in the middle of their columns; a 0 is light grey so the real
+     * numbers stand out.
      */
     private static final class StatsTable extends JComponent {
+
 
         private static final String[] COLUMNS = {"player", "place", "home", "chomps", "gotEaten", "quizRight",
                 "quizWrong", "sixes", "squares", "surprises"};
         private static final double[] WIDTHS = {0.22, 0.08, 0.08, 0.09, 0.09, 0.09, 0.09, 0.08, 0.09, 0.09};
-        private static final int ROW = 34;
+        private static final int ROW = 48;
         /** All players: those with a place first, in ranking order. */
         private List<Player> ranking = List.of();
         /** How many of the rows have a place. */
         private int places;
-        private Game.Stats stats;
+        private GameStats stats;
 
         /**
          * Creates an empty table.
          */
         StatsTable() {
-            setPreferredSize(new Dimension(1000, 44 + 4 * ROW + 16));
+            setPreferredSize(new Dimension(1000, 40 + 4 * ROW + 14));
         }
 
         /**
@@ -696,7 +850,7 @@ public final class GameOverPanel extends Widgets.Background {
             game.players().stream().filter(p -> !rows.contains(p)).forEach(rows::add);
             ranking = List.copyOf(rows);
             stats = game.stats();
-            setPreferredSize(new Dimension(1000, 44 + ranking.size() * ROW + 16));
+            setPreferredSize(new Dimension(1000, 40 + ranking.size() * ROW + 14));
             revalidate();
             repaint();
         }
@@ -708,54 +862,133 @@ public final class GameOverPanel extends Widgets.Background {
             g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
             int w = getWidth();
             RoundRectangle2D card = new RoundRectangle2D.Double(1, 1, w - 2, getHeight() - 2, 20, 20);
-            g2.setColor(Theme.alpha(Theme.surface(), 0.94));
+            g2.setColor(Theme.alpha(Theme.surface(), 0.96));
             g2.fill(card);
             g2.setColor(Theme.gridColor());
             g2.setStroke(new BasicStroke(1.5f));
             g2.draw(card);
             double inner = w - 40;
-            g2.setFont(Theme.Fonts.SMALL);
-            g2.setColor(Theme.textMuted());
-            // In Hebrew and Arabic the columns run from the right.
-            double x = 24;
-            FontMetrics hm = g2.getFontMetrics();
-            for (int i = 0; i < COLUMNS.length; i++) {
-                String heading = Assets.Texts.get("over.col." + COLUMNS[i]).toUpperCase(Locale.ROOT);
-                g2.drawString(heading, (float) Widgets.startX(this, x, hm.stringWidth(heading)), 30f);
-                x += WIDTHS[i] * inner;
-            }
+            paintHeadings(g2, inner);
             for (int r = 0; r < ranking.size(); r++) {
-                Player p = ranking.get(r);
-                Color color = Theme.neonOf(p.color());
-                double y = 42 + r * ROW;
-                g2.setColor(Theme.alpha(color, 0.13));
-                g2.fill(new RoundRectangle2D.Double(14, y, w - 28, ROW - 4, 10, 10));
-                g2.setColor(color);
-                g2.fill(new RoundRectangle2D.Double(Widgets.startX(this, 14, 5), y, 5, ROW - 4, 4, 4));
-                double baseline = y + (ROW - 4) / 2.0 + 6;
-                Object[] values = {Assets.Texts.nameAndColor(p), r < places ? Assets.Texts.ordinal(r + 1) : "—",
-                        p.finishedCount() + " / " + p.pieces().size(), stats.captures(p), stats.timesCaptured(p),
-                        stats.questionsRight(p), stats.questionsWrong(p), stats.sixes(p), stats.squaresWalked(p),
-                        stats.surprises(p)};
-                x = 24;
-                for (int i = 0; i < values.length; i++) {
-                    String text = String.valueOf(values[i]);
-                    if (i == 1) {
-                        g2.setFont(Theme.Fonts.comicFont(19f, text));
-                        g2.setColor(STEP_COLORS[Math.min(r, 3)].darker());
-                        if (Theme.mode() != Theme.Mode.LIGHT) {
-                            g2.setColor(STEP_COLORS[Math.min(r, 3)]);
-                        }
-                    } else {
-                        g2.setFont(i == 0 ? Theme.Fonts.BOLD : Theme.Fonts.BASE);
-                        g2.setColor(Theme.text());
-                    }
-                    g2.drawString(text, (float) Widgets.startX(this, x, g2.getFontMetrics().stringWidth(text)),
-                            (float) baseline);
-                    x += WIDTHS[i] * inner;
-                }
+                paintRow(g2, r, inner);
             }
             g2.dispose();
+        }
+
+        /**
+         * Paints the column headings, in the middle of their columns (the player column from the reading side).
+         *
+         * @param g2    where to paint
+         * @param inner the width all columns share
+         */
+        private void paintHeadings(Graphics2D g2, double inner) {
+            double x = 24;
+            for (int i = 0; i < COLUMNS.length; i++) {
+                String heading = Assets.Texts.get("over.col." + COLUMNS[i]).toUpperCase(Locale.ROOT);
+                g2.setFont(Theme.Fonts.techFont(11.5f, heading));
+                g2.setColor(Theme.textMuted());
+                FontMetrics hm = g2.getFontMetrics();
+                double colWidth = WIDTHS[i] * inner;
+                double hx = i == 0 ? x + 12 : x + (colWidth - hm.stringWidth(heading)) / 2;
+                g2.drawString(heading, (float) Widgets.startX(this, hx, hm.stringWidth(heading)), 27f);
+                x += colWidth;
+            }
+        }
+
+        /**
+         * Paints the row of one player: the avatar and the name, the place, then the numbers.
+         *
+         * @param g2    where to paint
+         * @param r     the row, 0 for the first
+         * @param inner the width all columns share
+         */
+        private void paintRow(Graphics2D g2, int r, double inner) {
+            int w = getWidth();
+            Player p = ranking.get(r);
+            Color color = Theme.neonOf(p.color());
+            double y = 38 + r * ROW;
+            double rowH = ROW - 6;
+            g2.setColor(Theme.alpha(color, 0.10));
+            g2.fill(new RoundRectangle2D.Double(14, y, w - 28, rowH, 14, 14));
+            g2.setColor(color);
+            g2.fill(new RoundRectangle2D.Double(Widgets.startX(this, 14, 6), y, 6, rowH, 5, 5));
+            double mid = y + rowH / 2;
+            double x = 24;
+            // The player: avatar, then the name with the color.
+            double avatarX = Widgets.startX(this, x + 14, 32) + 16;
+            Theme.Panther.paintAvatar(g2, avatarX, mid, 32, Theme.colorOf(p.color()), 0.2);
+            g2.setFont(Theme.Fonts.BOLD);
+            g2.setColor(Theme.text());
+            String name = Assets.Texts.nameAndColor(p);
+            FontMetrics bm = g2.getFontMetrics();
+            g2.drawString(name, (float) Widgets.startX(this, x + 54, bm.stringWidth(name)),
+                    (float) (mid + (bm.getAscent() - bm.getDescent()) / 2.0));
+            x += WIDTHS[0] * inner;
+            double colWidth = WIDTHS[1] * inner;
+            paintPlace(g2, r, Widgets.startX(this, x + colWidth / 2 - 17, 34) + 17, mid);
+            x += colWidth;
+            paintNumbers(g2, p, x, mid, inner);
+        }
+
+        /**
+         * Paints the place of a player: a medal (gold, silver, bronze), or a dash without a place.
+         *
+         * @param g2  where to paint
+         * @param r   the row, 0 for the first
+         * @param mx  the middle of the place column
+         * @param mid the middle line of the row
+         */
+        private void paintPlace(Graphics2D g2, int r, double mx, double mid) {
+            if (r < places) {
+                Color medal = STEP_COLORS[Math.min(r, 3)];
+                g2.setPaint(new RadialGradientPaint(new Point2D.Double(mx - 5, mid - 6), 22f, new float[]{0f, 1f},
+                        new Color[]{Theme.mix(medal, Color.WHITE, 0.6), medal.darker()}));
+                g2.fill(new java.awt.geom.Ellipse2D.Double(mx - 17, mid - 17, 34, 34));
+                g2.setColor(Theme.Comic.inkColor());
+                g2.setStroke(new BasicStroke(2.5f));
+                g2.draw(new java.awt.geom.Ellipse2D.Double(mx - 17, mid - 17, 34, 34));
+                String place = String.valueOf(r + 1);
+                g2.setFont(Theme.Fonts.comicFont(20f, place));
+                FontMetrics pm = g2.getFontMetrics();
+                g2.drawString(place, (float) (mx - pm.stringWidth(place) / 2.0),
+                        (float) (mid + (pm.getAscent() - pm.getDescent()) / 2.0));
+            } else {
+                g2.setFont(Theme.Fonts.BOLD);
+                g2.setColor(Theme.textMuted());
+                g2.drawString("—", (float) (mx - g2.getFontMetrics().stringWidth("—") / 2.0), (float) (mid + 5));
+            }
+        }
+
+        /**
+         * Paints the numbers of a player, in the middle of their columns; a 0 is light grey.
+         *
+         * @param g2    where to paint
+         * @param p     the player
+         * @param start where the first number column starts
+         * @param mid   the middle line of the row
+         * @param inner the width all columns share
+         */
+        private void paintNumbers(Graphics2D g2, Player p, double start, double mid, double inner) {
+            int[] numbers = {stats.captures(p), stats.timesCaptured(p), stats.questionsRight(p),
+                    stats.questionsWrong(p), stats.sixes(p), stats.squaresWalked(p), stats.surprises(p)};
+            String[] values = new String[numbers.length + 1];
+            values[0] = p.finishedCount() + "/" + p.pieces().size();
+            for (int i = 0; i < numbers.length; i++) {
+                values[i + 1] = String.valueOf(numbers[i]);
+            }
+            g2.setFont(Theme.Fonts.baseFont(17, true));
+            FontMetrics vm = g2.getFontMetrics();
+            double x = start;
+            for (int i = 0; i < values.length; i++) {
+                double colWidth = WIDTHS[i + 2] * inner;
+                boolean zero = i > 0 && numbers[i - 1] == 0;
+                g2.setColor(zero ? Theme.alpha(Theme.textMuted(), 0.45) : Theme.text());
+                String text = values[i];
+                double vx = x + (colWidth - vm.stringWidth(text)) / 2;
+                g2.drawString(text, (float) Widgets.startX(this, vx, vm.stringWidth(text)),
+                        (float) (mid + (vm.getAscent() - vm.getDescent()) / 2.0));
+                x += colWidth;
+            }
         }
     }
 
@@ -795,8 +1028,25 @@ public final class GameOverPanel extends Widgets.Background {
             if (color != null) {
                 this.accent = color;
             }
+            getAccessibleContext().setAccessibleName((this.caption + " " + value).strip());
             revalidate();
             repaint();
+        }
+
+        /**
+         * Gives the drawn component a name that screen readers can read.
+         */
+        @Override
+        public javax.accessibility.AccessibleContext getAccessibleContext() {
+            if (accessibleContext == null) {
+                accessibleContext = new AccessibleJComponent() {
+                    @Override
+                    public javax.accessibility.AccessibleRole getAccessibleRole() {
+                        return javax.accessibility.AccessibleRole.LABEL;
+                    }
+                };
+            }
+            return accessibleContext;
         }
 
         /**
