@@ -18,8 +18,8 @@ import java.util.*;
  *     <li>Neither the password nor the username is saved: the saved salted PBKDF2 hash is made from both together
  *         (NFR-31), so the account file does not reveal the username either.</li>
  *     <li>The account file and the wait file are sealed (HMAC-SHA256 with a secret of the program, see
- *         {@link Security#seal}). An account file that was edited, replaced or copied in by hand is refused, and a wait
- *         file that was edited or deleted counts as the longest wait, so the waits cannot be skipped.</li>
+ *         {@link FileProtection#seal}). An account file that was edited, replaced or copied in by hand is refused,
+ *         and a wait file that was edited or deleted counts as the longest wait, so the waits cannot be skipped.</li>
  *     <li>The security rules themselves (password policy, hashing, the waits) are in {@link Security}.</li>
  *     <li>Players never log in: they enter as guests. Admin-only features are offered only while {@link #isAdmin()}
  *         is {@code true}.</li>
@@ -28,6 +28,8 @@ import java.util.*;
  * {@code admin-account.properties} and {@code admin-throttle.properties}. Files are replaced in one step, so an
  * interrupted save cannot destroy existing data (NFR-24). Logins are checked one at a time, so several attempts at
  * once cannot get around the waits.
+ * <p>Both files are read and saved by the same steps of {@link SealedFile} (Template Method pattern): {@link AccountFile}
+ * and {@link LoginWaitsFile} only say what is inside each file and what happens when it is missing or was changed.
  */
 public final class Admin {
 
@@ -56,7 +58,8 @@ public final class Admin {
             Security.HASH_ITERATIONS);
 
     private final Path accountFile;
-    private final Path throttleFile;
+    private final AccountFile accounts;
+    private final LoginWaitsFile waits;
     private final int iterations;
     private final SecureRandom random;
     private final Clock clock;
@@ -82,7 +85,8 @@ public final class Admin {
             throw new IllegalArgumentException("Iterations must be positive");
         }
         this.accountFile = directory.resolve(ACCOUNT_FILE);
-        this.throttleFile = directory.resolve(THROTTLE_FILE);
+        this.accounts = new AccountFile(accountFile);
+        this.waits = new LoginWaitsFile(directory.resolve(THROTTLE_FILE));
         this.iterations = iterations;
         this.random = random;
         this.clock = clock;
@@ -187,21 +191,6 @@ public final class Admin {
     }
 
     /**
-     * Changes the admin password (FR-62): the current password plus the new one twice.
-     *
-     * @param current     current password
-     * @param newPassword new password
-     * @param repeat      new password again
-     * @return problems; empty if the password was changed
-     */
-    public synchronized List<Security.Problem> changePassword(char[] current, char[] newPassword, char[] repeat) {
-        if (!isAdmin()) {
-            return List.of(Security.Problem.WRONG_CURRENT);
-        }
-        return updateProfile(current, username, newPassword, repeat);
-    }
-
-    /**
      * Edit Profile (FR-62): changes the logged-in admin's username, password or both. The current password is always
      * needed. A new password is typed twice; leaving both new-password fields empty keeps the password.
      *
@@ -287,83 +276,14 @@ public final class Admin {
      * @throws TamperedException if the file was changed outside the game (its seal does not match)
      */
     private Account loadAccount() {
-        if (!Files.exists(accountFile)) {
-            return null;
-        }
-        Properties p = Security.readProperties(accountFile);
-        if (p.getProperty("format") == null) {
-            return readOldFormatAccount(p);
-        }
-        String format = p.getProperty("format");
-        String binding = p.getProperty("binding", "");
-        String user = p.getProperty("user", "");
-        String salt = p.getProperty("salt", "");
-        String hash = p.getProperty("hash", "");
-        String rounds = p.getProperty("iterations", "");
-        if (!ACCOUNT_FILE_VERSION.equals(format)
-                || !Security.sealMatches(p.getProperty("seal"), ACCOUNT_SEAL, format, binding, user, salt, hash, rounds)) {
-            throw new TamperedException();
-        }
-        try {
-            Base64.Decoder b64 = Base64.getDecoder();
-            int count = Integer.parseInt(rounds);
-            if (count > MAX_ITERATIONS) {
-                throw new TamperedException();
-            }
-            Security.PasswordHash passwordHash = new Security.PasswordHash(b64.decode(salt), b64.decode(hash), count);
-            UsernameCheck kind = UsernameCheck.valueOf(binding);
-            byte[] tag = kind == UsernameCheck.TAG ? b64.decode(user) : null;
-            return new Account(kind, tag, passwordHash);
-        } catch (IllegalArgumentException e) {
-            throw new TamperedException();
-        }
-    }
-
-    /**
-     * An account file written by an older version of the game, without a seal. Only the unchanged account the game
-     * comes with is accepted (it holds no secret that is not already in the program); it is sealed right away. Any
-     * other unsealed account could have been written by hand, so it is refused.
-     *
-     * @throws TamperedException if it is not the account the game comes with
-     */
-    private Account readOldFormatAccount(Properties p) {
-        try {
-            Base64.Decoder b64 = Base64.getDecoder();
-            Security.PasswordHash hash = new Security.PasswordHash(b64.decode(p.getProperty("salt")),
-                    b64.decode(p.getProperty("hash")), Integer.parseInt(p.getProperty("iterations")));
-            if (DEFAULT_USERNAME.equals(p.getProperty("username")) && hash.equals(DEFAULT_PASSWORD)) {
-                Account shipped = Account.defaultAccount();
-                saveAccount(shipped);
-                return shipped;
-            }
-        } catch (RuntimeException ignored) {
-            // Not even a complete older file.
-        }
-        throw new TamperedException();
+        return accounts.load();
     }
 
     /**
      * @param account account to keep (replaces the existing one), sealed against hand edits
      */
     private void saveAccount(Account account) {
-        Base64.Encoder b64 = Base64.getEncoder();
-        String binding = account.binding().name();
-        String user = account.usernameTag() == null ? "" : b64.encodeToString(account.usernameTag());
-        String salt = b64.encodeToString(account.passwordHash().salt());
-        String hash = b64.encodeToString(account.passwordHash().hash());
-        String rounds = Integer.toString(account.passwordHash().iterations());
-        Properties p = new Properties();
-        p.setProperty("format", ACCOUNT_FILE_VERSION);
-        p.setProperty("binding", binding);
-        if (!user.isEmpty()) {
-            p.setProperty("user", user);
-        }
-        p.setProperty("salt", salt);
-        p.setProperty("hash", hash);
-        p.setProperty("iterations", rounds);
-        p.setProperty("seal", Security.seal(ACCOUNT_SEAL, ACCOUNT_FILE_VERSION, binding, user, salt, hash, rounds));
-        Security.writeProperties(accountFile, p,
-                "Panther Ludo admin account: salted PBKDF2 hash only, sealed. Do not edit.");
+        accounts.save(account);
     }
 
     /**
@@ -372,41 +292,202 @@ public final class Admin {
      *         like that), so deleting or changing it never skips a wait.
      */
     private Security.LoginThrottle loadThrottle(long now) {
-        long longest = Security.LoginThrottle.MAX_DELAY_SECONDS * 1000L;
-        Security.LoginThrottle penalty = new Security.LoginThrottle(PENALTY_FAILURES, now + longest);
-        if (!Files.exists(throttleFile)) {
-            saveThrottle(penalty);
-            return penalty;
-        }
-        try {
-            Properties p = Security.readProperties(throttleFile);
-            String failed = p.getProperty("failedAttempts", "");
-            String until = p.getProperty("lockedUntil", "");
-            if (!Security.sealMatches(p.getProperty("seal"), THROTTLE_SEAL, failed, until)) {
-                saveThrottle(penalty);
-                return penalty;
-            }
-            Security.LoginThrottle saved = new Security.LoginThrottle(Integer.parseInt(failed), Long.parseLong(until));
-            // A clock that was set back must not lock the admin out for longer than the longest wait.
-            return saved.lockedUntilMillis() > now + longest
-                    ? new Security.LoginThrottle(saved.failedAttempts(), now + longest) : saved;
-        } catch (RuntimeException e) {
-            saveThrottle(penalty);
-            return penalty;
-        }
+        return waits.loadAt(now);
     }
 
     /**
      * @param throttle login waits to keep (they survive a restart, NFR-33), sealed against hand edits
      */
     private void saveThrottle(Security.LoginThrottle throttle) {
-        String failed = Integer.toString(throttle.failedAttempts());
-        String until = Long.toString(throttle.lockedUntilMillis());
-        Properties p = new Properties();
-        p.setProperty("failedAttempts", failed);
-        p.setProperty("lockedUntil", until);
-        p.setProperty("seal", Security.seal(THROTTLE_SEAL, failed, until));
-        Security.writeProperties(throttleFile, p, "Panther Ludo admin login attempts, sealed. Do not edit.");
+        waits.save(throttle);
+    }
+
+    /**
+     * Template Method pattern: the sealed file of the admin account. It holds what is saved of the username and the
+     * salted password hash. A missing file means there is no account yet; a changed file is refused.
+     */
+    private final class AccountFile extends SealedFile<Account> {
+
+        /**
+         * @param file the account file
+         */
+        AccountFile(Path file) {
+            super(file, ACCOUNT_SEAL);
+        }
+
+        @Override
+        protected String[] sealedFields() {
+            return new String[]{"format", "binding", "user", "salt", "hash", "iterations"};
+        }
+
+        @Override
+        protected Account decode(Properties p) {
+            if (!ACCOUNT_FILE_VERSION.equals(p.getProperty("format"))) {
+                throw new TamperedException();
+            }
+            Base64.Decoder b64 = Base64.getDecoder();
+            int count = Integer.parseInt(p.getProperty("iterations", ""));
+            if (count > MAX_ITERATIONS) {
+                throw new TamperedException();
+            }
+            Security.PasswordHash passwordHash = new Security.PasswordHash(b64.decode(p.getProperty("salt", "")),
+                    b64.decode(p.getProperty("hash", "")), count);
+            UsernameCheck kind = UsernameCheck.valueOf(p.getProperty("binding", ""));
+            byte[] tag = kind == UsernameCheck.TAG ? b64.decode(p.getProperty("user", "")) : null;
+            return new Account(kind, tag, passwordHash);
+        }
+
+        @Override
+        protected Properties encode(Account account) {
+            Base64.Encoder b64 = Base64.getEncoder();
+            Properties p = new Properties();
+            p.setProperty("format", ACCOUNT_FILE_VERSION);
+            p.setProperty("binding", account.binding().name());
+            if (account.usernameTag() != null) {
+                p.setProperty("user", b64.encodeToString(account.usernameTag()));
+            }
+            p.setProperty("salt", b64.encodeToString(account.passwordHash().salt()));
+            p.setProperty("hash", b64.encodeToString(account.passwordHash().hash()));
+            p.setProperty("iterations", Integer.toString(account.passwordHash().iterations()));
+            return p;
+        }
+
+        /**
+         * @return {@code null}: no account exists yet
+         */
+        @Override
+        protected Account whenMissing() {
+            return null;
+        }
+
+        /**
+         * @throws TamperedException always: an account that was changed by hand is never used
+         */
+        @Override
+        protected Account whenTampered() {
+            throw new TamperedException();
+        }
+
+        @Override
+        protected String comment() {
+            return "Panther Ludo admin account: salted PBKDF2 hash only, sealed. Do not edit.";
+        }
+
+        /**
+         * An account file written by an older version of the game has no format field and no seal.
+         */
+        @Override
+        protected boolean isOlderFormat(Properties p) {
+            return p.getProperty("format") == null;
+        }
+
+        /**
+         * An account file written by an older version of the game, without a seal. Only the unchanged account the game
+         * comes with is accepted (it holds no secret that is not already in the program); it is sealed right away. Any
+         * other unsealed account could have been written by hand, so it is refused.
+         *
+         * @throws TamperedException if it is not the account the game comes with
+         */
+        @Override
+        protected Account readOlderFormat(Properties p) {
+            try {
+                Base64.Decoder b64 = Base64.getDecoder();
+                Security.PasswordHash hash = new Security.PasswordHash(b64.decode(p.getProperty("salt")),
+                        b64.decode(p.getProperty("hash")), Integer.parseInt(p.getProperty("iterations")));
+                if (DEFAULT_USERNAME.equals(p.getProperty("username")) && hash.equals(DEFAULT_PASSWORD)) {
+                    Account shipped = Account.defaultAccount();
+                    save(shipped);
+                    return shipped;
+                }
+            } catch (RuntimeException ignored) {
+                // Not even a complete older file.
+            }
+            throw new TamperedException();
+        }
+    }
+
+    /**
+     * Template Method pattern: the sealed file of the waits after failed logins (NFR-33). A missing, edited or
+     * unreadable file counts as the longest wait (and is saved like that), so deleting or changing it never skips a
+     * wait.
+     */
+    private final class LoginWaitsFile extends SealedFile<Security.LoginThrottle> {
+
+        /** The time of the login being checked, so the wait is measured from that moment. */
+        private long now;
+
+        /**
+         * @param file the file of the login waits
+         */
+        LoginWaitsFile(Path file) {
+            super(file, THROTTLE_SEAL);
+        }
+
+        /**
+         * Reads the waits for a login at the given time.
+         *
+         * @param time the time of the login
+         * @return the saved waits, or the longest wait if the file is missing or was changed
+         */
+        Security.LoginThrottle loadAt(long time) {
+            now = time;
+            return load();
+        }
+
+        @Override
+        protected String[] sealedFields() {
+            return new String[]{"failedAttempts", "lockedUntil"};
+        }
+
+        /**
+         * A clock that was set back must not lock the admin out for longer than the longest wait.
+         */
+        @Override
+        protected Security.LoginThrottle decode(Properties p) {
+            Security.LoginThrottle saved = new Security.LoginThrottle(Integer.parseInt(p.getProperty("failedAttempts")),
+                    Long.parseLong(p.getProperty("lockedUntil")));
+            return saved.lockedUntilMillis() > now + longestWait()
+                    ? new Security.LoginThrottle(saved.failedAttempts(), now + longestWait()) : saved;
+        }
+
+        @Override
+        protected Properties encode(Security.LoginThrottle throttle) {
+            Properties p = new Properties();
+            p.setProperty("failedAttempts", Integer.toString(throttle.failedAttempts()));
+            p.setProperty("lockedUntil", Long.toString(throttle.lockedUntilMillis()));
+            return p;
+        }
+
+        @Override
+        protected Security.LoginThrottle whenMissing() {
+            return penalty();
+        }
+
+        @Override
+        protected Security.LoginThrottle whenTampered() {
+            return penalty();
+        }
+
+        @Override
+        protected String comment() {
+            return "Panther Ludo admin login attempts, sealed. Do not edit.";
+        }
+
+        /**
+         * The longest wait from now on, saved so that it also lasts after a restart.
+         */
+        private Security.LoginThrottle penalty() {
+            Security.LoginThrottle penalty = new Security.LoginThrottle(PENALTY_FAILURES, now + longestWait());
+            save(penalty);
+            return penalty;
+        }
+
+        /**
+         * @return the longest wait in milliseconds
+         */
+        private long longestWait() {
+            return Security.LoginThrottle.MAX_DELAY_SECONDS * 1000L;
+        }
     }
 
     // ------------------------------------------------------------------ nested types
