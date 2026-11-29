@@ -25,8 +25,8 @@ import java.util.Map;
 /**
  * Main menu (FR-01), shown after the welcome screen. At the top who is using the program, with Back (a guest returns
  * to the welcome screen) or Log Out (the administrator). On the left the logo, the title and the menu: Play (New
- * Game), More (Game History), Manage (Question Management and Edit Profile, only for the logged-in administrator,
- * FR-60, TD-09) and Exit. On the right "Panther News", a comic slideshow about the finished games and the game.
+ * Game), More (Game History), Manage (Question Management, Test &amp; Debug Game and Edit Profile, only for the
+ * logged-in administrator, FR-60, TD-09) and Exit. Exit stands alone under a black line. On the right "Panther News", a comic slideshow about the finished games and the game.
  */
 public final class MenuPanel extends Widgets.Background {
 
@@ -61,6 +61,11 @@ public final class MenuPanel extends Widgets.Background {
         void profileChosen();
 
         /**
+         * Test &amp; Debug Game was pressed (admin only): a test game with the test panel (NFR-30).
+         */
+        void testGameChosen();
+
+        /**
          * The Exit button was pressed.
          */
         void exitChosen();
@@ -70,11 +75,60 @@ public final class MenuPanel extends Widgets.Background {
     private final Widgets.Button history = new Widgets.Button(Assets.Texts.get("menu.history"), Theme.neonCyan(), false);
     private final Widgets.Button questions = new Widgets.Button(Assets.Texts.get("menu.questions"), Theme.neonCyan(), false);
     private final Widgets.Button profile = new Widgets.Button(Assets.Texts.get("menu.profile"), Theme.neonCyan(), false);
+    private final Widgets.Button testGame = new Widgets.Button(Assets.Texts.get("menu.testGame"), Theme.error(), false);
+    /** A black line that sets Exit apart from the other buttons. */
+    private final JComponent exitLine = new JComponent() {
+        @Override
+        public Dimension getPreferredSize() {
+            return new Dimension(10, 4);
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g2.setColor(Theme.Comic.inkColor());
+            g2.setStroke(new BasicStroke(2.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            g2.drawLine(4, 2, getWidth() - 4, 2);
+            g2.dispose();
+        }
+    };
     private final Widgets.Button exit = new Widgets.Button(Assets.Texts.get("common.exit"), Theme.error(), false);
     private final Widgets.PillLabel userPill = new Widgets.PillLabel(Assets.Texts.get("menu.guest"), Theme.neonCyan());
     private final Widgets.Button leave = new Widgets.Button(Assets.Texts.get("common.back"), Theme.neonCyan(), false);
     private final JLabel manageCaption = caption(Assets.Texts.get("menu.manage"));
     private final NewsSlideshow news = new NewsSlideshow();
+    /** The logo, title and subtitle above the menu; they become smaller in a low window. */
+    private final Widgets.Logo logo = new Widgets.Logo(LOGO_SIZE);
+    private final Widgets.Title title = new Widgets.Title(Assets.Texts.get("app.title"), TITLE_SIZE);
+    private final JLabel subtitle = mutedLabel(Assets.Texts.get("app.subtitle"));
+    /**
+     * The column with the logo, the title and the menu card. It never asks for less than its full width: in a low
+     * window it is made smaller by {@link #fitToWindow()}, not squeezed.
+     */
+    private final JPanel column = new JPanel() {
+        @Override
+        public Dimension getMinimumSize() {
+            return getPreferredSize();
+        }
+    };
+    /** The card with the menu buttons, and the spaces between its rows at full size. */
+    private JPanel menuCard;
+    private final java.util.Map<Component, Insets> fullSpacing = new java.util.HashMap<>();
+    private final JPanel topBar = new JPanel(new BorderLayout());
+    private final JPanel bottom = new JPanel(new BorderLayout());
+    /** The size the menu is drawn at now: 1 in a high window, smaller in a low one. */
+    private double scale = 1;
+
+    /** Size of the logo in a window high enough for everything. */
+    private static final int LOGO_SIZE = 128;
+    /** Size of the title in a window high enough for everything. */
+    private static final float TITLE_SIZE = 44;
+    /** Height of New Game, and of the other menu buttons, in a window high enough for everything. */
+    private static final int MAIN_BUTTON = 58;
+    private static final int BUTTON = 48;
+    /** The smallest size the menu is drawn at; below it the screen would be hard to read. */
+    private static final double MIN_SCALE = 0.55;
 
     /**
      * Builds the screen: who is signed in and Back or Log Out at the top, the menu and Panther News in the center.
@@ -82,7 +136,6 @@ public final class MenuPanel extends Widgets.Background {
     public MenuPanel() {
         super(new BorderLayout());
 
-        JPanel topBar = new JPanel(new BorderLayout());
         topBar.setOpaque(false);
         topBar.setBorder(BorderFactory.createEmptyBorder(14, 14, 0, 18));
         JPanel user = new JPanel(new FlowLayout(FlowLayout.LEADING, 8, 8));
@@ -98,15 +151,11 @@ public final class MenuPanel extends Widgets.Background {
         center.setOpaque(false);
         add(center, BorderLayout.CENTER);
 
-        JPanel column = new JPanel();
         column.setOpaque(false);
         column.setLayout(new BoxLayout(column, BoxLayout.Y_AXIS));
 
-        Widgets.Logo logo = new Widgets.Logo(128);
         logo.setAlignmentX(Component.CENTER_ALIGNMENT);
-        Widgets.Title title = new Widgets.Title(Assets.Texts.get("app.title"), 44);
         title.setAlignmentX(Component.CENTER_ALIGNMENT);
-        JLabel subtitle = mutedLabel(Assets.Texts.get("app.subtitle"));
         subtitle.setAlignmentX(Component.CENTER_ALIGNMENT);
 
         column.add(logo);
@@ -132,11 +181,77 @@ public final class MenuPanel extends Widgets.Background {
         JLabel footer = mutedLabel(Assets.Texts.get("app.team"));
         footer.setFont(Theme.Fonts.SMALL);
         footer.setHorizontalAlignment(SwingConstants.CENTER);
-        JPanel bottom = new JPanel(new BorderLayout());
         bottom.setOpaque(false);
         bottom.setBorder(BorderFactory.createEmptyBorder(0, 18, 10, 18));
         bottom.add(footer, BorderLayout.CENTER);
         add(bottom, BorderLayout.SOUTH);
+
+        // The menu follows the size of the window: in a low window (a small screen, display scaling, or a window
+        // that is not maximized) the logo, the title and the buttons become smaller, so nothing is cut off.
+        addComponentListener(new java.awt.event.ComponentAdapter() {
+            @Override
+            public void componentResized(java.awt.event.ComponentEvent e) {
+                fitToWindow();
+            }
+        });
+    }
+
+    /**
+     * Draws the menu column as large as the window allows: full size when it fits, otherwise a little smaller step by
+     * step until the logo, the title and the whole menu card fit in the height of the window.
+     */
+    private void fitToWindow() {
+        int available = getHeight() - topBar.getPreferredSize().height - bottom.getPreferredSize().height - 12;
+        if (available <= 0) {
+            return;
+        }
+        double fitting = 1;
+        applyScale(fitting);
+        while (fitting > MIN_SCALE && column.getPreferredSize().height > available) {
+            fitting = Math.max(MIN_SCALE, fitting - 0.05);
+            applyScale(fitting);
+        }
+        if (fitting != scale) {
+            scale = fitting;
+            revalidate();
+            repaint();
+        }
+    }
+
+    /**
+     * Sizes the logo, the title and the menu buttons for a scale (1 = full size).
+     */
+    private void applyScale(double s) {
+        logo.setLogoSize((int) Math.round(LOGO_SIZE * s));
+        title.setTitleSize((float) (TITLE_SIZE * Math.max(0.7, s)));
+        // The subtitle is the first thing to go when room is short, then the logo (the title still names the game).
+        subtitle.setVisible(s > 0.85);
+        logo.setVisible(s > 0.62);
+        if (menuCard != null) {
+            menuCard.setBorder(BorderFactory.createEmptyBorder((int) Math.round(26 * s), 44, (int) Math.round(28 * s),
+                    44));
+            GridBagLayout layout = (GridBagLayout) menuCard.getLayout();
+            for (java.util.Map.Entry<Component, Insets> row : fullSpacing.entrySet()) {
+                GridBagConstraints c = layout.getConstraints(row.getKey());
+                Insets full = row.getValue();
+                c.insets = new Insets((int) Math.round(full.top * s), full.left, (int) Math.round(full.bottom * s),
+                        full.right);
+                layout.setConstraints(row.getKey(), c);
+            }
+        }
+        setButtonHeight(newGame, (int) Math.round(MAIN_BUTTON * s));
+        for (JButton button : new JButton[]{history, questions, testGame, profile, exit}) {
+            setButtonHeight(button, (int) Math.round(BUTTON * s));
+        }
+        float font = (float) (Theme.Fonts.BUTTON.getSize2D() * Math.max(0.75, s));
+        for (JButton button : new JButton[]{newGame, history, questions, testGame, profile, exit}) {
+            button.setFont(Theme.Fonts.BUTTON.deriveFont(font));
+        }
+        // The layouts keep the sizes they measured last; they must measure the new sizes now.
+        if (menuCard != null) {
+            menuCard.invalidate();
+        }
+        column.invalidate();
     }
 
     // ------------------------------------------------------------------ Panther News
@@ -160,10 +275,11 @@ public final class MenuPanel extends Widgets.Background {
     }
 
     /**
-     * @param games the finished games for "Panther News", newest first
+     * @param games     the finished games for "Panther News", newest first
+     * @param champions the players with the most wins, most wins first
      */
-    public void setNews(java.util.List<model.GameHistory.GameRecord> games) {
-        news.setGames(games);
+    public void setNews(List<GameHistory.GameRecord> games, List<GameHistory.Winner> champions) {
+        news.setGames(games, champions);
     }
 
     /**
@@ -173,12 +289,14 @@ public final class MenuPanel extends Widgets.Background {
     private JPanel buildMenuCard() {
         JPanel card = new Widgets.GlowCard(new GridBagLayout(), 70);
         // Every menu button has its own colors, like the Panther Ludo logo.
-        newGame.setGradient(new Color(0x8B5CF6), new Color(0xFF4FB8));
-        history.setGradient(new Color(0x2E9BFF), new Color(0x2CE5FF));
-        questions.setGradient(new Color(0xFF9F1C), new Color(0xFFD23F));
+        newGame.setGradient(Theme.Brand.PURPLE, Theme.Brand.PINK);
+        history.setGradient(Theme.Brand.BLUE, Theme.Brand.CYAN);
+        questions.setGradient(new Color(0xFF9F1C), Theme.Brand.GOLD);
         profile.setGradient(new Color(0x14B8A6), new Color(0x2EE66B));
-        exit.setGradient(new Color(0xFF4D6D), new Color(0xFF7AA8));
-        leave.setGradient(new Color(0x2CE5FF), new Color(0x8B5CF6));
+        testGame.setGradient(new Color(0xF97316), new Color(0xFDBA74));
+        exit.setGradient(Theme.Brand.RED, new Color(0xFF7AA8));
+        leave.setGradient(Theme.Brand.CYAN, Theme.Brand.PURPLE);
+        menuCard = card;
         GridBagConstraints c = new GridBagConstraints();
         c.gridx = 0;
         c.fill = GridBagConstraints.HORIZONTAL;
@@ -188,6 +306,8 @@ public final class MenuPanel extends Widgets.Background {
         history.setIconName("icon_history");
         questions.setIconName("feature_quiz_master");
         profile.setIconName("tile_block");
+        testGame.setIconName("feature_game_bot");
+        testGame.setToolTipText(Assets.Texts.get("admin.testModeTip"));
         leave.setSymbol("back");
         c.gridy = 0;
         card.add(caption(Assets.Texts.get("menu.play")), c);
@@ -202,19 +322,29 @@ public final class MenuPanel extends Widgets.Background {
         c.gridy++;
         setButtonHeight(history, 48);
         card.add(history, c);
+
         c.gridy++;
         c.insets = new Insets(12, 0, 2, 0);
         card.add(manageCaption, c);
         c.insets = new Insets(1, 0, 1, 0);
-        for (JButton button : new JButton[]{questions, profile}) {
+        for (JButton button : new JButton[]{questions, testGame, profile}) {
             c.gridy++;
             setButtonHeight(button, 48);
             card.add(button, c);
         }
+        // Exit stands on its own under a black line.
         c.gridy++;
-        c.insets = new Insets(12, 0, 0, 0);
-        setButtonHeight(exit, 46);
+        c.insets = new Insets(14, 0, 4, 0);
+        card.add(exitLine, c);
+        c.gridy++;
+        c.insets = new Insets(8, 0, 0, 0);
+        setButtonHeight(exit, 48);
         card.add(exit, c);
+        // The spaces between the groups at full size; a low window makes them smaller, like the buttons.
+        GridBagLayout layout = (GridBagLayout) card.getLayout();
+        for (Component part : card.getComponents()) {
+            fullSpacing.put(part, layout.getConstraints(part).insets);
+        }
         return card;
     }
 
@@ -222,7 +352,7 @@ public final class MenuPanel extends Widgets.Background {
      * Gives a menu button its full width and the given height.
      */
     private static void setButtonHeight(JButton button, int height) {
-        button.setPreferredSize(new Dimension(360, height));
+        button.setPreferredSize(new Dimension(360, Math.max(30, height)));
     }
 
     /**
@@ -256,6 +386,7 @@ public final class MenuPanel extends Widgets.Background {
         onHistory(e -> listener.historyChosen());
         onQuestions(e -> listener.questionsChosen());
         profile.addActionListener(e -> listener.profileChosen());
+        testGame.addActionListener(e -> listener.testGameChosen());
         onExit(e -> listener.exitChosen());
     }
 
@@ -268,17 +399,21 @@ public final class MenuPanel extends Widgets.Background {
     public void showSession(boolean admin, String username) {
         questions.setVisible(admin);
         profile.setVisible(admin);
+        testGame.setVisible(admin);
         manageCaption.setVisible(admin);
         userPill.setText(admin ? Assets.Texts.get("menu.adminUser", username) : Assets.Texts.get("menu.guest"));
         if (admin) {
-            userPill.setGradient(new Color(0xFF9F1C), new Color(0xFF4FB8));
+            userPill.setGradient(new Color(0xFF9F1C), Theme.Brand.PINK);
         } else {
-            userPill.setGradient(new Color(0x14B8A6), new Color(0x2E9BFF));
+            userPill.setGradient(new Color(0x14B8A6), Theme.Brand.BLUE);
         }
         leave.setText(Assets.Texts.get(admin ? "menu.logOut" : "common.back"));
         // Back has the back arrow like every Back button; Log Out keeps its own sign.
         leave.setSymbol(admin ? null : "back");
         leave.setIconName(admin ? "icon_players" : null);
+        // The admin's Manage buttons make the menu taller: it is fitted to the window again.
+        scale = 0;
+        fitToWindow();
         revalidate();
         repaint();
     }
@@ -335,6 +470,7 @@ public final class MenuPanel extends Widgets.Background {
         private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd/MM/yyyy");
 
         private List<GameHistory.GameRecord> games = List.of();
+        private List<GameHistory.Winner> champions = List.of();
         private int slide;
         private int previous = -1;
         private double slideStart = Theme.Motion.secondsSinceStart();
@@ -374,10 +510,12 @@ public final class MenuPanel extends Widgets.Background {
         }
 
         /**
-         * @param games the finished games, newest first
+         * @param games     the finished games, newest first
+         * @param champions the players with the most wins, most wins first
          */
-        public void setGames(List<GameHistory.GameRecord> games) {
+        public void setGames(List<GameHistory.GameRecord> games, List<GameHistory.Winner> champions) {
             this.games = List.copyOf(games);
+            this.champions = List.copyOf(champions);
             repaint();
         }
 
@@ -448,7 +586,7 @@ public final class MenuPanel extends Widgets.Background {
             double tw = tm.stringWidth(tag) + 34;
             double tx = rtl ? card.getMaxX() - 22 - tw : card.getX() + 22;
             RoundRectangle2D pill = new RoundRectangle2D.Double(tx, card.getY() + 16, tw, 34, 34, 34);
-            g2.setColor(new Color(0xFFD23F));
+            g2.setColor(Theme.Brand.GOLD);
             g2.fill(pill);
             g2.setColor(ink);
             g2.setStroke(new BasicStroke(3f));
@@ -465,10 +603,10 @@ public final class MenuPanel extends Widgets.Background {
                 double dw = on ? 26 : 12;
                 RoundRectangle2D dot = new RoundRectangle2D.Double(dx, dy, dw, 12, 12, 12);
                 dots.add(new Ellipse2D.Double(dx - 4, dy - 4, dw + 8, 20));
-                g2.setColor(on ? new Color(0xFF4FB8) : Theme.alpha(Theme.text(), 0.25));
+                g2.setColor(on ? Theme.Brand.PINK : Theme.alpha(Theme.text(), 0.25));
                 g2.fill(dot);
                 if (on) {
-                    Theme.Glow.paintGlowStroke(g2, dot, new Color(0xFF4FB8), 1f, 0.6);
+                    Theme.Glow.paintGlowStroke(g2, dot, Theme.Brand.PINK, 1f, 0.6);
                 }
                 dx += dw + 8;
             }
@@ -494,7 +632,7 @@ public final class MenuPanel extends Widgets.Background {
             // Drifting color lights.
             double[][] orbs = {{0.22 + 0.06 * Math.sin(t * 0.21), 0.3 + 0.05 * Math.cos(t * 0.17), 0.55},
                     {0.8 + 0.05 * Math.cos(t * 0.19), 0.36 + 0.06 * Math.sin(t * 0.23), 0.5}};
-            Color[] orbColors = {new Color(0x2CE5FF), new Color(0xFF4FB8)};
+            Color[] orbColors = {Theme.Brand.CYAN, Theme.Brand.PINK};
             for (int i = 0; i < 2; i++) {
                 Point2D c = new Point2D.Double(x + orbs[i][0] * w, y + orbs[i][1] * h);
                 float r = (float) (orbs[i][2] * Math.max(w, h));
@@ -598,13 +736,13 @@ public final class MenuPanel extends Widgets.Background {
             double colW = isRtl() ? sx - 18 - colX : a.getMaxX() - 22 - colX;
             if (games.isEmpty()) {
                 burst(g, colX + colW / 2, a.getY() + a.getHeight() * 0.22, colW, Assets.Texts.get("news.noChamp"),
-                        new Color(0xFF4FB8), age);
+                        Theme.Brand.PINK, age);
                 caption(g, colX, a.getY() + a.getHeight() * 0.46, colW, null, null, Assets.Texts.get("news.noGames"), age);
                 return;
             }
             GameHistory.GameRecord last = games.get(0);
             burst(g, colX + colW / 2, a.getY() + a.getHeight() * 0.22, colW, Assets.Texts.get("news.lastWinner"),
-                    new Color(0xFF4FB8), age);
+                    Theme.Brand.PINK, age);
             String text = Assets.Texts.get("news.lastWinnerText", last.gameId(), Assets.Texts.level(last.level()),
                     time(last.duration()), last.finishedAt().format(DATE));
             caption(g, colX, a.getY() + a.getHeight() * 0.46, colW, last.placeNames().get(0),
@@ -624,7 +762,7 @@ public final class MenuPanel extends Widgets.Background {
             double colX = isRtl() ? a.getX() + 22 : cx + size / 2 + 22;
             double colW = isRtl() ? cx - size / 2 - 22 - colX : a.getMaxX() - 22 - colX;
             burst(g, colX + colW / 2, a.getY() + a.getHeight() * 0.22, colW, Assets.Texts.get("news.ofTheDay"),
-                    new Color(0xFFD23F), age);
+                    Theme.Brand.GOLD, age);
             caption(g, colX, a.getY() + a.getHeight() * 0.46, colW, Assets.Texts.color(color),
                     Theme.Comic.candyColor(Theme.colorOf(color)), Assets.Texts.get("news.tagline" + (1 + day % TAGLINES)), age);
         }
@@ -653,28 +791,22 @@ public final class MenuPanel extends Widgets.Background {
         private void hallOfFame(Graphics2D g, Rectangle2D a, double age) {
             burst(g, a.getCenterX(), a.getY() + a.getHeight() * 0.13, Math.min(a.getWidth() * 0.7, 420),
                     Assets.Texts.get("news.hallOfFame"), new Color(0x12C48B), age);
-            Map<String, Integer> wins = new HashMap<>();
-            for (GameHistory.GameRecord record : games) {
-                wins.merge(record.placeNames().get(0), 1, Integer::sum);
-            }
-            List<Map.Entry<String, Integer>> top = new ArrayList<>(wins.entrySet());
-            top.sort(Map.Entry.<String, Integer>comparingByValue().reversed().thenComparing(Map.Entry.comparingByKey()));
-            if (top.isEmpty()) {
+            if (champions.isEmpty()) {
                 caption(g, a.getX() + a.getWidth() * 0.15, a.getY() + a.getHeight() * 0.42, a.getWidth() * 0.7, null,
                         null, Assets.Texts.get("news.noGames"), age);
                 return;
             }
-            int places = Math.min(3, top.size());
+            int places = Math.min(3, champions.size());
             int[] order = places == 3 ? new int[]{1, 0, 2} : places == 2 ? new int[]{1, 0} : new int[]{0};
             double colW = Math.min(150, a.getWidth() / 3.4);
             double total = colW * order.length + 16 * (order.length - 1);
             double x = a.getCenterX() - total / 2;
             double floor = a.getMaxY() - 8;
             double[] heights = {0.30, 0.20, 0.13};
-            Color[] steps = {new Color(0xFFD23F), new Color(0xD9DEEA), new Color(0xF0A86A)};
+            Color[] steps = {Theme.Brand.GOLD, new Color(0xD9DEEA), new Color(0xF0A86A)};
             for (int slot = 0; slot < order.length; slot++) {
                 int place = isRtl() ? order[order.length - 1 - slot] : order[slot];
-                Map.Entry<String, Integer> entry = top.get(place);
+                GameHistory.Winner winner = champions.get(place);
                 double rise = Theme.Motion.ease(Math.min(1, Math.max(0, (age - 0.25 - 0.15 * (2 - place)) / 0.5)));
                 double stepH = a.getHeight() * heights[place] * rise;
                 RoundRectangle2D step = new RoundRectangle2D.Double(x, floor - stepH, colW, stepH + 12, 14, 14);
@@ -691,22 +823,18 @@ public final class MenuPanel extends Widgets.Background {
                 }
                 double avatar = Math.min(colW * 0.78, a.getHeight() * 0.3);
                 double ay = floor - stepH - avatar / 2 - 52;
-                Theme.Panther.paintAvatar(g, x + colW / 2, ay, avatar, furOf(entry.getKey()), place == 0 ? 0.8 : 0.3);
+                Theme.Panther.paintAvatar(g, x + colW / 2, ay, avatar, furOf(winner.name()), place == 0 ? 0.8 : 0.3);
                 if (place == 0) {
                     Theme.drawIcon(g, "icon_win", x + colW / 2 + avatar * 0.42, ay - avatar * 0.42, avatar * 0.42);
                 }
-                String name = Assets.Texts.directional(entry.getKey());
-                Font nameFont = Theme.Fonts.comicFont(22f, name);
+                String name = Assets.Texts.directional(winner.name());
+                Font nameFont = Theme.Fonts.fit(g, name, Theme.Fonts.comicFont(22f, name), colW + 10, 12);
                 FontMetrics nm = g.getFontMetrics(nameFont);
-                while (nameFont.getSize2D() > 12 && nm.stringWidth(name) > colW + 10) {
-                    nameFont = nameFont.deriveFont(nameFont.getSize2D() - 1);
-                    nm = g.getFontMetrics(nameFont);
-                }
                 g.setFont(nameFont);
                 g.setColor(Theme.text());
                 g.drawString(name, (float) (x + colW / 2 - nm.stringWidth(name) / 2.0), (float) (ay + avatar / 2 + 4
                         + nm.getAscent() * 0.8));
-                String count = Assets.Texts.get("news.wins", entry.getValue());
+                String count = Assets.Texts.get("news.wins", winner.wins());
                 g.setFont(Theme.Fonts.baseFont(13, true));
                 FontMetrics cm = g.getFontMetrics();
                 g.setColor(Theme.textMuted());
@@ -717,6 +845,8 @@ public final class MenuPanel extends Widgets.Background {
         }
 
         private static final double CHASE_SECONDS = 7.0;
+        /** The second of the chase in which the leader catches the die. */
+        private static final double CATCH_SECONDS = 4.6;
 
         /**
          * The chase: four big neon panthers (blue, pink, green, gold) bound after a tumbling die across a glowing neon
@@ -726,10 +856,60 @@ public final class MenuPanel extends Widgets.Background {
             double t = Math.min(age, CHASE_SECONDS);
             double w = card.getWidth();
             double h = card.getHeight();
-            boolean rtl = isRtl();
-            double dir = rtl ? -1 : 1;
+            double dir = isRtl() ? -1 : 1;
             Graphics2D g2 = (Graphics2D) g.create();
             g2.clip(card);
+            double floor = card.getY() + h * 0.74;
+            double run = Math.min(t, CATCH_SECONDS);
+            boolean caught = t >= CATCH_SECONDS;
+            paintChaseStage(g2, card, floor, run, dir, !caught);
+            double size = Math.min(h * 0.3, w * 0.2);
+            double dieX = card.getCenterX() + dir * w * (0.3 + 0.03 * Math.sin(t * 2.1));
+            double dieHop = Math.abs(Math.sin(t * 6.3)) * size * 0.45;
+            if (caught) {
+                dieX = card.getCenterX() + dir * w * 0.3;
+                dieHop = 0;
+            }
+            double close = Theme.Motion.ease(Math.min(1, run / CATCH_SECONDS));
+            double[] xs = new double[4];
+            double[] ys = new double[4];
+            for (int i = 0; i < 4; i++) {
+                double gap = size * (0.95 + 0.95 * i) * (1.35 - 0.55 * close);
+                xs[i] = dieX - dir * gap - dir * size * 0.12 * Math.sin(t * 1.7 + i * 2.1);
+                double bound = Math.abs(Math.sin(t * 5.2 + i * 1.3));
+                ys[i] = floor - size * 0.5 - bound * size * 0.38;
+            }
+            double pounce = t < CATCH_SECONDS - 0.55 ? 0 : Math.min(1, (t - (CATCH_SECONDS - 0.55)) / 0.55);
+            if (pounce > 0) {
+                double sx = xs[0];
+                xs[0] = sx + (dieX - sx) * Theme.Motion.ease(pounce);
+                ys[0] = floor - size * 0.5 - Math.sin(pounce * Math.PI) * size * 0.9;
+            }
+            paintChasers(g2, xs, ys, size, floor, t, dir);
+            if (!caught || t < CATCH_SECONDS + 0.15) {
+                paintDie(g2, dieX, floor - dieHop, size * 0.42, caught ? -1 : t * 1.4, 6);
+            }
+            if (caught) {
+                paintCatch(g2, card, t, xs[0], ys[0], size);
+            }
+            g2.dispose();
+        }
+
+        /**
+         * Paints where the chase happens: the night sky with a purple glow, the neon floor with lines that move
+         * toward the viewer and, while the panthers run, speed lines in the air.
+         *
+         * @param g2      where to paint
+         * @param card    the place of the slide
+         * @param floor   the height of the floor
+         * @param run     the seconds the panthers have run
+         * @param dir     1 when they run in the reading direction of English, -1 in Hebrew and Arabic
+         * @param running {@code true} while the panthers still run
+         */
+        private static void paintChaseStage(Graphics2D g2, Rectangle2D card, double floor, double run, double dir,
+                                            boolean running) {
+            double w = card.getWidth();
+            double h = card.getHeight();
             g2.setPaint(new GradientPaint(0, (float) card.getY(), new Color(0x0A0C2E), 0, (float) card.getMaxY(),
                     new Color(0x1B0F45)));
             g2.fill(card);
@@ -737,12 +917,9 @@ public final class MenuPanel extends Widgets.Background {
                     (float) (w * 0.6), new float[]{0f, 1f}, new Color[]{new Color(139, 92, 246, 120),
                             new Color(139, 92, 246, 0)}));
             g2.fill(card);
-            double floor = card.getY() + h * 0.74;
             g2.setPaint(new GradientPaint(0, (float) floor, new Color(90, 70, 220, 110), 0, (float) card.getMaxY(),
                     new Color(20, 10, 60, 40)));
             g2.fill(new Rectangle2D.Double(card.getX(), floor, w, card.getMaxY() - floor));
-            double catchAt = 4.6;
-            double run = Math.min(t, catchAt);
             g2.setStroke(new BasicStroke(1.4f));
             for (int i = 0; i < 9; i++) {
                 double d = ((i + run * 1.4) % 9) / 9.0;
@@ -759,38 +936,31 @@ public final class MenuPanel extends Widgets.Background {
             for (int i = 0; i < 14; i++) {
                 double sy = card.getY() + h * (0.15 + 0.55 * ((i * 0.37) % 1));
                 double sx = card.getX() + w * (((i * 0.61) - run * (0.55 + 0.1 * (i % 3)) * dir) % 1 + 1) % 1;
-                g2.setColor(new Color(180, 160, 255, t < catchAt ? 70 : 0));
+                g2.setColor(new Color(180, 160, 255, running ? 70 : 0));
                 g2.draw(new Line2D.Double(sx, sy, sx - dir * 40, sy));
             }
-            double size = Math.min(h * 0.3, w * 0.2);
-            Color[] colors = {new Color(0x3D9BFF), new Color(0xFF5FC8), new Color(0x2EE66B), new Color(0xFFD23F)};
-            double dieX = card.getCenterX() + dir * w * (0.3 + 0.03 * Math.sin(t * 2.1));
-            double dieHop = Math.abs(Math.sin(t * 6.3)) * size * 0.45;
-            boolean caught = t >= catchAt;
-            if (caught) {
-                dieX = card.getCenterX() + dir * w * 0.3;
-                dieHop = 0;
-            }
-            double close = Theme.Motion.ease(Math.min(1, run / catchAt));
-            double[] xs = new double[4];
-            double[] ys = new double[4];
-            for (int i = 0; i < 4; i++) {
-                double gap = size * (0.95 + 0.95 * i) * (1.35 - 0.55 * close);
-                xs[i] = dieX - dir * gap - dir * size * 0.12 * Math.sin(t * 1.7 + i * 2.1);
-                double bound = Math.abs(Math.sin(t * 5.2 + i * 1.3));
-                ys[i] = floor - size * 0.5 - bound * size * 0.38;
-            }
-            double pounce = t < catchAt - 0.55 ? 0 : Math.min(1, (t - (catchAt - 0.55)) / 0.55);
-            if (pounce > 0) {
-                double sx = xs[0];
-                xs[0] = sx + (dieX - sx) * Theme.Motion.ease(pounce);
-                ys[0] = floor - size * 0.5 - Math.sin(pounce * Math.PI) * size * 0.9;
-            }
+        }
+
+        /**
+         * Paints the four panthers, the last one first: each with its shadow on the floor and, while they run, faded
+         * copies behind it and a lean in the direction of the run.
+         *
+         * @param g2    where to paint
+         * @param xs    where each panther is, across
+         * @param ys    where each panther is, in height
+         * @param size  the size of the leader
+         * @param floor the height of the floor
+         * @param t     the seconds since the chase began
+         * @param dir   1 when they run in the reading direction of English, -1 in Hebrew and Arabic
+         */
+        private static void paintChasers(Graphics2D g2, double[] xs, double[] ys, double size, double floor, double t,
+                                         double dir) {
+            Color[] colors = {new Color(0x3D9BFF), new Color(0xFF5FC8), new Color(0x2EE66B), Theme.Brand.GOLD};
             for (int i = 3; i >= 0; i--) {
                 double s = size * (1 - 0.08 * i);
                 g2.setColor(new Color(colors[i].getRed(), colors[i].getGreen(), colors[i].getBlue(), 60));
                 g2.fill(new Ellipse2D.Double(xs[i] - s * 0.4, floor - s * 0.06, s * 0.8, s * 0.12));
-                if (t < catchAt) {
+                if (t < CATCH_SECONDS) {
                     for (int k = 3; k >= 1; k--) {
                         Composite old = g2.getComposite();
                         g2.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, 0.12f * (4 - k)));
@@ -799,34 +969,45 @@ public final class MenuPanel extends Widgets.Background {
                     }
                 }
                 Graphics2D lean = (Graphics2D) g2.create();
-                lean.rotate(dir * (t < catchAt ? 0.12 : 0) * Math.sin(t * 5.2 + i * 1.3), xs[i], ys[i]);
+                lean.rotate(dir * (t < CATCH_SECONDS ? 0.12 : 0) * Math.sin(t * 5.2 + i * 1.3), xs[i], ys[i]);
                 Theme.Panther.paintAvatar(lean, xs[i], ys[i], s, colors[i], 0.55);
                 lean.dispose();
             }
-            if (!caught || t < catchAt + 0.15) {
-                paintDie(g2, dieX, floor - dieHop, size * 0.42, caught ? -1 : t * 1.4, 6);
+        }
+
+        /**
+         * Paints the end of the chase, after the leader caught the die: a white flash, a crown over the winner, then
+         * the logo and a line of text.
+         *
+         * @param g2      where to paint
+         * @param card    the place of the slide
+         * @param t       the seconds since the chase began
+         * @param winnerX where the winner is, across
+         * @param winnerY where the winner is, in height
+         * @param size    the size of the winner
+         */
+        private static void paintCatch(Graphics2D g2, Rectangle2D card, double t, double winnerX, double winnerY,
+                                       double size) {
+            double w = card.getWidth();
+            double h = card.getHeight();
+            double c = Math.min(1, (t - CATCH_SECONDS) / 0.5);
+            g2.setColor(new Color(255, 255, 255, (int) (130 * Math.max(0, 1 - c * 2))));
+            g2.fill(card);
+            Theme.drawIcon(g2, "feature_crown_pawn", winnerX, winnerY - size * 0.62 - 6 * Math.sin(t * 4),
+                    size * 0.45 * Theme.Motion.ease(c));
+            BufferedImage logo = Theme.logo();
+            if (logo != null) {
+                double lw = Math.min(w * 0.27, 170) * (0.7 + 0.3 * Theme.Motion.ease(c));
+                double lh = lw * logo.getHeight() / logo.getWidth();
+                Composite old = g2.getComposite();
+                g2.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, (float) c));
+                g2.drawImage(logo, (int) (card.getCenterX() - lw / 2), (int) (card.getY() + h * 0.05), (int) lw,
+                        (int) lh, null);
+                g2.setComposite(old);
+                String line = Assets.Texts.directional(Assets.Texts.get("news.run").toUpperCase(Locale.ROOT));
+                Theme.Comic.outlinedText(g2, line, Theme.Fonts.comicFont(28f, line), card.getCenterX(),
+                        card.getMaxY() - 26, Theme.Brand.PINK, 3.5f);
             }
-            if (caught) {
-                double c = Math.min(1, (t - catchAt) / 0.5);
-                g2.setColor(new Color(255, 255, 255, (int) (130 * Math.max(0, 1 - c * 2))));
-                g2.fill(card);
-                Theme.drawIcon(g2, "feature_crown_pawn", xs[0], ys[0] - size * 0.62 - 6 * Math.sin(t * 4),
-                        size * 0.45 * Theme.Motion.ease(c));
-                BufferedImage logo = Theme.logo();
-                if (logo != null) {
-                    double lw = Math.min(w * 0.27, 170) * (0.7 + 0.3 * Theme.Motion.ease(c));
-                    double lh = lw * logo.getHeight() / logo.getWidth();
-                    Composite old = g2.getComposite();
-                    g2.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, (float) c));
-                    g2.drawImage(logo, (int) (card.getCenterX() - lw / 2), (int) (card.getY() + h * 0.05), (int) lw,
-                            (int) lh, null);
-                    g2.setComposite(old);
-                    String line = Assets.Texts.directional(Assets.Texts.get("news.run").toUpperCase(Locale.ROOT));
-                    Theme.Comic.outlinedText(g2, line, Theme.Fonts.comicFont(28f, line), card.getCenterX(), card.getMaxY() - 26,
-                            new Color(0xFF4FB8), 3.5f);
-                }
-            }
-            g2.dispose();
         }
 
         /**
@@ -853,7 +1034,7 @@ public final class MenuPanel extends Widgets.Background {
             g2.setColor(new Color(0x9AA0BF));
             g2.setStroke(new BasicStroke((float) Math.max(1, size * 0.04)));
             g2.draw(cube);
-            g2.setColor(new Color(0x1B1640));
+            g2.setColor(Theme.Brand.INK);
             double r = size * 0.09;
             double o = size * 0.26;
             int[][] pips = switch (face) {
