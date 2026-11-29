@@ -49,9 +49,10 @@ public final class AdminLoginPanel extends Widgets.Background {
             Theme.textMuted(), 420);
     private final Widgets.TextField username = new Widgets.TextField(18, Assets.Texts.get("login.username"));
     private final Widgets.PasswordField password = new Widgets.PasswordField(18, Assets.Texts.get("login.password"));
-    private final Widgets.Button showPasswordButton = new Widgets.Button(Assets.Texts.get("login.show"), new Color(0x2E9BFF), false);
+    private final Widgets.Button showPasswordButton = new Widgets.Button(Assets.Texts.get("login.show"),
+            Theme.Brand.BLUE, false);
     private final Widgets.Paragraph message = new Widgets.Paragraph(" ", Theme.Fonts.BASE, Theme.text(), 420);
-    private final Widgets.Button login = new Widgets.Button(Assets.Texts.get("login.logIn"), new Color(0xFF4FB8), true);
+    private final Widgets.Button login = new Widgets.Button(Assets.Texts.get("login.logIn"), Theme.Brand.PINK, true);
     private final Widgets.Button back = Widgets.PageLayout.backButton();
     private final Timer countdown = new Timer(1000, e -> countdownTick());
     private BiConsumer<String, char[]> onLogin = (u, p) -> { };
@@ -83,13 +84,13 @@ public final class AdminLoginPanel extends Widgets.Background {
         c.fill = GridBagConstraints.HORIZONTAL;
         c.insets = new Insets(14, 0, 2, 0);
         c.gridy++;
-        card.add(createLabel(Assets.Texts.get("login.username"), Theme.mix(new Color(0x2E9BFF), Theme.text(), 0.75)), c);
+        card.add(createLabel(Assets.Texts.get("login.username"), Theme.mix(Theme.Brand.BLUE, Theme.text(), 0.75)), c);
         c.insets = new Insets(2, 0, 2, 0);
         c.gridy++;
         card.add(username, c);
         c.insets = new Insets(10, 0, 2, 0);
         c.gridy++;
-        card.add(createLabel(Assets.Texts.get("login.password"), Theme.mix(new Color(0xFF4FB8), Theme.text(), 0.75)), c);
+        card.add(createLabel(Assets.Texts.get("login.password"), Theme.mix(Theme.Brand.PINK, Theme.text(), 0.75)), c);
         c.insets = new Insets(2, 0, 2, 0);
         c.gridy++;
         JPanel passwordRow = new JPanel(new BorderLayout(6, 0));
@@ -305,40 +306,5 @@ public final class AdminLoginPanel extends Widgets.Background {
         label.setFont(Theme.Fonts.BASE);
         label.setForeground(color);
         return label;
-    }
-
-    /**
-     * The comic header of the login card: the Quiz Master panther and "SECRET PASSWORD!" in pink comic letters.
-     */
-    private static final class SecretHeader extends JComponent {
-
-        private static final int ICON = 84;
-        private final String text = Assets.Texts.directional(Assets.Texts.get("login.secret").toUpperCase(java.util.Locale.ROOT));
-        private final Font font = Theme.Fonts.comicFont(40f, text);
-
-        /**
-         * Sizes the header to its icon and text.
-         */
-        SecretHeader() {
-            FontMetrics fm = getFontMetrics(font);
-            setPreferredSize(new Dimension(ICON + 16 + fm.stringWidth(text) + 16, Math.max(ICON, fm.getHeight()) + 8));
-        }
-
-        @Override
-        protected void paintComponent(Graphics g) {
-            Graphics2D g2 = (Graphics2D) g.create();
-            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            FontMetrics fm = g2.getFontMetrics(font);
-            double total = ICON + 14 + fm.stringWidth(text);
-            double x = (getWidth() - total) / 2;
-            boolean rtl = !getComponentOrientation().isLeftToRight();
-            double iconX = rtl ? x + total - ICON / 2.0 : x + ICON / 2.0;
-            double textX = rtl ? x + fm.stringWidth(text) / 2.0 : x + ICON + 14 + fm.stringWidth(text) / 2.0;
-            Theme.drawIcon(g2, "feature_quiz_master", iconX, getHeight() / 2.0, ICON);
-            g2.rotate(-0.03, textX, getHeight() / 2.0);
-            Theme.Comic.outlinedText(g2, text, font, textX, (getHeight() + fm.getAscent() - fm.getDescent()) / 2.0,
-                    new Color(0xFF4FB8), 4f);
-            g2.dispose();
-        }
     }
 }

@@ -227,7 +227,7 @@ public final class Board {
      * @return a new board
      */
     public static Board build(Game.Level level, Collection<Seat> playing, RandomGenerator rng) {
-        int rings = level.ordinal();
+        int rings = level.sharedTracks() - 1;
         int size = EASY_GRID_SIZE + 2 * rings;
         List<List<GridPosition>> circuits = new ArrayList<>();
         for (int o = 0; o < rings; o++) {
@@ -344,8 +344,11 @@ public final class Board {
         });
         Collections.sort(questions);
         Collections.shuffle(questions, rng);
-        for (int i = 0; i < questions.size(); i++) {
-            questionLevels.put(questions.get(i), Game.Level.values()[i / level.questionSquaresPerDifficulty()]);
+        Iterator<Integer> square = questions.iterator();
+        for (Game.Level difficulty : Game.Level.values()) {
+            for (int i = 0; i < level.questionSquaresPerDifficulty(); i++) {
+                questionLevels.put(square.next(), difficulty);
+            }
         }
         return specials;
     }
@@ -393,7 +396,7 @@ public final class Board {
      */
     private static GridPosition rotateForSeat(GridPosition pos, Seat seat, int size) {
         GridPosition p = pos;
-        for (int i = 0; i < seat.ordinal(); i++) {
+        for (int i = 0; i < seat.quarterTurns(); i++) {
             p = new GridPosition(p.col(), size - 1 - p.row());
         }
         return p;
@@ -461,18 +464,28 @@ public final class Board {
      * are chosen freely ({@code Player.Color}).
      */
     public enum Seat {
-        TOP_LEFT("Top-left"),
-        TOP_RIGHT("Top-right"),
-        BOTTOM_RIGHT("Bottom-right"),
-        BOTTOM_LEFT("Bottom-left");
+        TOP_LEFT("Top-left", 0),
+        TOP_RIGHT("Top-right", 1),
+        BOTTOM_RIGHT("Bottom-right", 2),
+        BOTTOM_LEFT("Bottom-left", 3);
 
         private final String displayName;
+        private final int quarterTurns;
 
         /**
-         * @param displayName human-readable corner name
+         * @param displayName  human-readable corner name
+         * @param quarterTurns quarter turns clockwise from the top-left corner to this one
          */
-        Seat(String displayName) {
+        Seat(String displayName, int quarterTurns) {
             this.displayName = displayName;
+            this.quarterTurns = quarterTurns;
+        }
+
+        /**
+         * @return quarter turns clockwise from the top-left corner to this one: 0 to 3
+         */
+        public int quarterTurns() {
+            return quarterTurns;
         }
 
         /**
@@ -486,8 +499,12 @@ public final class Board {
          * @return the diagonally opposite corner
          */
         public Seat opposite() {
-            Seat[] all = values();
-            return all[(ordinal() + all.length / 2) % all.length];
+            return switch (this) {
+                case TOP_LEFT -> BOTTOM_RIGHT;
+                case TOP_RIGHT -> BOTTOM_LEFT;
+                case BOTTOM_RIGHT -> TOP_LEFT;
+                case BOTTOM_LEFT -> TOP_RIGHT;
+            };
         }
 
         /**
