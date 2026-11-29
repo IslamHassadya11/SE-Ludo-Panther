@@ -15,7 +15,8 @@ import java.util.List; // java.util.List, not java.awt.List
  * The game history screen (FR-57, FR-58): every finished game with all fields of the history file — game ID,
  * difficulty, the time it ended, the names from 1st to 4th place and the game duration, newest first. The Level
  * drop-down shows only the games of one level; the Sort-by drop-down (or a click on a column title) sorts the table.
- * Rows of the file that could not be read are skipped and counted (NFR-26).
+ * Rows of the file that could not be read are skipped and counted (NFR-26). Only the logged-in admin sees Export,
+ * which saves the history as a CSV file or an Excel workbook, and Import, which adds the games of such a file.
  */
 public final class HistoryPanel extends Widgets.Background {
 
@@ -28,6 +29,21 @@ public final class HistoryPanel extends Widgets.Background {
          * Back was pressed.
          */
         void historyClosed();
+
+        /**
+         * Export was pressed: save the history as a CSV file or an Excel workbook.
+         */
+        void historyExportRequested();
+
+        /**
+         * Import was pressed (admin only): add the games of a CSV file or Excel workbook to the history.
+         */
+        void historyImportRequested();
+
+        /**
+         * New Game was pressed on the card that an empty history shows.
+         */
+        void historyNewGameRequested();
     }
 
     private static final DateTimeFormatter DATE_FORMAT = DateTimeFormatter.ofPattern("dd/MM/yyyy; HH:mm:ss");
@@ -71,6 +87,13 @@ public final class HistoryPanel extends Widgets.Background {
     private final JLabel shown = new JLabel(" ");
     private final JLabel summary = new JLabel(" ");
     private final Widgets.Button back = Widgets.PageLayout.backButton();
+    private final Widgets.Button importFile = fileButton(Assets.Texts.get("history.import"), "icon_history",
+            Theme.Brand.BLUE, Theme.Brand.CYAN);
+    private final Widgets.Button exportFile = fileButton(Assets.Texts.get("history.export"), "icon_stats",
+            Theme.Brand.PURPLE, Theme.Brand.PINK);
+    private final Widgets.Button emptyNewGame = fileButton(Assets.Texts.get("menu.newGame"), "tile_dice",
+            Theme.Brand.DEEP_PINK, Theme.Brand.PINK);
+    private final JPanel emptyCard = emptyCard();
 
     /**
      * @param n a place 1–4
@@ -92,8 +115,11 @@ public final class HistoryPanel extends Widgets.Background {
         JPanel heading = new JPanel(new BorderLayout(0, 10));
         heading.setOpaque(false);
         heading.add(Widgets.PageLayout.backRow(back), BorderLayout.NORTH);
-        heading.add(Widgets.PageLayout.header(Assets.Texts.get("history.title"), Assets.Texts.get("history.subtitle")),
-                BorderLayout.CENTER);
+        importFile.setToolTipText(Assets.Texts.get("history.importTip"));
+        exportFile.setToolTipText(Assets.Texts.get("history.exportTip"));
+        importFile.setVisible(false);
+        heading.add(Widgets.PageLayout.header(Assets.Texts.get("history.title"), Assets.Texts.get("history.subtitle"),
+                importFile, exportFile), BorderLayout.CENTER);
         north.add(heading, BorderLayout.NORTH);
 
         JPanel tools = new JPanel(new FlowLayout(FlowLayout.LEADING, 10, 0));
@@ -127,7 +153,7 @@ public final class HistoryPanel extends Widgets.Background {
         add(north, BorderLayout.NORTH);
 
         styleTable();
-        add(Widgets.PageLayout.scrollPane(table), BorderLayout.CENTER);
+        add(new TableArea(Widgets.PageLayout.scrollPane(table), emptyCard), BorderLayout.CENTER);
 
         summary.setFont(Theme.Fonts.SMALL);
         summary.setForeground(Theme.textMuted());
@@ -159,9 +185,9 @@ public final class HistoryPanel extends Widgets.Background {
         sortBy.setSelectedItem(Sort.NEWEST);
         applySort(Sort.NEWEST);
         applyFilter();
+        emptyCard.setVisible(records.games().isEmpty());
         if (records.games().isEmpty()) {
-            summary.setForeground(Theme.textMuted());
-            summary.setText(Assets.Texts.get("history.empty"));
+            summary.setText(" ");
         } else if (records.unreadableRows() > 0) {
             summary.setForeground(Theme.warning());
             summary.setText(Assets.Texts.get("history.skipped", records.unreadableRows()));
@@ -176,6 +202,7 @@ public final class HistoryPanel extends Widgets.Background {
     public void showReadError() {
         rows.clear();
         model.setRowCount(0);
+        emptyCard.setVisible(false);
         shown.setText(" ");
         summary.setForeground(Theme.error());
         summary.setText(Assets.Texts.get("game.historyUnreadable") + " " + Assets.Texts.get("game.historyUnreadableFix"));
@@ -188,6 +215,99 @@ public final class HistoryPanel extends Widgets.Background {
      */
     public void setListener(Listener listener) {
         setOnBack(listener::historyClosed);
+        importFile.addActionListener(e -> listener.historyImportRequested());
+        exportFile.addActionListener(e -> listener.historyExportRequested());
+        emptyNewGame.addActionListener(e -> listener.historyNewGameRequested());
+    }
+
+    /**
+     * Import and Export are tools of the administrator, so only the logged-in admin sees them.
+     *
+     * @param admin {@code true} for the logged-in admin
+     */
+    public void setAdmin(boolean admin) {
+        importFile.setVisible(admin);
+        exportFile.setVisible(admin);
+        revalidate();
+        repaint();
+    }
+
+    /**
+     * A gradient pill button with an icon, like the buttons of Question Management.
+     */
+    private static Widgets.Button fileButton(String text, String icon, Color from, Color to) {
+        Widgets.Button button = new Widgets.Button(text, from, true);
+        button.setGradient(from, to);
+        button.setIconName(icon);
+        button.setFont(Theme.Fonts.baseFont(18, true));
+        button.setBorder(BorderFactory.createEmptyBorder(10, 22, 10, 22));
+        return button;
+    }
+
+    /**
+     * The card in the middle of an empty history: the quiz master panther, "NO GAMES YET!", one line and New Game.
+     * The empty table stays visible behind it.
+     */
+    private JPanel emptyCard() {
+        Widgets.GlowCard card = new Widgets.GlowCard(new GridBagLayout(), 70);
+        card.setBorder(BorderFactory.createEmptyBorder(22, 40, 26, 40));
+        GridBagConstraints c = new GridBagConstraints();
+        c.gridx = 0;
+        c.anchor = GridBagConstraints.CENTER;
+        card.add(new JLabel(Theme.iconOf("quiz_master", 120)), c);
+        String title = Assets.Texts.get("history.emptyTitle");
+        JLabel heading = new JLabel(title, SwingConstants.CENTER);
+        heading.setFont(Theme.Fonts.comicFont(40, title));
+        heading.setForeground(Theme.Brand.DEEP_PINK);
+        c.insets = new Insets(6, 0, 4, 0);
+        card.add(heading, c);
+        card.add(new Widgets.Paragraph(Assets.Texts.get("history.emptyLine"), Theme.Fonts.baseFont(18, false),
+                Theme.text(), 380).setCentered(true), c);
+        c.insets = new Insets(14, 0, 0, 0);
+        card.add(emptyNewGame, c);
+        card.setVisible(false);
+        return card;
+    }
+
+    /**
+     * The table with the empty-history card on top of it, in the middle.
+     */
+    private static final class TableArea extends JPanel {
+
+        private final Component table;
+        private final Component card;
+
+        /**
+         * @param table the scroll pane of the table
+         * @param card  the card shown over it when there are no games
+         */
+        TableArea(Component table, Component card) {
+            super(null);
+            this.table = table;
+            this.card = card;
+            setOpaque(false);
+            add(card);
+            add(table);
+        }
+
+        @Override
+        public void doLayout() {
+            table.setBounds(0, 0, getWidth(), getHeight());
+            Dimension size = card.getPreferredSize();
+            int w = Math.min(size.width, getWidth());
+            int h = Math.min(size.height, getHeight());
+            card.setBounds((getWidth() - w) / 2, (getHeight() - h) / 2, w, h);
+        }
+
+        @Override
+        public Dimension getPreferredSize() {
+            return table.getPreferredSize();
+        }
+
+        @Override
+        public boolean isOptimizedDrawingEnabled() {
+            return false;
+        }
     }
 
     /**
@@ -203,7 +323,7 @@ public final class HistoryPanel extends Widgets.Background {
     private void styleTable() {
         table.setRowSorter(sorter);
         sorter.setComparator(0, Comparator.comparingInt(o -> (Integer) o));
-        sorter.setComparator(1, Comparator.comparingInt(o -> ((Game.Level) o).ordinal()));
+        sorter.setComparator(1, Comparator.comparing(o -> (Game.Level) o));
         sorter.setComparator(2, Comparator.comparing(o -> (LocalDateTime) o));
         sorter.setComparator(7, Comparator.comparing(o -> (Duration) o));
         for (int place = 3; place <= 6; place++) {

@@ -69,10 +69,20 @@ public final class GameHistory {
      * @throws UncheckedIOException if the file cannot be written
      */
     public void append(GameRecord record) {
+        List<String> lines = new ArrayList<>(readDataLines());
+        lines.add(toRow(record));
+        writeDataLines(lines);
+    }
+
+    /**
+     * Writes the header and these rows, replacing the file in one step.
+     *
+     * @throws UncheckedIOException if the file cannot be written
+     */
+    private void writeDataLines(List<String> dataLines) {
         List<String> lines = new ArrayList<>();
         lines.add(HEADER);
-        lines.addAll(readDataLines());
-        lines.add(toRow(record));
+        lines.addAll(dataLines);
         try {
             Files.createDirectories(file.getParent());
             Path temp = Files.createTempFile(file.getParent(), FILE_NAME, ".tmp");
@@ -80,6 +90,139 @@ public final class GameHistory {
             Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         } catch (IOException e) {
             throw new UncheckedIOException("Cannot save the game history to " + file.getFileName(), e);
+        }
+    }
+
+    // ------------------------------------------------------------------ export and import (CSV or Excel)
+
+    /**
+     * Exports the whole history to a CSV file or an Excel workbook (.xlsx), with the staff template's header and
+     * columns, so it can be opened in Excel or imported again on another computer.
+     *
+     * @param target the file to write; its name decides the format
+     * @return how many games were exported
+     * @throws IOException          if the file cannot be written
+     * @throws UncheckedIOException if the history cannot be read
+     */
+    public int export(Path target) throws IOException {
+        List<List<String>> rows = new ArrayList<>();
+        rows.add(List.of(HEADER.split(",")));
+        List<String> lines = readDataLines();
+        for (String line : lines) {
+            rows.add(Csv.cells(line));
+        }
+        Spreadsheet.write(target, "Game history", rows);
+        return lines.size();
+    }
+
+    /**
+     * Imports the games of a history file (CSV or Excel, with the staff template's header, as {@link #export}
+     * writes it) and adds them to this history in one step.
+     * <ul>
+     *     <li>A game that is already in the history (same level, end time, players and duration) is skipped.</li>
+     *     <li>A new game whose ID is already taken gets the next free ID, so no two games share an ID.</li>
+     *     <li>Rows that are not valid games are counted and left out; the good rows are still imported.</li>
+     * </ul>
+     *
+     * @param source the file to read; its name decides the format
+     * @return how many games were added, skipped as already there, and could not be read
+     * @throws NotAHistoryFileException if the file is empty, cannot be read as a table, or its first row is not the
+     *                                  history header
+     * @throws IOException              if the file cannot be read
+     * @throws UncheckedIOException     if this history cannot be read or written
+     */
+    public ImportResult importFrom(Path source) throws IOException {
+        List<List<String>> rows;
+        try {
+            rows = new ArrayList<>(Spreadsheet.read(source));
+        } catch (Spreadsheet.UnreadableException e) {
+            throw new NotAHistoryFileException();
+        }
+        rows.removeIf(row -> row.stream().allMatch(String::isBlank));
+        List<String> expected = Arrays.stream(HEADER.split(",")).map(GameHistory::headingKey).toList();
+        if (rows.isEmpty() || !rows.get(0).stream().map(GameHistory::headingKey).toList().equals(expected)) {
+            throw new NotAHistoryFileException();
+        }
+        List<String> lines = new ArrayList<>(readDataLines());
+        Set<String> known = new HashSet<>();
+        Set<Integer> usedIds = new HashSet<>();
+        for (String line : lines) {
+            try {
+                GameRecord record = fromRow(line);
+                known.add(sameGameKey(record));
+                usedIds.add(record.gameId());
+            } catch (RuntimeException ignored) {
+                // A damaged row of this history keeps its place but cannot be compared.
+            }
+        }
+        int nextId = nextGameId();
+        int added = 0;
+        int duplicates = 0;
+        int unreadable = 0;
+        for (List<String> cells : rows.subList(1, rows.size())) {
+            GameRecord record;
+            try {
+                record = fromCells(cells);
+            } catch (RuntimeException e) {
+                unreadable++;
+                continue;
+            }
+            if (!known.add(sameGameKey(record))) {
+                duplicates++;
+                continue;
+            }
+            if (!usedIds.add(record.gameId())) {
+                record = new GameRecord(nextId, record.level(), record.finishedAt(), record.placeNames(),
+                        record.duration());
+                usedIds.add(nextId);
+            }
+            nextId = Math.max(nextId, record.gameId() + 1);
+            lines.add(toRow(record));
+            added++;
+        }
+        if (added > 0) {
+            writeDataLines(lines);
+        }
+        return new ImportResult(added, duplicates, unreadable);
+    }
+
+    /**
+     * A heading cell compared without letter case, spaces and the invisible mark some programs put first.
+     */
+    private static String headingKey(String cell) {
+        return cell.replace("﻿", "").replace(" ", "").toLowerCase(Locale.ROOT);
+    }
+
+    /**
+     * Two rows are the same game when everything but the ID is the same.
+     */
+    private static String sameGameKey(GameRecord record) {
+        return record.level() + "|" + record.finishedAt() + "|" + String.join("|", record.placeNames()) + "|"
+                + record.duration().getSeconds();
+    }
+
+    /**
+     * What an import did.
+     *
+     * @param added      games added to the history
+     * @param duplicates games skipped because they were already in it
+     * @param unreadable rows that were not valid games
+     */
+    public record ImportResult(int added, int duplicates, int unreadable) {
+    }
+
+    /**
+     * The chosen file is not a game history: it is empty, cannot be read, or its first row is not the history header.
+     */
+    public static final class NotAHistoryFileException extends IOException {
+
+        private static final long serialVersionUID = 1L;
+
+        /**
+         * Creates the exception.
+         */
+        public NotAHistoryFileException() {
+            super("Not a game history file");
         }
     }
 
@@ -119,13 +262,27 @@ public final class GameHistory {
      * @throws IllegalArgumentException (or another runtime exception) if the row is not valid
      */
     static GameRecord fromRow(String line) {
-        List<String> cells = splitCsvRow(line);
+        List<String> cells = Csv.cells(line);
         if (cells.size() != 4 + PLACES) {
             throw new IllegalArgumentException("Expected " + (4 + PLACES) + " columns, got " + cells.size());
         }
-        int id = Integer.parseInt(cells.get(0).strip());
+        return fromCells(cells);
+    }
+
+    /**
+     * Reads the cells of one game row. A time or duration that Excel turned into a number (days since 30/12/1899, or a
+     * part of a day) is understood too.
+     *
+     * @throws IllegalArgumentException (or another runtime exception) if the cells are not a valid game
+     */
+    static GameRecord fromCells(List<String> given) {
+        List<String> cells = new ArrayList<>(given);
+        if (cells.size() != 4 + PLACES) {
+            throw new IllegalArgumentException("Expected " + (4 + PLACES) + " columns, got " + cells.size());
+        }
+        int id = new java.math.BigDecimal(cells.get(0).strip()).intValueExact();
         Game.Level level = Game.Level.valueOf(cells.get(1).strip().toUpperCase(Locale.ROOT));
-        LocalDateTime finishedAt = LocalDateTime.parse(cells.get(2).strip(), READ_TIMESTAMP);
+        LocalDateTime finishedAt = parseTime(cells.get(2).strip());
         List<String> names = new ArrayList<>();
         for (int place = 0; place < PLACES; place++) {
             String name = cells.get(3 + place).strip();
@@ -133,44 +290,66 @@ public final class GameHistory {
                 names.add(name);
             }
         }
-        String[] hms = cells.get(3 + PLACES).strip().split(":");
-        if (hms.length != 3) {
-            throw new IllegalArgumentException("Duration must be HH:MM:SS");
-        }
-        Duration duration = Duration.ofHours(Long.parseLong(hms[0])).plusMinutes(Long.parseLong(hms[1]))
-                .plusSeconds(Long.parseLong(hms[2]));
-        return new GameRecord(id, level, finishedAt, names, duration);
+        return new GameRecord(id, level, finishedAt, names, parseDuration(cells.get(3 + PLACES).strip()));
     }
 
     /**
-     * Splits a CSV row into cells, honouring quoted cells written by {@link #csvQuote(String)}.
+     * @param text "DD/MM/YYYY; HH:MM:SS" (the space is optional), or an Excel date number
+     * @return the time
      */
-    private static List<String> splitCsvRow(String line) {
-        List<String> cells = new ArrayList<>();
-        StringBuilder cell = new StringBuilder();
-        boolean quoted = false;
-        for (int i = 0; i < line.length(); i++) {
-            char ch = line.charAt(i);
-            if (quoted) {
-                if (ch == '"' && i + 1 < line.length() && line.charAt(i + 1) == '"') {
-                    cell.append('"');
-                    i++;
-                } else if (ch == '"') {
-                    quoted = false;
-                } else {
-                    cell.append(ch);
-                }
-            } else if (ch == '"') {
-                quoted = true;
-            } else if (ch == ',') {
-                cells.add(cell.toString());
-                cell.setLength(0);
-            } else {
-                cell.append(ch);
-            }
+    private static LocalDateTime parseTime(String text) {
+        try {
+            return LocalDateTime.parse(text, READ_TIMESTAMP);
+        } catch (java.time.format.DateTimeParseException e) {
+            double days = Double.parseDouble(text);
+            return LocalDateTime.of(1899, 12, 30, 0, 0).plusSeconds(Math.round(days * 86_400));
         }
-        cells.add(cell.toString());
-        return cells;
+    }
+
+    /**
+     * @param text "HH:MM:SS", or an Excel time number (a part of a day)
+     * @return the duration
+     */
+    private static Duration parseDuration(String text) {
+        String[] hms = text.split(":");
+        if (hms.length == 3) {
+            return Duration.ofHours(Long.parseLong(hms[0])).plusMinutes(Long.parseLong(hms[1]))
+                    .plusSeconds(Long.parseLong(hms[2]));
+        }
+        if (hms.length == 1 && !text.isEmpty()) {
+            return Duration.ofSeconds(Math.round(Double.parseDouble(text) * 86_400));
+        }
+        throw new IllegalArgumentException("Duration must be HH:MM:SS");
+    }
+
+    /**
+     * The players who won the most games.
+     *
+     * @param games finished games
+     * @param count how many players to return at most
+     * @return the winners with the most wins first; players with the same number of wins in the order of their
+     *         names
+     */
+    public static List<Winner> topWinners(List<GameRecord> games, int count) {
+        Map<String, Integer> wins = new HashMap<>();
+        for (GameRecord game : games) {
+            wins.merge(game.placeNames().get(0), 1, Integer::sum);
+        }
+        return wins.entrySet().stream()
+                .sorted(Map.Entry.<String, Integer>comparingByValue().reversed()
+                        .thenComparing(Map.Entry.comparingByKey()))
+                .limit(count)
+                .map(entry -> new Winner(entry.getKey(), entry.getValue()))
+                .toList();
+    }
+
+    /**
+     * A player and the number of games that player won.
+     *
+     * @param name the name of the player
+     * @param wins the number of games won
+     */
+    public record Winner(String name, int wins) {
     }
 
     /**
@@ -194,7 +373,7 @@ public final class GameHistory {
         cells.add(record.level().name().toLowerCase(Locale.ROOT));
         cells.add(TIMESTAMP.format(record.finishedAt()));
         for (int place = 0; place < PLACES; place++) {
-            cells.add(place < record.placeNames().size() ? csvQuote(record.placeNames().get(place)) : "");
+            cells.add(place < record.placeNames().size() ? Csv.cell(record.placeNames().get(place)) : "");
         }
         cells.add(formatDuration(record.duration()));
         return String.join(",", cells);
@@ -214,17 +393,6 @@ public final class GameHistory {
         } catch (IOException e) {
             throw new UncheckedIOException("Cannot read the game history " + file.getFileName(), e);
         }
-    }
-
-    /**
-     * Puts a value in quotes if it contains a comma, quote or line break. Names only allow letters, digits and spaces
-     * (FR-10), so this is just a safety net.
-     */
-    private static String csvQuote(String value) {
-        if (value.contains(",") || value.contains("\"") || value.contains("\n")) {
-            return "\"" + value.replace("\"", "\"\"") + "\"";
-        }
-        return value;
     }
 
     /**
