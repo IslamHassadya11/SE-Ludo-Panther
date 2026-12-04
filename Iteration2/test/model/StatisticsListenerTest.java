@@ -43,7 +43,7 @@ class StatisticsListenerTest {
         stats.questionAnswered(new Game.Answer(green, q, 0, true));
         stats.questionAnswered(new Game.Answer(green, q, 2, false));
         stats.questionAnswered(new Game.Answer(green, q, 1, false));
-        stats.surpriseDrawn(new Game.SurpriseEvent(green, mover, Surprise.BACK_THREE, List.of()));
+        stats.surpriseDrawn(new Game.SurpriseEvent(green, mover, Surprise.BACK_THREE, List.of(), true));
         assertEquals(1, stats.sixes(green));
         assertEquals(5, stats.squaresWalked(green), "only the normal move counts: 4 → 9");
         assertEquals(1, stats.captures(green));

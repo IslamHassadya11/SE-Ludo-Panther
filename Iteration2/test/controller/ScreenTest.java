@@ -209,6 +209,20 @@ public final class ScreenTest {
     }
 
     /**
+     * Puts the owner's other panthers that are on the board back in their castle, so this panther is the one furthest
+     * on the board and nothing of its owner stands ahead of it. The board is random, so the scenarios that look for
+     * a question square ahead of it then always find one.
+     */
+    static void othersToCastle(ScreenRobot robot, Piece piece) {
+        for (Piece other : piece.owner().pieces()) {
+            if (other != piece && robot.read(other::isOnBoard)) {
+                robot.onScreen(() -> game().testControls().placePiece(other, Piece.IN_CASTLE));
+                robot.waitUntil("the panther in its castle", other::isInCastle);
+            }
+        }
+    }
+
+    /**
      * Chooses the next roll with the test panel and rolls with the Roll Dice button.
      */
     static void rollWith(ScreenRobot robot, int step, int multiplier) {
@@ -1040,6 +1054,7 @@ public final class ScreenTest {
             robot.waitUntil("the game waiting for a roll", () -> game().phase() == Game.Phase.AWAITING_ROLL);
             Game game = game();
             piece = robot.read(() -> game.currentPlayer().pieces().get(1));
+            othersToCastle(robot, piece);
             start = robot.read(() -> threeAfterQuestion(piece, game));
             place(robot, piece, start);
         }
@@ -1079,8 +1094,9 @@ public final class ScreenTest {
         }
 
         /**
-         * A square 3 squares after a question square, ahead of the player's other panthers, with free regular squares
-         * between them and behind the question square, so nothing else happens on the way.
+         * A square 3 squares after a question square, ahead of the player's other panthers, with no panther from there
+         * back to where a wrong answer leads, and no question or surprise square there, so nothing else happens on the
+         * way. Only the squares where the panther stops have an effect, so the squares it passes may be of any kind.
          */
         private static int threeAfterQuestion(Piece piece, Game game) {
             List<Square> path = piece.path();
@@ -1088,17 +1104,14 @@ public final class ScreenTest {
                     .orElse(0);
             for (int i = Math.max(ahead + 1, 7); i < path.size() - 8; i++) {
                 Square question = path.get(i - 3);
-                if (question.type() != Square.Type.QUESTION || occupied(game, question, piece) > 0) {
+                if (question.type() != Square.Type.QUESTION) {
                     continue;
                 }
                 int back = question.questionLevel().answerSteps();
-                boolean free = true;
-                for (int k : new int[] {i - 2, i - 1, i, i - 3 - back}) {
-                    free &= path.get(k).type() == Square.Type.REGULAR && occupied(game, path.get(k), piece) == 0;
-                }
-                for (int k = i - 3 - back + 1; k < i - 3; k++) {
-                    free &= path.get(k).type() != Square.Type.QUESTION && path.get(k).type() != Square.Type.SURPRISE
-                            && occupied(game, path.get(k), piece) == 0;
+                Square.Type end = path.get(i - 3 - back).type();
+                boolean free = end != Square.Type.QUESTION && end != Square.Type.SURPRISE;
+                for (int k = i - 3 - back; k <= i; k++) {
+                    free &= occupied(game, path.get(k), piece) == 0;
                 }
                 if (free) {
                     return i;
@@ -1128,6 +1141,7 @@ public final class ScreenTest {
             robot.waitUntil("the game waiting for a roll", () -> game().phase() == Game.Phase.AWAITING_ROLL);
             Game game = game();
             piece = robot.read(() -> game.currentPlayer().pieces().get(2));
+            othersToCastle(robot, piece);
             question = robot.read(() -> freeQuestionSquare(piece, game));
             place(robot, piece, question - 1);
         }
@@ -1187,17 +1201,23 @@ public final class ScreenTest {
         }
 
         /**
-         * A free question square ahead of the player's other panthers, with free regular squares on the 3 squares
-         * before it, so the roll of 1 lands on it and a wrong answer lands on a square without effect.
+         * A free question square ahead of the player's other panthers, so the roll of 1 from the square before it lands
+         * on it. A wrong answer leads to a square without effect, and no panther stands between, so nothing else
+         * happens on the way.
          */
         private static int freeQuestionSquare(Piece piece, Game game) {
             List<Square> path = piece.path();
             int ahead = piece.owner().pieces().stream().filter(p -> p != piece).mapToInt(Piece::progress).max()
                     .orElse(0);
             for (int i = Math.max(ahead + 2, 5); i < path.size() - 8; i++) {
-                boolean free = path.get(i).type() == Square.Type.QUESTION && occupied(game, path.get(i), piece) == 0;
-                for (int k = i - 3; k < i && free; k++) {
-                    free = path.get(k).type() == Square.Type.REGULAR && occupied(game, path.get(k), piece) == 0;
+                if (path.get(i).type() != Square.Type.QUESTION) {
+                    continue;
+                }
+                int back = path.get(i).questionLevel().answerSteps();
+                Square.Type end = path.get(i - back).type();
+                boolean free = end != Square.Type.QUESTION && end != Square.Type.SURPRISE;
+                for (int k = i - back; k <= i; k++) {
+                    free &= occupied(game, path.get(k), piece) == 0;
                 }
                 if (free) {
                     return i;

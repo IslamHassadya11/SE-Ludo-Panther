@@ -137,6 +137,14 @@ public final class Assets {
         }
 
         /**
+         * @param level a level
+         * @return its name as it stands in a sentence about a question, e.g. "an Easy" in English
+         */
+        public static String levelInQuestion(Game.Level level) {
+            return get("level.inQuestion." + level.name());
+        }
+
+        /**
          * @param key a text key
          * @return {@code true} if the current language or English has a text for it
          */
@@ -496,7 +504,7 @@ public final class Assets {
          * @return the prompt while the question is shown (FR-42)
          */
         public static String questionAsked(Player player, Question question) {
-            return get("game.question", player.name(), level(question.level()), question.steps());
+            return get("game.question", player.name(), levelInQuestion(question.level()), question.steps());
         }
 
         /**
@@ -525,6 +533,8 @@ public final class Assets {
             String key = "surprise." + event.surprise().name();
             if (event.cancelled()) {
                 key = "surprise.OPPONENT_BACK.cancelled";
+            } else if (!event.inOwnTurn() && event.surprise() == Surprise.EXTRA_ROLL) {
+                key += ".nextTurn";
             }
             return get(key, event.player().name(), Surprise.BACK_STEPS);
         }

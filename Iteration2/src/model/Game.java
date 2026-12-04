@@ -68,6 +68,12 @@ public final class Game {
     private final List<Player> ranking = new ArrayList<>();
     /** Players who skip their next turn because of a surprise (FR-52). */
     private final Set<Player> skipNextTurn = new HashSet<>();
+    /**
+     * Extra rolls that a player won in another player's turn, when an opponent's surprise moved their panther onto a
+     * surprise square (FR-53). They are rolled at the start of that player's next turn; if that turn is skipped
+     * (FR-52), they are lost with it.
+     */
+    private final Map<Player, Integer> extraRollsNextTurn = new HashMap<>();
 
     /** Index of the randomly chosen first player; a new round starts whenever play returns to this seat. */
     private final int firstPlayerIndex;
@@ -344,8 +350,8 @@ public final class Game {
     // ------------------------------------------------------------------ questions (FR-42–45)
 
     /**
-     * The current player answers the question on screen (FR-42). The game then shows whether it was right, the right
-     * answer and the explanation (FR-44) until {@link #continueAfterAnswer()}.
+     * The owner of the panther on the question square answers the question on screen (FR-42). The game then shows
+     * whether it was right, the right answer and the explanation (FR-44) until {@link #continueAfterAnswer()}.
      *
      * @param choice index of the chosen answer, 0–3
      * @return the answer and whether it was right
@@ -357,7 +363,7 @@ public final class Game {
         if (choice < 0 || choice >= question.answers().size()) {
             throw new IllegalArgumentException("No answer " + choice);
         }
-        lastAnswer = new Answer(currentPlayer(), question, choice, choice == question.correctIndex());
+        lastAnswer = new Answer(effectPiece.owner(), question, choice, choice == question.correctIndex());
         phase = Phase.SHOWING_ANSWER;
         Answer given = lastAnswer;
         listeners.forEach(l -> l.questionAnswered(given));
@@ -416,14 +422,20 @@ public final class Game {
             }
             case BACK_THREE -> moveByEffect(piece, -Surprise.BACK_STEPS, Move.Kind.SURPRISE_BACK);
             case LOSE_NEXT_TURN -> {
-                // FR-52: the next turn is skipped and a roll owed for a 6 is lost now.
+                // FR-52: the next turn is skipped and a roll owed for a 6 is lost now. This holds also when an
+                // opponent's panther came here in this turn: the turn being played ends.
                 skipNextTurn.add(event.player());
                 regularRollOwed = false;
                 bonusRollsOwed = 0;
                 endAction();
             }
             case EXTRA_ROLL -> {
-                bonusRollsOwed++;
+                // FR-53: an opponent whose panther came here in this turn rolls at the start of their next turn.
+                if (event.player() == currentPlayer()) {
+                    bonusRollsOwed++;
+                } else {
+                    extraRollsNextTurn.merge(event.player(), 1, Integer::sum);
+                }
                 endAction();
             }
         }
@@ -431,8 +443,9 @@ public final class Game {
 
     /**
      * The player chose the opponent piece for the "move an opponent back" surprise (FR-49): the step die is rolled
-     * and the piece goes back half of it, rounded up. Captures happen as usual; the opponent's new square has no
-     * effect, because it is not that player's turn (TD-19).
+     * and the piece goes back half of it, rounded up. Captures happen as usual. A question or surprise square that
+     * the piece stops on starts its effect at once for the piece's owner, however the piece got there (FR-40; staff
+     * answer 68).
      *
      * @param victim one of {@link SurpriseEvent#victims()}
      * @return the move of the victim
@@ -449,8 +462,13 @@ public final class Game {
         int steps = (stepRoll + 1) / 2;
         listeners.forEach(l -> l.victimRolled(victim, stepRoll, steps));
         int target = Move.progressAfterEffect(victim, -steps, players);
-        Move.Result result = applyMove(new Move(victim, Move.Kind.SURPRISE_BACK, victim.progress(), target));
-        endAction();
+        Move move = new Move(victim, Move.Kind.SURPRISE_BACK, victim.progress(), target);
+        Move.Result result = applyMove(move);
+        if (move.changesPosition()) {
+            resolveLanding(victim);
+        } else {
+            endAction();
+        }
         return result;
     }
 
@@ -542,7 +560,7 @@ public final class Game {
     }
 
     /**
-     * The current player's piece has just stopped on a new square: the square starts its effect, if it has one.
+     * A piece has just stopped on a new square: the square starts its effect for the piece's owner, if it has one.
      */
     private void resolveLanding(Piece piece) {
         Square square = piece.currentSquare();
@@ -554,7 +572,7 @@ public final class Game {
     }
 
     /**
-     * A question square was reached: asks the current player a question of the square's difficulty (FR-42).
+     * A question square was reached: asks the owner of the piece a question of the square's difficulty (FR-42).
      *
      * @param piece the piece on the question square
      * @param level difficulty of the question
@@ -564,7 +582,7 @@ public final class Game {
     }
 
     /**
-     * Asks the current player a question of a difficulty and, in the admin's test mode, of a chosen topic.
+     * Asks the owner of the piece a question of a difficulty and, in the admin's test mode, of a chosen topic.
      *
      * @param piece the piece the question is about
      * @param level difficulty of the question
@@ -573,7 +591,7 @@ public final class Game {
      */
     private void askQuestion(Piece piece, Level level, Question.Topic topic) {
         Question next = questions.next(level, topic);
-        Player player = currentPlayer();
+        Player player = piece.owner();
         effectPiece = piece;
         question = next;
         phase = Phase.AWAITING_ANSWER;
@@ -597,10 +615,10 @@ public final class Game {
      * @param drawn the surprise
      */
     private void showSurprise(Piece piece, Surprise drawn) {
-        Player player = currentPlayer();
+        Player player = piece.owner();
         List<Piece> victims = drawn == Surprise.OPPONENT_BACK
                 ? List.copyOf(Move.piecesThatCanGoBack(player, players)) : List.of();
-        surprise = new SurpriseEvent(player, piece, drawn, victims);
+        surprise = new SurpriseEvent(player, piece, drawn, victims, player == currentPlayer());
         phase = Phase.SHOWING_SURPRISE;
         SurpriseEvent event = surprise;
         listeners.forEach(l -> l.surpriseDrawn(event));
@@ -645,7 +663,8 @@ public final class Game {
 
     /**
      * Passes the turn clockwise to the next player who still has pieces to bring home (FR-19, FR-41). A player who
-     * lost this turn through a surprise is shown a notice and skipped (FR-52).
+     * lost this turn through a surprise is shown a notice and skipped (FR-52). A player who won extra rolls in
+     * another player's turn rolls them first, then the normal roll of the turn (FR-53); a skipped turn loses them.
      */
     private void advanceTurn() {
         consecutiveSixes = 0;
@@ -659,11 +678,17 @@ public final class Game {
             }
         } while (currentPlayer().hasFinishedAll());
         if (skipNextTurn.remove(currentPlayer())) {
+            extraRollsNextTurn.remove(currentPlayer());
             notice = createNotice(currentPlayer(), TurnNotice.Kind.LOST_TURN, Set.of());
             phase = Phase.SHOWING_NOTICE;
             TurnNotice raised = notice;
             listeners.forEach(l -> l.noticeRaised(raised));
             return;
+        }
+        Integer extraRolls = extraRollsNextTurn.remove(currentPlayer());
+        if (extraRolls != null) {
+            bonusRollsOwed = extraRolls;
+            regularRollOwed = true;
         }
         startRoll(true);
     }
@@ -792,6 +817,19 @@ public final class Game {
      */
     public Player currentPlayer() {
         return players.get(currentIndex);
+    }
+
+    /**
+     * @return the player who must act now: the owner of the panther on the question or surprise square, the player
+     *         who chooses the opponent panther (FR-49), otherwise the current player. In another player's turn this is
+     *         an opponent whose panther was moved back onto such a square.
+     */
+    public Player playerToAct() {
+        return switch (phase) {
+            case AWAITING_ANSWER, SHOWING_ANSWER -> effectPiece != null ? effectPiece.owner() : currentPlayer();
+            case SHOWING_SURPRISE, CHOOSING_VICTIM -> surprise != null ? surprise.player() : currentPlayer();
+            default -> currentPlayer();
+        };
     }
 
     /**
@@ -974,13 +1012,16 @@ public final class Game {
     /**
      * A surprise square event (FR-46).
      *
-     * @param player   the player whose piece stopped on the surprise square
-     * @param piece    that piece
-     * @param surprise the drawn event
-     * @param victims  for {@link Surprise#OPPONENT_BACK}: the opponent pieces that may be chosen; if empty, the event
-     *                 is cancelled
+     * @param player    the player whose piece stopped on the surprise square
+     * @param piece     that piece
+     * @param surprise  the drawn event
+     * @param victims   for {@link Surprise#OPPONENT_BACK}: the opponent pieces that may be chosen; if empty, the event
+     *                  is cancelled
+     * @param inOwnTurn {@code true} if it is this player's turn; {@code false} if an opponent's surprise moved the
+     *                  piece there, so an extra roll waits for this player's next turn
      */
-    public record SurpriseEvent(Player player, Piece piece, Surprise surprise, List<Piece> victims) {
+    public record SurpriseEvent(Player player, Piece piece, Surprise surprise, List<Piece> victims,
+                                boolean inOwnTurn) {
 
         /**
          * @return {@code true} if nothing happens: no opponent piece can be moved back
