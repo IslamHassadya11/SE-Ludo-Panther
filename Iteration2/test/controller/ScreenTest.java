@@ -33,6 +33,12 @@ public final class ScreenTest {
     /** The password of that account. */
     static final String ADMIN_PASSWORD = "panther-screen-test-2026";
 
+    /**
+     * Time from the start of the program until the opening screen was shown: the Java start before the screen test's
+     * own preparations, plus the program's own start (NFR-09).
+     */
+    private static long openingScreenMillis;
+
     private final Path folder;
     private final List<String> report = new ArrayList<>();
     private int passed;
@@ -60,6 +66,7 @@ public final class ScreenTest {
      * @param folder where the report, the screenshots and the run's own data folder are written
      */
     static void start(Path folder) {
+        long beforeMain = java.lang.management.ManagementFactory.getRuntimeMXBean().getUptime();
         Path data = folder.resolve("data");
         try {
             deleteFolder(data);
@@ -69,11 +76,13 @@ public final class ScreenTest {
         }
         Settings.useDataDirectoryForThisRun(data);
         new Admin(data).createAccount(ADMIN_NAME, ADMIN_PASSWORD.toCharArray(), ADMIN_PASSWORD.toCharArray());
+        long started = System.nanoTime();
         try {
             SwingUtilities.invokeAndWait(() -> AppController.instance().start());
         } catch (Exception e) {
             throw new IllegalStateException("The program could not start", e);
         }
+        openingScreenMillis = beforeMain + (System.nanoTime() - started) / 1_000_000;
         Thread runner = new Thread(() -> {
             int exit = new ScreenTest(folder).runAll();
             System.exit(exit);
@@ -130,7 +139,7 @@ public final class ScreenTest {
                 new ImportSameFile(folder), new ImportNewQuestion(folder), new TestModeSetup(), new TestGameStarts(),
                 new SettingsKeepGameMusic(), new SixReleasesPanther(), new CaptureSendsHome(),
                 new RightAnswerMovesForward(), new QuestionOfATopic(), new WrongAnswerIsExplained(),
-                new SurpriseBackOntoQuestion(), new SurpriseExtraRoll(), new FinishTestGameNotSaved(), new AwardsPage(),
+                new SurpriseBackOntoQuestion(), new ResponseTimes(), new SurpriseExtraRoll(), new FinishTestGameNotSaved(), new AwardsPage(),
                 new AdminLogsOut());
     }
 
@@ -1096,6 +1105,116 @@ public final class ScreenTest {
                 }
             }
             throw new IllegalStateException("No question square with free squares around it on the path");
+        }
+    }
+
+    /**
+     * Scenario: response times on the real windows. The opening screen appeared within 5 seconds of the program's
+     * start (NFR-09), and when a panther stops on a question square, the question window opens within 0.5 seconds
+     * (NFR-14). The measured times are printed.
+     */
+    static final class ResponseTimes extends ScreenScenario {
+        private Piece piece;
+        private int question;
+        private long windowMillis = -1;
+
+        @Override
+        public String name() {
+            return "response-times";
+        }
+
+        @Override
+        protected void setUp(ScreenRobot robot) {
+            robot.waitUntil("the game waiting for a roll", () -> game().phase() == Game.Phase.AWAITING_ROLL);
+            Game game = game();
+            piece = robot.read(() -> game.currentPlayer().pieces().get(2));
+            question = robot.read(() -> freeQuestionSquare(piece, game));
+            place(robot, piece, question - 1);
+        }
+
+        @Override
+        protected void act(ScreenRobot robot) {
+            view.GamePanel screen = robot.showing(view.GamePanel.class).get(0);
+            rollWith(robot, 1, 2);
+            robot.waitUntil("the dice", () -> game().phase() != Game.Phase.AWAITING_ROLL && !screen.isBusy());
+            if (robot.read(() -> game().phase() == Game.Phase.AWAITING_MOVE && piece.progress() == question - 1)) {
+                robot.onScreen(() -> GameController.instance().pieceClicked(piece));
+            }
+            long end = System.currentTimeMillis() + 5_000;
+            while (!robot.read(() -> piece.progress() == question && !screen.isBusy())) {
+                if (System.currentTimeMillis() > end) {
+                    return;
+                }
+                pause(2);
+            }
+            long stopped = System.nanoTime();
+            String title = Assets.Texts.get("question.title");
+            while (!robot.hasDialog(title)) {
+                if (System.currentTimeMillis() > end) {
+                    return;
+                }
+                pause(2);
+            }
+            windowMillis = (System.nanoTime() - stopped) / 1_000_000;
+            robot.settle();
+        }
+
+        @Override
+        protected String check(ScreenRobot robot) {
+            System.out.println("NFR-09: opening screen after " + openingScreenMillis + " ms (limit 5000 ms)");
+            System.out.println("NFR-14: question window " + windowMillis
+                    + " ms after the panther stopped (limit 500 ms)");
+            String problem = expect(openingScreenMillis <= 5_000, "the opening screen within 5 seconds");
+            if (problem == null) {
+                problem = expect(windowMillis >= 0 && windowMillis <= 500,
+                        "the question window within 0.5 seconds after the panther stopped");
+            }
+            return problem;
+        }
+
+        /**
+         * Answers the question wrong and waits until the panther has moved back and the game waits for a roll.
+         */
+        @Override
+        protected void tearDown(ScreenRobot robot) {
+            if (robot.read(() -> game().phase() == Game.Phase.AWAITING_ANSWER)) {
+                answer(robot, false);
+                robot.waitUntil("the explanation", () -> robot.hasButton(Assets.Texts.get("common.continue")));
+                robot.clickText("common.continue");
+            }
+            robot.waitUntil("the game waiting for a roll", () -> game().phase() == Game.Phase.AWAITING_ROLL);
+            super.tearDown(robot);
+        }
+
+        /**
+         * A free question square ahead of the player's other panthers, with free regular squares on the 3 squares
+         * before it, so the roll of 1 lands on it and a wrong answer lands on a square without effect.
+         */
+        private static int freeQuestionSquare(Piece piece, Game game) {
+            List<Square> path = piece.path();
+            int ahead = piece.owner().pieces().stream().filter(p -> p != piece).mapToInt(Piece::progress).max()
+                    .orElse(0);
+            for (int i = Math.max(ahead + 2, 5); i < path.size() - 8; i++) {
+                boolean free = path.get(i).type() == Square.Type.QUESTION && occupied(game, path.get(i), piece) == 0;
+                for (int k = i - 3; k < i && free; k++) {
+                    free = path.get(k).type() == Square.Type.REGULAR && occupied(game, path.get(k), piece) == 0;
+                }
+                if (free) {
+                    return i;
+                }
+            }
+            throw new IllegalStateException("No free question square on the path");
+        }
+
+        /**
+         * Waits for this many milliseconds.
+         */
+        private static void pause(long millis) {
+            try {
+                Thread.sleep(millis);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
         }
     }
 
