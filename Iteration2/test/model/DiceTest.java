@@ -82,6 +82,41 @@ class DiceTest {
     }
 
     /**
+     * The UltraBoost die gives only 1–6, each about equally often (FR-21, NFR-28).
+     */
+    @Test
+    void ultraBoostDieIsUniformAndInRange() {
+        Dice.Boosted dice = new Dice.Boosted(new SplittableRandom(2026), Dice.ULTRA_BOOST_FACES);
+        int[] counts = new int[7];
+        for (int i = 0; i < 6000; i++) {
+            Dice.Roll roll = dice.roll();
+            assertTrue(roll.multiplier() >= 1 && roll.multiplier() <= 6);
+            counts[roll.multiplier()]++;
+        }
+        assertTrue(chiSquare(counts, 1, 6) < CHI2_DF5);
+    }
+
+    /**
+     * In 1,000 draws each surprise event comes up about as often as its chance says: 10, 10, 10, 30, 30 and 10 %
+     * (FR-46, NFR-28).
+     */
+    @Test
+    void surpriseDrawsFollowTheirChances() {
+        SplittableRandom rng = new SplittableRandom(2026);
+        int[] counts = new int[Surprise.values().length];
+        int draws = 1000;
+        for (int i = 0; i < draws; i++) {
+            counts[Surprise.draw(rng).ordinal()]++;
+        }
+        double chi = 0;
+        for (Surprise surprise : Surprise.values()) {
+            double expected = draws * surprise.weight() / 100.0;
+            chi += Math.pow(counts[surprise.ordinal()] - expected, 2) / expected;
+        }
+        assertTrue(chi < CHI2_DF5, "chi-square " + chi);
+    }
+
+    /**
      * Chi-square statistic: how far the counted faces are from a perfectly even spread.
      */
     private static double chiSquare(int[] counts, int from, int to) {
