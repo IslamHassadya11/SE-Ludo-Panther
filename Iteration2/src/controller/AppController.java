@@ -811,8 +811,25 @@ public final class AppController implements WelcomePanel.Listener, MenuPanel.Lis
      * rules, and the unfinished match is not saved to the history (FR-56).
      */
     void quitGameRequested() {
-        if (gameController.isRunning() && Popups.Message.confirm(frame, Assets.Texts.get("game.quitConfirm"))) {
+        if (gameController.isRunning() && confirmWhilePaused(Assets.Texts.get("game.quitConfirm"))) {
             gameController.quitConfirmed();
+        }
+    }
+
+    /**
+     * Asks a yes-or-no question while a match is running. The match waits meanwhile: the turn timer does not count and
+     * the computer does not play behind the window.
+     *
+     * @param question the question
+     * @return {@code true} for yes
+     */
+    private boolean confirmWhilePaused(String question) {
+        boolean wasPaused = gameController.isPaused();
+        gameController.setPaused(true);
+        try {
+            return Popups.Message.confirm(frame, question);
+        } finally {
+            gameController.setPaused(wasPaused);
         }
     }
 
@@ -820,7 +837,7 @@ public final class AppController implements WelcomePanel.Listener, MenuPanel.Lis
      * Asks for confirmation while a game is running (FR-03), then closes the program.
      */
     private void exitRequested() {
-        if (!gameController.isRunning() || Popups.Message.confirm(frame, Assets.Texts.get("game.exitRunning"))) {
+        if (!gameController.isRunning() || confirmWhilePaused(Assets.Texts.get("game.exitRunning"))) {
             gameController.stop();
             frame.dispose();
             System.exit(0);

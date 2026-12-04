@@ -5,6 +5,7 @@ import view.*;
 
 import javax.swing.*;
 import javax.swing.Timer; // the Swing timer, not java.util.Timer
+import java.awt.event.ActionEvent;
 import java.time.Duration;
 import java.util.*;
 import java.util.List;
@@ -60,7 +61,10 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
     /** System time of the previous tick, used to measure how much time really passed. */
     private long lastTickMillis;
     private boolean matchRunning;
-    /** {@code true} while the Rules window is open; the inactivity timer does not count then (FR-30). */
+    /**
+     * {@code true} while the Rules window or Settings is open: the inactivity timer does not count then (FR-30), and
+     * the computer's automatic actions wait until it is closed.
+     */
     private boolean paused;
     /**
      * {@code true} while the computer plays the current player's turn because its countdown ran out (TD-15). It only
@@ -167,13 +171,21 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
     }
 
     /**
-     * Pauses or resumes the turn timer, for example while Settings is open during a match.
+     * Pauses or resumes the match, for example while Settings is open: the turn timer stops counting, and the
+     * computer's automatic actions (playing for an absent player, the only possible move, closing a notice) wait.
      *
-     * @param pause {@code true} to stop counting the inactivity time, {@code false} to count again
+     * @param pause {@code true} to pause, {@code false} to go on
      */
     void setPaused(boolean pause) {
         paused = pause;
         lastTickMillis = System.nanoTime();
+    }
+
+    /**
+     * @return {@code true} while the match is paused (see {@link #setPaused(boolean)})
+     */
+    boolean isPaused() {
+        return paused;
     }
 
     /**
@@ -301,7 +313,8 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
 
     /**
      * Runs every {@value #TICK_MILLIS} ms. Time only counts while the player really has to act: not during
-     * animations, notices, automatic moves, questions, surprises or while the Rules window is open.
+     * animations, notices, automatic moves, questions, surprises or while the match is paused (the Rules window,
+     * Settings, or the question whether to quit or exit).
      */
     private void tick() {
         long now = System.nanoTime();
@@ -487,6 +500,9 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
     private void scheduleAutoMove() {
         stopTimer(autoMoveTimer);
         autoMoveTimer = new Timer(AUTO_MOVE_DELAY_MILLIS, e -> runSafely(() -> {
+            if (waitWhilePaused(e)) {
+                return;
+            }
             if (matchRunning && hasOnlyMove()) {
                 game.move(game.legalMoves().get(0).piece());
             }
@@ -577,7 +593,7 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
         panel.runWhenIdle(() -> {
             stopTimer(autoPlayTimer);
             autoPlayTimer = new Timer(Popups.AUTO_PLAY_DELAY_MILLIS, e -> runSafely(() -> {
-                if (!matchRunning || !autoPlaying || panel.isBusy()) {
+                if (waitWhilePaused(e) || !matchRunning || !autoPlaying || panel.isBusy()) {
                     return;
                 }
                 switch (game.phase()) {
@@ -596,6 +612,21 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
             autoPlayTimer.setRepeats(false);
             autoPlayTimer.start();
         });
+    }
+
+    /**
+     * While the Rules window or Settings is open, an automatic action does not happen behind it: its timer starts
+     * again, and the action is tried once more when the time is up.
+     *
+     * @param event the event of the timer that fired
+     * @return {@code true} if the match is paused and the action must wait
+     */
+    private boolean waitWhilePaused(ActionEvent event) {
+        if (!paused) {
+            return false;
+        }
+        ((Timer) event.getSource()).restart();
+        return true;
     }
 
     /**
@@ -619,6 +650,9 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
         panel.runWhenIdle(() -> {
             stopTimer(noticeTimer);
             noticeTimer = new Timer(GamePanel.NOTICE_DISPLAY_MILLIS, e -> runSafely(() -> {
+                if (waitWhilePaused(e)) {
+                    return;
+                }
                 if (matchRunning && game.phase() == Game.Phase.SHOWING_NOTICE) {
                     game.acknowledgeNotice();
                 }
