@@ -268,7 +268,8 @@ class TestPanelTest {
         List<String> log = panel.logLines();
         assertTrue(log.get(0).startsWith("TEST:"), log.toString());
         assertTrue(log.contains("QUIZ: " + Assets.Texts.get("test.log.question", islam.name(),
-                Assets.Texts.level(Game.Level.MEDIUM), Assets.Texts.topic(Question.Topic.MVC), 7)), log.toString());
+                Assets.Texts.levelInQuestion(Game.Level.MEDIUM), Assets.Texts.topic(Question.Topic.MVC), 7)),
+                log.toString());
         assertTrue(log.contains("OOPS: " + Assets.Texts.get("test.log.wrong", islam.name(), "View", "Model")),
                 log.toString());
         assertTrue(log.stream().anyMatch(l -> l.startsWith("MOVE:")), "the panther going back is logged: " + log);

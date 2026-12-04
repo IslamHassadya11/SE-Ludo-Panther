@@ -565,7 +565,7 @@ public final class TestPanel extends JPanel implements Game.Listener {
     @Override
     public void questionAsked(Player p, Question question) {
         log.add("QUIZ", PURPLE, Assets.Texts.get("test.log.question", p.name(),
-                Assets.Texts.level(question.level()), Assets.Texts.topic(question.topic()), question.id()));
+                Assets.Texts.levelInQuestion(question.level()), Assets.Texts.topic(question.topic()), question.id()));
     }
 
     @Override
