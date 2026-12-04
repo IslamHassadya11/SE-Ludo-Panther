@@ -533,6 +533,8 @@ public final class Assets {
             String key = "surprise." + event.surprise().name();
             if (event.cancelled()) {
                 key = "surprise.OPPONENT_BACK.cancelled";
+            } else if (!event.inOwnTurn() && event.surprise() == Surprise.EXTRA_ROLL) {
+                key += ".nextTurn";
             }
             return get(key, event.player().name(), Surprise.BACK_STEPS);
         }

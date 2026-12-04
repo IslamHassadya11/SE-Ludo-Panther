@@ -67,11 +67,12 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
      */
     private boolean paused;
     /**
-     * {@code true} while the computer plays the current player's turn because its countdown ran out (TD-15). It only
-     * ever covers that one turn: the player's next turn starts with a full countdown again, and without the turn timer
-     * the computer never plays.
+     * The players the computer plays for because their countdown ran out (TD-15): the current player, or an opponent
+     * who must choose in this turn because their panther was moved back onto a surprise square. It only ever covers
+     * this one turn: the next turn starts with a full countdown again, and without the turn timer the computer never
+     * plays.
      */
-    private boolean autoPlaying;
+    private final Set<Player> computerPlaysFor = new HashSet<>();
     /** Plays the only possible move after a short pause. */
     private Timer autoMoveTimer;
     /** {@code true} while the admin paused the countdown on the test panel (NFR-30). */
@@ -129,7 +130,7 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
         turnTimer = Game.TurnTimer.standard();
         paused = false;
         testPaused = false;
-        autoPlaying = false;
+        computerPlaysFor.clear();
         matchRunning = true;
         panel.setTimerEnabled(timerEnabled);
         panel.bind(game.state(), gameId);
@@ -228,8 +229,8 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
 
     /**
      * Handles the Roll Dice button and the Space key. Ignored while an animation is still running, so a double click
-     * cannot roll twice. While the computer plays for the current player the same button says "Play Myself": the
-     * player takes back control of this turn (TD-15).
+     * cannot roll twice. While the computer plays for the player who must act, the same button says "Play Myself":
+     * the player takes back control of this turn (TD-15).
      */
     @Override
     public void rollRequested() {
@@ -237,7 +238,7 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
             if (!matchRunning || game.isOver()) {
                 return;
             }
-            if (autoPlaying) {
+            if (computerActs()) {
                 takeBackControl();
                 return;
             }
@@ -251,8 +252,8 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
      * The absent player is back: the computer stops playing for them and their turn timer starts again (TD-15).
      */
     private void takeBackControl() {
-        Player player = game.currentPlayer();
-        autoPlaying = false;
+        Player player = game.playerToAct();
+        computerPlaysFor.remove(player);
         stopTimer(autoPlayTimer);
         panel.setComputerPlaying(false);
         panel.showBackInControl(player);
@@ -271,7 +272,7 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
             if (!matchRunning || panel.isBusy()) {
                 return;
             }
-            if (autoPlaying && (game.movablePieces().contains(piece) || game.victimChoices().contains(piece))) {
+            if (computerActs() && (game.movablePieces().contains(piece) || game.victimChoices().contains(piece))) {
                 // A real click: the player is back and plays this move themselves.
                 takeBackControl();
             }
@@ -320,7 +321,7 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
         long now = System.nanoTime();
         long elapsed = (now - lastTickMillis) / 1_000_000;
         lastTickMillis = now;
-        if (!matchRunning || !timerEnabled || autoPlaying || game.isOver() || paused || testPaused) {
+        if (!matchRunning || !timerEnabled || game.isOver() || paused || testPaused || computerActs()) {
             return;
         }
         if (!playerMustAct()) {
@@ -329,7 +330,7 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
         boolean wasWarning = turnTimer.isWarning();
         turnTimer.tick(elapsed);
         if (!wasWarning && turnTimer.isWarning()) {
-            panel.showTimeWarning(game.currentPlayer());
+            panel.showTimeWarning(game.playerToAct());
         }
         updateTimerDisplay();
         if (turnTimer.isExpired()) {
@@ -349,15 +350,32 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
     }
 
     /**
-     * TD-15: the time is out, so the computer plays the rest of this turn only.
+     * TD-15: the time of the player who must act is out, so the computer plays for that player for the rest of this
+     * turn only.
      */
     private void timeRunOut() {
-        autoPlaying = true;
+        Player player = game.playerToAct();
+        computerPlaysFor.add(player);
         turnTimer.reset();
         panel.setComputerPlaying(true);
         updateTimerDisplay();
-        panel.showAutoPlay(game.currentPlayer());
+        panel.showAutoPlay(player);
         scheduleAutoPlay();
+    }
+
+    /**
+     * @return {@code true} if the computer plays for the player who must act now (TD-15). An opponent who must
+     *         answer or choose in another player's turn acts themselves, even while the computer plays that turn.
+     */
+    private boolean computerActs() {
+        return computerPlaysFor.contains(game.playerToAct());
+    }
+
+    /**
+     * Shows whether the computer plays for the player who must act now; the Roll Dice button then says "Play Myself".
+     */
+    private void showWhoPlays() {
+        panel.setComputerPlaying(computerActs());
     }
 
     // ------------------------------------------------------------------ the timer controls of the test panel (NFR-30)
@@ -413,7 +431,7 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
      *                               on), or the computer already plays this turn
      */
     void testTimeOutNow() {
-        if (!matchRunning || game.isOver() || autoPlaying || !playerMustAct()) {
+        if (!matchRunning || game.isOver() || computerActs() || !playerMustAct()) {
             throw new IllegalStateException("The player has nothing to do now");
         }
         timeRunOut();
@@ -456,10 +474,10 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
     @Override
     public void turnStarted(Player player, boolean extraRoll) {
         if (!extraRoll) {
-            autoPlaying = false;
+            computerPlaysFor.clear();
             stopTimer(autoPlayTimer);
-            panel.setComputerPlaying(false);
         }
+        showWhoPlays();
         restartTimer();
         scheduleAutoPlay();
     }
@@ -512,7 +530,8 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
     }
 
     /**
-     * Opens the question window once the move has been shown (FR-42).
+     * Opens the question window once the move has been shown (FR-42). The computer answers only for a player it plays
+     * for (TD-15).
      */
     @Override
     public void questionAsked(Player player, Question question) {
@@ -520,13 +539,15 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
             if (game.phase() != Game.Phase.AWAITING_ANSWER) {
                 return;
             }
-            int autoChoice = autoPlaying ? Question.computerAnswer(question, rng) : -1;
+            int autoChoice = computerActs() ? Question.computerAnswer(question, rng) : -1;
+            showWhoPlays();
             panel.showQuestion(player, question, autoChoice, this);
         });
     }
 
     /**
-     * Opens the surprise window once the move has been shown; OK applies the event (FR-47).
+     * Opens the surprise window once the move has been shown; OK applies the event (FR-47). The computer presses OK
+     * only for a player it plays for (TD-15).
      */
     @Override
     public void surpriseDrawn(Game.SurpriseEvent event) {
@@ -534,7 +555,8 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
             if (game.phase() != Game.Phase.SHOWING_SURPRISE) {
                 return;
             }
-            panel.showSurprise(event, autoPlaying, this);
+            showWhoPlays();
+            panel.showSurprise(event, computerActs(), this);
         });
     }
 
@@ -578,6 +600,7 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
     @Override
     public void victimRequested(Game.SurpriseEvent event) {
         restartTimer();
+        showWhoPlays();
         scheduleAutoPlay();
     }
 
@@ -587,13 +610,13 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
      * answered inside their windows.
      */
     private void scheduleAutoPlay() {
-        if (!autoPlaying) {
+        if (!computerActs()) {
             return;
         }
         panel.runWhenIdle(() -> {
             stopTimer(autoPlayTimer);
             autoPlayTimer = new Timer(Popups.AUTO_PLAY_DELAY_MILLIS, e -> runSafely(() -> {
-                if (waitWhilePaused(e) || !matchRunning || !autoPlaying || panel.isBusy()) {
+                if (waitWhilePaused(e) || !matchRunning || !computerActs() || panel.isBusy()) {
                     return;
                 }
                 switch (game.phase()) {
@@ -668,7 +691,7 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
     @Override
     public void gameOver(List<Player> ranking, Duration duration) {
         ticker.stop();
-        autoPlaying = false;
+        computerPlaysFor.clear();
         panel.setComputerPlaying(false);
         updateTimerDisplay();
         panel.runWhenIdle(() -> {

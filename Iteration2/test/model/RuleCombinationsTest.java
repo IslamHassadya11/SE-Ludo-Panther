@@ -427,6 +427,51 @@ class RuleCombinationsTest {
                 "two 6s, the extra rolls, then a 6: the third 6 in a row is cancelled");
     }
 
+    /**
+     * Three 6s in a row on extra rolls: the first two each give another extra roll, the third is cancelled and the
+     * turn passes (FR-28, FR-53; staff answer 28).
+     */
+    @Test
+    void thirdSixInARowOfExtraRollsIsCancelled() {
+        Table t = table(Game.Level.MEDIUM, 2, SURPRISE_AFTER_A_QUIET_SQUARE);
+        Player mover = t.mover();
+        t.landOn(1, Surprise.EXTRA_ROLL);
+        t.bonus.add(new Dice.Roll(6, 1)).add(new Dice.Roll(6, 1)).add(new Dice.Roll(6, 1));
+        t.game.acknowledgeSurprise();
+        t.game.roll();
+        t.game.move(mover.pieces().get(1));
+        assertTrue(t.game.nextRollIsBonus(), "the first 6 gives another extra roll");
+        t.game.roll();
+        t.game.move(mover.pieces().get(2));
+        assertTrue(t.game.nextRollIsBonus(), "the second 6 gives another extra roll");
+        t.game.roll();
+        assertEquals(Game.TurnNotice.Kind.THIRD_SIX, t.game.notice().orElseThrow().kind());
+        t.game.acknowledgeNotice();
+        assertSame(t.game.players().get(1), t.game.currentPlayer(), "the third 6 is cancelled and the turn passes");
+    }
+
+    /**
+     * A player may bring a second panther onto a protected square where a lone opponent stands, forming a Double Block
+     * there: the opponent is not eaten and may still leave on its turn (FR-34, FR-35; staff answer 84).
+     */
+    @Test
+    void doubleBlockNextToAnOpponentOnAProtectedSquare() {
+        Table t = table(Game.Level.MEDIUM, 2, (path, i) -> is(path, i, Square.Type.STAR) && quiet(path, i - 1, i - 1)
+                && quiet(path, i + 1, i + 3));
+        Player other = t.game.players().get(1);
+        Piece opponent = t.opponentOn(t.at);
+        TestGames.place(t.mover().pieces().get(1), t.mover().pieces().get(0).path().get(t.at));
+        t.landOn(1);
+        assertFalse(opponent.isInCastle(), "no eating on a protected square");
+        assertSame(other, t.game.currentPlayer());
+        int from = opponent.progress();
+        t.dice.add(new Dice.Roll(2, 2));
+        t.game.roll();
+        assertTrue(t.game.movablePieces().contains(opponent), "the opponent may leave the square of the Double Block");
+        t.game.move(opponent);
+        assertEquals(from + 2, opponent.progress());
+    }
+
     // ------------------------------------------------------------------ "move an opponent back" (FR-49)
 
     /**
@@ -508,32 +553,140 @@ class RuleCombinationsTest {
     }
 
     /**
-     * The opponent piece that lands on a question square gets no question, because it is not that player's turn
-     * (TD-19); the turn then passes as usual (FR-49).
+     * The opponent piece that goes back onto a question square starts it at once, however it got there: its owner
+     * answers, and the answer moves that piece. Then the turn passes as usual (FR-40, FR-42, FR-49; staff answer 68).
      */
     @Test
-    void opponentBackOntoAQuestionSquareAsksNothing() {
+    void opponentBackOntoAQuestionSquareAsksTheOpponent() {
         Table t = table(Game.Level.MEDIUM, 2, SURPRISE_AFTER_A_QUIET_SQUARE);
         Player other = t.game.players().get(1);
         Piece victim = other.pieces().get(0);
-        List<Square> path = victim.path();
-        int q = -1;
-        for (int i = 6; i < path.size() - 8 && q < 0; i++) {
-            if (path.get(i).type() == Square.Type.QUESTION && path.get(i + 1).type() == Square.Type.REGULAR
-                    && path.get(i + 1) != t.mover().pieces().get(0).path().get(t.at - 1)) {
-                q = i;
-            }
-        }
-        assertTrue(q > 0);
-        victim.setProgress(q + 1);
+        int q = victimBehind(t, victim, Square.Type.QUESTION);
         t.landOn(1, Surprise.OPPONENT_BACK);
         t.dice.add(new Dice.Roll(1, 1));
         t.game.acknowledgeSurprise();
         t.game.chooseVictim(victim);
         assertEquals(q, victim.progress());
-        assertTrue(t.game.question().isEmpty());
-        assertSame(other, t.game.currentPlayer());
+        assertEquals(Game.Phase.AWAITING_ANSWER, t.game.phase(), "the question square asks its question");
+        assertEquals(victim.currentSquare().questionLevel(), t.game.question().orElseThrow().level());
+        assertSame(other, t.game.playerToAct(), "the opponent must answer");
+        assertSame(other, t.game.answer(RIGHT).player(), "the opponent answers");
+        t.game.continueAfterAnswer();
+        assertEquals(q + steps(victim.path(), q), victim.progress(), "the right answer moved the opponent's piece");
+        assertSame(other, t.game.currentPlayer(), "the turn passed as usual");
         assertEquals(Game.Phase.AWAITING_ROLL, t.game.phase());
+    }
+
+    /**
+     * The opponent piece that goes back onto a surprise square draws a surprise for its owner. An extra roll cannot be
+     * rolled in another player's turn, so the opponent rolls it at the start of their next turn, before the normal
+     * roll (FR-40, FR-49, FR-53; staff answer 68).
+     */
+    @Test
+    void opponentBackOntoAnExtraRollGivesItInTheOpponentsTurn() {
+        Table t = table(Game.Level.MEDIUM, 2, SURPRISE_AFTER_A_QUIET_SQUARE);
+        Player mover = t.mover();
+        Player other = t.game.players().get(1);
+        Piece victim = other.pieces().get(0);
+        victimBehind(t, victim, Square.Type.SURPRISE);
+        t.landOn(1, Surprise.OPPONENT_BACK, Surprise.EXTRA_ROLL);
+        t.dice.add(new Dice.Roll(1, 1));
+        t.game.acknowledgeSurprise();
+        t.game.chooseVictim(victim);
+        Game.SurpriseEvent drawn = t.game.surprise().orElseThrow();
+        assertSame(other, drawn.player(), "the surprise is the opponent's");
+        assertFalse(drawn.inOwnTurn());
+        t.game.acknowledgeSurprise();
+        assertSame(other, t.game.currentPlayer(), "the mover's turn ended as usual");
+        assertTrue(t.game.nextRollIsBonus(), "the opponent's turn starts with the extra roll");
+        t.bonus.add(new Dice.Roll(2, 1));
+        t.game.roll();
+        assertTrue(t.game.lastRollWasBonus());
+        t.game.acknowledgeNotice();
+        assertSame(other, t.game.currentPlayer(), "the normal roll of the turn comes next");
+        assertFalse(t.game.nextRollIsBonus());
+        t.dice.add(new Dice.Roll(2, 1));
+        t.game.roll();
+        t.game.acknowledgeNotice();
+        assertSame(mover, t.game.currentPlayer(), "one extra roll only");
+    }
+
+    /**
+     * The opponent piece that goes back onto "lose the next turn" makes the opponent skip their next turn, and, as
+     * always with this surprise, the turn being played ends: the mover's roll owed for a 6 is lost (FR-27, FR-49,
+     * FR-52; staff answer 68).
+     */
+    @Test
+    void opponentBackOntoLoseNextTurnEndsTheTurn() {
+        Table t = table(Game.Level.MEDIUM, 2, (path, i) -> is(path, i, Square.Type.SURPRISE)
+                && quiet(path, i - 6, i - 1) && i - 6 > 0);
+        Player mover = t.mover();
+        Player other = t.game.players().get(1);
+        Piece victim = other.pieces().get(0);
+        victimBehind(t, victim, Square.Type.SURPRISE);
+        Piece piece = mover.pieces().get(0);
+        piece.setProgress(t.at - 6);
+        t.dice.add(new Dice.Roll(6, 2)).add(new Dice.Roll(1, 1));
+        t.surprises.add(Surprise.OPPONENT_BACK);
+        t.surprises.add(Surprise.LOSE_NEXT_TURN);
+        t.game.roll();
+        t.game.move(piece);
+        t.game.acknowledgeSurprise();
+        t.game.chooseVictim(victim);
+        assertSame(other, t.game.surprise().orElseThrow().player());
+        assertSame(other, t.game.playerToAct(), "the opponent presses OK");
+        t.game.acknowledgeSurprise();
+        assertEquals(Game.TurnNotice.Kind.LOST_TURN, t.game.notice().orElseThrow().kind(),
+                "the roll of the 6 is lost and the turn passes, to the opponent who loses it");
+        assertSame(other, t.game.notice().orElseThrow().player());
+        t.game.acknowledgeNotice();
+        assertSame(mover, t.game.currentPlayer(), "the opponent's turn was skipped");
+    }
+
+    /**
+     * An extra roll that waits for the opponent's next turn is lost when that turn is skipped: here a third player's
+     * panther gets "extra roll" in the first player's turn and another of its panthers gets "lose the next turn" in
+     * the second player's turn (FR-52, FR-53; staff answer 68).
+     */
+    @Test
+    void waitingExtraRollIsLostWithTheSkippedTurn() {
+        Table t = table(Game.Level.MEDIUM, 3, SURPRISE_AFTER_A_QUIET_SQUARE);
+        Player second = t.game.players().get(1);
+        Player third = t.game.players().get(2);
+        Piece first = third.pieces().get(0);
+        victimBehind(t, first, Square.Type.SURPRISE);
+        t.landOn(1, Surprise.OPPONENT_BACK, Surprise.EXTRA_ROLL);
+        t.dice.add(new Dice.Roll(1, 1));
+        t.game.acknowledgeSurprise();
+        t.game.chooseVictim(first);
+        t.game.acknowledgeSurprise();
+        assertSame(second, t.game.currentPlayer());
+        // The two surprise squares are free again for the second player's turn.
+        t.mover().pieces().get(0).sendToCastle();
+        first.sendToCastle();
+        Piece mover = second.pieces().get(0);
+        placeNextTo(t.game, mover, Square.Type.SURPRISE, -1);
+        Piece other = third.pieces().get(1);
+        placeNextTo(t.game, other, Square.Type.SURPRISE, 1);
+        t.dice.add(new Dice.Roll(1, 2)).add(new Dice.Roll(1, 1));
+        t.surprises.add(Surprise.OPPONENT_BACK);
+        t.surprises.add(Surprise.LOSE_NEXT_TURN);
+        t.game.roll();
+        t.game.move(mover);
+        t.game.acknowledgeSurprise();
+        t.game.chooseVictim(other);
+        assertSame(third, t.game.surprise().orElseThrow().player());
+        t.game.acknowledgeSurprise();
+        assertEquals(Game.TurnNotice.Kind.LOST_TURN, t.game.notice().orElseThrow().kind());
+        assertSame(third, t.game.notice().orElseThrow().player());
+        t.game.acknowledgeNotice();
+        for (int i = 0; i < 2; i++) {
+            t.dice.add(new Dice.Roll(2, 1));
+            t.game.roll();
+            t.game.acknowledgeNotice();
+        }
+        assertSame(third, t.game.currentPlayer());
+        assertFalse(t.game.nextRollIsBonus(), "the extra roll was lost with the skipped turn");
     }
 
     // ------------------------------------------------------------------ the start square (FR-24, FR-25, FR-34)
@@ -747,6 +900,60 @@ class RuleCombinationsTest {
             }
         }
         throw new IllegalStateException("No regular stretch on the second player's path");
+    }
+
+    /**
+     * Puts the second player's piece one square after a square of this type on its path, so that going back one
+     * square takes it there; returns that square's index. The piece's square, and for a question square the square a
+     * right answer leads to, have no effect and are away from the first player's squares.
+     */
+    private static int victimBehind(Table t, Piece victim, Square.Type type) {
+        List<Square> moverPath = t.mover().pieces().get(0).path();
+        List<Square> path = victim.path();
+        for (int i = 6; i < path.size() - 8; i++) {
+            int ahead = type == Square.Type.QUESTION ? i + steps(path, i) : i + 1;
+            if (path.get(i).type() == type && path.get(i + 1).type() == Square.Type.REGULAR
+                    && path.get(ahead).type() == Square.Type.REGULAR
+                    && awayFrom(moverPath, t.at, path.get(i + 1)) && awayFrom(moverPath, t.at, path.get(ahead))) {
+                victim.setProgress(i + 1);
+                return i;
+            }
+        }
+        throw new IllegalStateException("No such square on the second player's path");
+    }
+
+    /**
+     * Puts the piece right before ({@code side} −1) or right after ({@code side} 1) a square of this type on its path,
+     * so that one step forward or back takes it there. Both squares are free, and the piece starts on a square without
+     * effect. Returns that square's index.
+     */
+    private static int placeNextTo(Game game, Piece piece, Square.Type type, int side) {
+        List<Square> path = piece.path();
+        for (int i = 6; i < path.size() - 8; i++) {
+            Square.Type from = path.get(i + side).type();
+            if (path.get(i).type() == type && (from == Square.Type.REGULAR || from == Square.Type.STAR)
+                    && free(game, path.get(i)) && free(game, path.get(i + side))) {
+                piece.setProgress(i + side);
+                return i;
+            }
+        }
+        throw new IllegalStateException("No free " + type + " square on the path");
+    }
+
+    /**
+     * @return {@code true} if no piece stands on the square
+     */
+    private static boolean free(Game game, Square square) {
+        return game.players().stream().flatMap(p -> p.pieces().stream())
+                .noneMatch(p -> p.isOnBoard() && p.currentSquare() == square);
+    }
+
+    /**
+     * @return {@code true} if the square is not within 6 squares of index {@code at} of the first player's path
+     */
+    private static boolean awayFrom(List<Square> moverPath, int at, Square square) {
+        int index = moverPath.indexOf(square);
+        return index < 0 || Math.abs(index - at) > 6;
     }
 
     /**
