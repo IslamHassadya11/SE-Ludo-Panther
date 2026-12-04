@@ -130,7 +130,8 @@ public final class ScreenTest {
                 new ImportSameFile(folder), new ImportNewQuestion(folder), new TestModeSetup(), new TestGameStarts(),
                 new SettingsKeepGameMusic(), new SixReleasesPanther(), new CaptureSendsHome(),
                 new RightAnswerMovesForward(), new QuestionOfATopic(), new WrongAnswerIsExplained(),
-                new SurpriseExtraRoll(), new FinishTestGameNotSaved(), new AwardsPage(), new AdminLogsOut());
+                new SurpriseBackOntoQuestion(), new SurpriseExtraRoll(), new FinishTestGameNotSaved(), new AwardsPage(),
+                new AdminLogsOut());
     }
 
     // ------------------------------------------------------------------ helpers for the scenarios
@@ -1009,6 +1010,92 @@ public final class ScreenTest {
             robot.clickText("common.continue");
             robot.waitUntil("the panther 3 squares back", () -> piece.progress() == start - 3);
             return problem;
+        }
+    }
+
+    /**
+     * Scenario: the "back 3" surprise moves a panther back onto a question square; after the move the question window
+     * opens with a question of that square's difficulty (FR-40, FR-51).
+     */
+    static final class SurpriseBackOntoQuestion extends ScreenScenario {
+        private Piece piece;
+        private int start;
+
+        @Override
+        public String name() {
+            return "surprise-back-onto-question";
+        }
+
+        @Override
+        protected void setUp(ScreenRobot robot) {
+            robot.waitUntil("the game waiting for a roll", () -> game().phase() == Game.Phase.AWAITING_ROLL);
+            Game game = game();
+            piece = robot.read(() -> game.currentPlayer().pieces().get(1));
+            start = robot.read(() -> threeAfterQuestion(piece, game));
+            place(robot, piece, start);
+        }
+
+        @Override
+        protected void act(ScreenRobot robot) {
+            choose(robot, null, null, null, null, null, Surprise.BACK_THREE);
+            robot.clickText("test.draw");
+            robot.clickText("common.ok");
+            robot.waitUntil("the question window", () -> robot.hasDialog(Assets.Texts.get("question.title")));
+            robot.settle();
+        }
+
+        @Override
+        protected String check(ScreenRobot robot) {
+            Square square = robot.read(() -> piece.path().get(start - 3));
+            String problem = expect(robot.read(piece::progress) == start - 3, "the panther 3 squares back");
+            if (problem == null) {
+                problem = expect(robot.read(() -> game().question().map(model.Question::level).orElse(null))
+                        == square.questionLevel(), "a question of the square's difficulty");
+            }
+            return problem;
+        }
+
+        /**
+         * Answers the question wrong and waits until the panther has moved back and the next player can roll.
+         */
+        @Override
+        protected void tearDown(ScreenRobot robot) {
+            int back = robot.read(() -> piece.path().get(start - 3).questionLevel().answerSteps());
+            answer(robot, false);
+            robot.waitUntil("the explanation", () -> robot.hasButton(Assets.Texts.get("common.continue")));
+            robot.clickText("common.continue");
+            robot.waitUntil("the panther moved back again", () -> piece.progress() == start - 3 - back);
+            robot.waitUntil("the game waiting for a roll", () -> game().phase() == Game.Phase.AWAITING_ROLL);
+            super.tearDown(robot);
+        }
+
+        /**
+         * A square 3 squares after a question square, ahead of the player's other panthers, with free regular squares
+         * between them and behind the question square, so nothing else happens on the way.
+         */
+        private static int threeAfterQuestion(Piece piece, Game game) {
+            List<Square> path = piece.path();
+            int ahead = piece.owner().pieces().stream().filter(p -> p != piece).mapToInt(Piece::progress).max()
+                    .orElse(0);
+            for (int i = Math.max(ahead + 1, 7); i < path.size() - 8; i++) {
+                Square question = path.get(i - 3);
+                if (question.type() != Square.Type.QUESTION || occupied(game, question, piece) > 0) {
+                    continue;
+                }
+                int back = question.questionLevel().answerSteps();
+                boolean free = true;
+                for (int k : new int[] {i - 2, i - 1, i, i - 3 - back}) {
+                    free &= path.get(k).type() == Square.Type.REGULAR && occupied(game, path.get(k), piece) == 0;
+                }
+                for (int k = i - 3 - back + 1; k < i - 3; k++) {
+                    free &= path.get(k).type() != Square.Type.QUESTION && path.get(k).type() != Square.Type.SURPRISE
+                            && occupied(game, path.get(k), piece) == 0;
+                }
+                if (free) {
+                    return i;
+                }
+            }
+            throw new IllegalStateException("No question square with free squares around it on the path");
         }
     }
 
