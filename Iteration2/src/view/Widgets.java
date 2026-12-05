@@ -579,7 +579,9 @@ public final class Widgets {
 
         /**
          * Centers a pop-up over what it belongs to, on that window's monitor (also when the game was moved to a second
-         * monitor), and keeps it on that screen.
+         * monitor), and keeps it on that screen. A pop-up that is taller than the screen stays centered from left to
+         * right and is made as tall as the screen; content put in {@link #wrapInScroll} then scrolls. Swing's own
+         * {@code setLocationRelativeTo} would instead move such a pop-up beside its parent, to the edge of the screen.
          *
          * @param window the pop-up
          * @param parent what it belongs to (or {@code null})
@@ -587,7 +589,9 @@ public final class Widgets {
         public static void placeOver(Window window, Component parent) {
             Component over = parent != null ? parent : window.getOwner();
             if (over != null && over.isShowing()) {
-                window.setLocationRelativeTo(over);
+                Point corner = over.getLocationOnScreen();
+                window.setLocation(corner.x + (over.getWidth() - window.getWidth()) / 2,
+                        corner.y + (over.getHeight() - window.getHeight()) / 2);
             } else {
                 // Nothing to center over: the middle of the monitor the program's window is on.
                 Rectangle area = usableArea(window.getOwner());

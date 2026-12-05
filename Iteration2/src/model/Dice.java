@@ -6,7 +6,8 @@ import java.util.random.RandomGenerator;
 /**
  * The dice of a match. Strategy pattern (NFR-21): Easy rolls {@link Plain} dice and Medium and Hard roll
  * {@link Boosted} dice; {@link #forLevel} picks the right kind, and the game only calls {@link #roll()}, so the game
- * loop is identical for every level. Tests use their own implementation to script exact rolls.
+ * loop is identical for every level. In a test game, {@link TestDice} wraps the dice of the level (Decorator pattern)
+ * so that the admin can choose the next roll. Tests use their own implementation to script exact rolls.
  */
 public interface Dice {
 
@@ -25,7 +26,8 @@ public interface Dice {
     Roll roll();
 
     /**
-     * Factory Method: the dice of a level. Easy rolls the step die only; Medium and Hard also roll a multiplier die.
+     * The dice of a level: Easy rolls the step die only ({@link Plain}); Medium and Hard also roll a Boost or
+     * UltraBoost die ({@link Boosted}).
      *
      * @param level the level of the match
      * @param rng   random source
@@ -38,7 +40,7 @@ public interface Dice {
     }
 
     /**
-     * Easy-level dice: one uniform step die, 1–6 (FR-20–21).
+     * Strategy of the Easy level: one uniform step die, 1–6 (FR-20–21).
      */
     public static final class Plain implements Dice {
 
@@ -58,30 +60,30 @@ public interface Dice {
     }
 
     /**
-     * Medium/Hard dice: a step die plus an independent uniform multiplier die (Boost 1–3, UltraBoost 1–6),
-     * FR-20–22.
+     * Strategy of the Medium and Hard levels: a step die plus an independent uniform multiplier die, the Boost die
+     * (1–3) on Medium and the UltraBoost die (1–6) on Hard (FR-20–22).
      */
     public static final class Boosted implements Dice {
 
         private final RandomGenerator rng;
-        private final int multiplierFaces;
+        private final int boostDieFaces;
 
         /**
-         * @param rng             random source
-         * @param multiplierFaces faces of the multiplier die
+         * @param rng           random source
+         * @param boostDieFaces faces of the Boost or UltraBoost die
          */
-        public Boosted(RandomGenerator rng, int multiplierFaces) {
-            if (multiplierFaces < 1) {
+        public Boosted(RandomGenerator rng, int boostDieFaces) {
+            if (boostDieFaces < 1) {
                 throw new IllegalArgumentException("Multiplier die needs at least one face");
             }
             this.rng = Objects.requireNonNull(rng);
-            this.multiplierFaces = multiplierFaces;
+            this.boostDieFaces = boostDieFaces;
         }
 
         @Override
         public Roll roll() {
             int step = rng.nextInt(1, Dice.STEP_DIE_FACES + 1);
-            int multiplier = rng.nextInt(1, multiplierFaces + 1);
+            int multiplier = rng.nextInt(1, boostDieFaces + 1);
             return new Roll(step, multiplier);
         }
     }
