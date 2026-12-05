@@ -176,7 +176,9 @@ public final class Game {
     /**
      * Creates a test game for the admin's test mode (NFR-30). It plays by the same rules as a normal game, but the
      * admin can also use its {@link #testControls()}: choose the next roll, put a panther on a square, ask a question,
-     * draw a surprise or end the game. A test game is never saved to the game history.
+     * draw a surprise or end the game. A test game is never saved to the game history. Both of its dice are wrapped in
+     * a {@link TestDice} (Decorator pattern), so the roll the admin chose comes first and the rules of the game stay
+     * the same as in a normal game.
      *
      * @param level     level of the match
      * @param board     the board for this match
@@ -194,8 +196,8 @@ public final class Game {
                                 Question.Source questions, Supplier<Surprise> surprises, RandomGenerator rng,
                                 Clock clock) {
         Deque<Dice.Roll> chosenRolls = new ArrayDeque<>();
-        Game game = new Game(level, board, setups, new ChosenDice(dice, chosenRolls),
-                new ChosenDice(bonusDice, chosenRolls), questions, surprises, rng, clock);
+        Game game = new Game(level, board, setups, new TestDice(dice, chosenRolls),
+                new TestDice(bonusDice, chosenRolls), questions, surprises, rng, clock);
         game.testControls = game.new TestControls(chosenRolls);
         return game;
     }
@@ -1492,21 +1494,6 @@ public final class Game {
             return currentPlayer().pieces().stream()
                     .filter(p -> !p.isInCastle() && !p.isFinished())
                     .max(Comparator.comparingInt(Piece::progress));
-        }
-    }
-
-    /**
-     * The dice of a test game: the next roll the admin chose, otherwise the real dice.
-     *
-     * @param dice   the real dice
-     * @param chosen the rolls the admin chose, shared by the normal dice and the extra-roll dice
-     */
-    private record ChosenDice(Dice dice, Deque<Dice.Roll> chosen) implements Dice {
-
-        @Override
-        public Roll roll() {
-            Roll next = chosen.poll();
-            return next != null ? next : dice.roll();
         }
     }
 
