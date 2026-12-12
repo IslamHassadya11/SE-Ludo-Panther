@@ -140,6 +140,18 @@ public final class GamePanel extends Widgets.Background implements Game.Listener
     private Runnable onNoticeClosed = () -> { };
     /** The last second for which the countdown tick was played. */
     private int lastTickSecond = -1;
+    /** The code of the room of an online match, next to the game number. */
+    private final Widgets.PillLabel roomPill = new Widgets.PillLabel(" ", Theme.neonCyan());
+    /** The red bar under the top bar while the connection of an online match is lost. */
+    private final JLabel connectionBanner = new JLabel(Assets.Texts.get("online.connectionLost"),
+            SwingConstants.CENTER);
+    /**
+     * In an online match: says whether the player who must act now plays at this computer. {@code null} in a match at
+     * one computer, where everyone plays here.
+     */
+    private java.util.function.BooleanSupplier localTurn;
+    /** In an online match: the text of the Roll Dice button while another player must act. */
+    private java.util.function.Supplier<String> waitingText = () -> " ";
 
     /**
      * Builds the screen. It stays empty until {@link #bind(Game.State, int)} gives it a match to show.
@@ -202,6 +214,9 @@ public final class GamePanel extends Widgets.Background implements Game.Listener
         gameNumberPill.setToolTipText(Assets.Texts.get("game.idTip"));
         // Game number, round and game time side by side in the top bar.
         left.add(gameNumberPill);
+        roomPill.setToolTipText(Assets.Texts.get("online.roomTip"));
+        roomPill.setVisible(false);
+        left.add(roomPill);
         left.add(roundPill);
         left.add(clockPill);
         JPanel right = new JPanel(new FlowLayout(FlowLayout.TRAILING, 6, 0));
@@ -229,6 +244,13 @@ public final class GamePanel extends Widgets.Background implements Game.Listener
         testBanner.setBorder(BorderFactory.createEmptyBorder(5, 8, 5, 8));
         testBanner.setVisible(false);
         top.add(testBanner, BorderLayout.NORTH);
+        connectionBanner.setOpaque(true);
+        connectionBanner.setBackground(Theme.error());
+        connectionBanner.setForeground(Color.WHITE);
+        connectionBanner.setFont(Theme.Fonts.BOLD);
+        connectionBanner.setBorder(BorderFactory.createEmptyBorder(5, 8, 5, 8));
+        connectionBanner.setVisible(false);
+        top.add(connectionBanner, BorderLayout.SOUTH);
         return top;
     }
 
@@ -400,6 +422,10 @@ public final class GamePanel extends Widgets.Background implements Game.Listener
     public void bind(Game.State game, int gameId) {
         unbind();
         this.game = game;
+        // A match at one computer, until setOnline says otherwise.
+        localTurn = null;
+        roomPill.setVisible(false);
+        connectionBanner.setVisible(false);
         placeColumns();
         testBanner.setVisible(game.isTestGame());
         gameNumberPill.setText(Assets.Texts.get("game.id", gameId));
@@ -595,6 +621,89 @@ public final class GamePanel extends Widgets.Background implements Game.Listener
      */
     public void showSurprise(Game.SurpriseEvent event, boolean auto, Popups.Surprise.Listener listener) {
         Popups.Surprise.show(this, event, auto, listener);
+    }
+
+    // ------------------------------------------------------------------ an online match
+
+    /**
+     * Marks the match on screen as an online match: the room code is shown in the top bar, and the Roll Dice button
+     * and the panthers can only be used while the player who must act plays at this computer.
+     *
+     * @param roomCode    the code of the room
+     * @param localTurn   says whether the player who must act now plays at this computer
+     * @param waitingText gives the text of the Roll Dice button while another player must act
+     */
+    public void setOnline(String roomCode, java.util.function.BooleanSupplier localTurn,
+                          java.util.function.Supplier<String> waitingText) {
+        this.localTurn = localTurn;
+        this.waitingText = waitingText;
+        roomPill.setText(Assets.Texts.get("online.roomPill", roomCode));
+        roomPill.setVisible(true);
+        refreshControls();
+    }
+
+    /**
+     * Something changed in the room (a player left or came back): the controls are brought up to date.
+     */
+    public void onlineChanged() {
+        refreshControls();
+    }
+
+    /**
+     * Shows or hides the red bar that says the connection to the room is lost.
+     *
+     * @param lost {@code true} while the room server cannot be reached
+     */
+    public void setConnectionLost(boolean lost) {
+        if (connectionBanner.isVisible() != lost) {
+            connectionBanner.setVisible(lost);
+            revalidate();
+            repaint();
+        }
+    }
+
+    /**
+     * Tells everyone at this computer what happened to a player of an online match (left, lost the connection, is
+     * back): a short message in the middle of the board and a line in the event log.
+     *
+     * @param player   the player it is about
+     * @param title    the headline
+     * @param text     the message
+     * @param computer {@code true} if the computer plays for that player from now on
+     */
+    public void showPresence(Player player, String title, String text, boolean computer) {
+        if (game == null) {
+            return;
+        }
+        Assets.Sound.play(Assets.Sound.Effect.NOTICE);
+        eventLog.addEntry("ONLINE", Theme.neonOf(player.color()), title + ". " + text);
+        runWhenIdle(() -> showBanner(title, text, player, GamePanel.NOTICE_DISPLAY_MILLIS, null,
+                computer ? "feature_game_bot" : null));
+        refreshControls();
+    }
+
+    /**
+     * Shows a question window of an online match; it is driven by the room (see {@link Popups.Remote}).
+     *
+     * @param player   the player who answers
+     * @param question the question
+     * @param listener is told when the window has closed
+     * @param remote   passes the presses to the room and changes the window when the room says so
+     */
+    public void showQuestion(Player player, Question question, Popups.Question.Listener listener,
+                             Popups.Remote remote) {
+        Popups.Question.show(this, player, question, listener, remote);
+    }
+
+    /**
+     * Shows a surprise window of an online match; it is driven by the room (see {@link Popups.Remote}).
+     *
+     * @param event    the drawn event
+     * @param listener is told when the window has closed
+     * @param remote   passes the press on OK to the room and closes the window when the room says so
+     */
+    public void showSurprise(Game.SurpriseEvent event, Popups.Surprise.Listener listener, Popups.Remote remote) {
+        Popups.Surprise.show(this, event, listener, remote);
     }
 
     /**
@@ -879,7 +988,12 @@ public final class GamePanel extends Widgets.Background implements Game.Listener
         }
         Player current = game.currentPlayer();
         boolean idle = !isBusy();
-        if (computerPlaying && !game.isOver()) {
+        // In an online match the controls work only while the player who must act plays at this computer.
+        boolean here = game.isOver() || localTurn == null || localTurn.getAsBoolean();
+        if (!here) {
+            rollButton.setText(waitingText.get());
+            rollButton.setEnabled(false);
+        } else if (computerPlaying && !game.isOver()) {
             rollButton.setText(Assets.Texts.get("game.takeBack"));
             rollButton.setEnabled(true);
         } else {
@@ -888,9 +1002,9 @@ public final class GamePanel extends Widgets.Background implements Game.Listener
         }
         rollButton.setAccent(Theme.neonOf(current.color()));
         Set<Piece> selectable = Set.of();
-        if (idle && game.phase() == Game.Phase.AWAITING_MOVE && game.legalMoves().size() > 1) {
+        if (here && idle && game.phase() == Game.Phase.AWAITING_MOVE && game.legalMoves().size() > 1) {
             selectable = game.movablePieces();
-        } else if (idle && game.phase() == Game.Phase.CHOOSING_VICTIM) {
+        } else if (here && idle && game.phase() == Game.Phase.CHOOSING_VICTIM) {
             selectable = game.victimChoices();
         }
         board.setSelectablePieces(selectable);

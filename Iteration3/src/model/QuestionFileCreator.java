@@ -3,6 +3,7 @@ package model;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Collection;
+import java.util.List;
 import java.util.Objects;
 
 /**
@@ -68,6 +69,28 @@ public abstract class QuestionFileCreator {
         @Override
         protected QuestionFile createFile(Path path) {
             return new CsvQuestionFile(path);
+        }
+
+        /**
+         * The questions as the text of a CSV file, without writing a file. An online match uses it to hand the
+         * questions of the host to the other computers of the room, so they never lie unprotected on a disk.
+         *
+         * @param questions the questions
+         * @return the same text a CSV export of these questions has
+         */
+        public static String toText(Collection<Question> questions) {
+            return model.Csv.text(CsvQuestionFile.rowsOf(questions));
+        }
+
+        /**
+         * Reads questions from the text of a CSV file, without reading a file.
+         *
+         * @param text a text written by {@link #toText}
+         * @return the questions, in the same order
+         * @throws IOException if the text is not a question table
+         */
+        public static List<Question> fromText(String text) throws IOException {
+            return CsvQuestionFile.parse(text).questions();
         }
     }
 
