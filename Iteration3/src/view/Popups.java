@@ -33,6 +33,12 @@ public final class Popups {
     private static final int DIALOG_WIDTH = 620;
     private static final int BOX_WIDTH = 470;
     private static final int ANSWER_WIDTH = 250;
+    /** The four answer keys are at least this high, so they look the same with short and long answers. */
+    private static final int MIN_ANSWER_HEIGHT = 82;
+    /** Color of a right answer in the explanation. */
+    private static final Color RIGHT_GREEN = new Color(0x16A34A);
+    /** Color of a wrong answer in the explanation: a pink red. */
+    private static final Color WRONG_PINK = new Color(0xFF4F8B);
 
     /**
      * Only static helpers; no objects of this class are created.
@@ -41,29 +47,8 @@ public final class Popups {
     }
 
     private static final Color NEON_CYAN = Theme.Brand.CYAN;
-    private static final Color NEON_PINK = new Color(0xFF4FD8);
     private static final Color NEON_GREEN = new Color(0x39F08F);
     private static final Color NEON_RED = Theme.Brand.RED;
-
-    /**
-     * Draws a rounded frame glowing from cyan (top left) to pink (bottom right).
-     */
-    static void neonFrame(Graphics2D g2, Shape frame, float width) {
-        java.awt.geom.Rectangle2D b = frame.getBounds2D();
-        GradientPaint paint = new GradientPaint((float) b.getX(), (float) b.getY(), NEON_CYAN, (float) b.getMaxX(),
-                (float) b.getMaxY(), NEON_PINK);
-        Composite old = g2.getComposite();
-        for (int i = 4; i >= 1; i--) {
-            g2.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, 0.09f));
-            g2.setPaint(paint);
-            g2.setStroke(new BasicStroke(width + i * 3f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-            g2.draw(frame);
-        }
-        g2.setComposite(old);
-        g2.setPaint(paint);
-        g2.setStroke(new BasicStroke(width, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-        g2.draw(frame);
-    }
 
     /**
      * A modal pop-up over the game screen: only its own card, without the system title bar and its close button; every
@@ -331,17 +316,18 @@ public final class Popups {
             box.add(questionHead(question), c);
             c.gridy++;
             c.insets = new Insets(6, 0, 4, 0);
-            box.add(new Widgets.Paragraph(question.text(), Theme.Fonts.baseFont(19, true), Color.WHITE, BOX_WIDTH), c);
+            box.add(new Widgets.Paragraph(question.text(), Theme.Fonts.baseFont(19, true),Theme.Comic.inkColor(), BOX_WIDTH), c);
             c.gridy++;
             c.insets = new Insets(0, 0, 10, 0);
             box.add(new Widgets.Paragraph(Assets.Texts.get("question.who", player.name(), question.steps()),
-                    Theme.Fonts.baseFont(14, false), new Color(0xA9B3E0), BOX_WIDTH), c);
+                    Theme.Fonts.baseFont(14,true),Theme.textMuted(), BOX_WIDTH), c);
 
-            // The four answers: dark neon pills in a 2 × 2 grid. Why the chosen answer is wrong and why the correct one
+            // The four answers: raised white keys in a 2 × 2 grid. Why the chosen answer is wrong and why the correct one
             // is right are shown together in the box under the answers (FR-44).
             List<AnswerButton> buttons = new ArrayList<>();
             Explanation explanation = new Explanation();
-            Widgets.Button next = new Widgets.Button(Assets.Texts.get("common.continue"), Theme.neonPurple(), true);
+            Keys.Push next = new Keys.Push(Assets.Texts.get("common.continue").toUpperCase(Locale.ROOT), Theme.Brand.PURPLE,
+                    Theme.Brand.PINK, new Color(0x6D28D9), 21f);
             next.setVisible(false);
             java.util.function.Consumer<Game.Answer> reveal = answer -> {
                 for (int j = 0; j < buttons.size(); j++) {
@@ -429,7 +415,8 @@ public final class Popups {
         private static JPanel questionHead(model.Question question) {
             JPanel head = new JPanel(new FlowLayout(FlowLayout.LEADING, 10, 0));
             head.setOpaque(false);
-            head.add(createLabel(Assets.Texts.get("question.label"), Theme.Fonts.baseFont(19, true), NEON_CYAN));
+            // "Question" on a pink and blue ribbon, without its colon.
+            head.add(new Decor.Ribbon(Assets.Texts.get("question.label").replace(":", "").toUpperCase(Locale.ROOT), 20f));
             head.add(new LevelTag(Assets.Texts.get("question.level", Assets.Texts.level(question.level()),
                     Assets.Texts.topic(question.topic())), Theme.questionColor(question.level())));
             return head;
@@ -439,7 +426,7 @@ public final class Popups {
          * @param question the question, in the language of the screen
          * @param buttons  the list the answer buttons are added to, in the order of the answers
          * @param answered told the number of the answer whose button was pressed
-         * @return the four answers as dark neon pills in a 2 × 2 grid
+         * @return the four answers as raised white keys in a 2 × 2 grid
          */
         private static JPanel answersGrid(model.Question question, List<AnswerButton> buttons,
                                           java.util.function.IntConsumer answered) {
@@ -534,7 +521,8 @@ public final class Popups {
         }
 
         /**
-         * The dark neon window of the question: deep navy with a glowing cyan-to-pink frame.
+         * The light window of the question: pink to blue with comic dots behind the Quiz Master, in a thick pink and
+         * blue frame between two ink lines.
          */
         static final class NeonBox extends JPanel {
 
@@ -553,19 +541,34 @@ public final class Popups {
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
                 int w = getWidth();
                 int h = getHeight();
-                g2.setPaint(new GradientPaint(0, 0, new Color(0x121A45), 0, h, new Color(0x070A22)));
+                // A light window from pink to blue, with pink comic dots that fade from the corner behind the Quiz
+                // Master, in a thick pink and blue frame between two ink lines.
+                g2.setPaint(new GradientPaint(0, 0, new Color(0xFFF1FA), w, h, new Color(0xE6F7FF)));
                 g2.fillRect(0, 0, w, h);
-                g2.setPaint(new RadialGradientPaint(new java.awt.geom.Point2D.Double(w * 0.2, h * 0.75), w * 0.5f,
-                        new float[]{0f, 1f}, new Color[]{new Color(255, 79, 216, 40), new Color(255, 79, 216, 0)}));
-                g2.fillRect(0, 0, w, h);
-                java.awt.geom.RoundRectangle2D frame = new java.awt.geom.RoundRectangle2D.Double(6, 6, w - 12, h - 12,
-                        26, 26);
-                neonFrame(g2, frame, 2.2f);
+                for (double yy = 10; yy < h; yy += 16) {
+                    for (double xx = 10 + ((int) (yy / 16) % 2) * 8; xx < w; xx += 16) {
+                        double near = Math.max(0, 1 - Math.hypot(xx / w, yy / h) * 1.3);
+                        if (near <= 0) {
+                            continue;
+                        }
+                        g2.setColor(new Color(236, 72, 153, (int) (70 * near)));
+                        g2.fill(new java.awt.geom.Ellipse2D.Double(xx - 3 * near - 1, yy - 3 * near - 1, 6 * near + 2,
+                                6 * near + 2));
+                    }
+                }
+                g2.setPaint(new GradientPaint(0, 0, Theme.Brand.PINK, w, h, new Color(0x38BDF8)));
+                g2.setStroke(new BasicStroke(12f));
+                g2.drawRect(6, 6, w - 12, h - 12);
+                g2.setColor(Theme.Comic.inkColor());
+                g2.setStroke(new BasicStroke(3f));
+                g2.drawRect(1, 1, w - 3, h - 3);
+                g2.drawRect(12, 12, w - 25, h - 25);
                 g2.dispose();
             }
         }
         /**
-         * The question box: a dark panel with a neon frame and a small tail pointing at the Quiz Master.
+         * The question box: a white speech bubble with an ink outline, a hard shadow and a small tail pointing at the
+         * Quiz Master.
          */
         static final class SpeechBox extends JPanel {
 
@@ -603,9 +606,13 @@ public final class Popups {
                 tail.closePath();
                 java.awt.geom.Area shape = new java.awt.geom.Area(body);
                 shape.add(new java.awt.geom.Area(tail));
-                g2.setColor(new Color(13, 19, 54, 235));
+                g2.setColor(Theme.Comic.inkColor());
+                g2.fill(java.awt.geom.AffineTransform.getTranslateInstance(5, 6).createTransformedShape(shape));
+                g2.setColor(Color.WHITE);
                 g2.fill(shape);
-                neonFrame(g2, shape, 1.8f);
+                g2.setColor(Theme.Comic.inkColor());
+                g2.setStroke(new BasicStroke(3.4f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                g2.draw(shape);
                 g2.dispose();
             }
         }
@@ -635,20 +642,23 @@ public final class Popups {
                 g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
                 java.awt.geom.RoundRectangle2D pill = new java.awt.geom.RoundRectangle2D.Double(1, 2, getWidth() - 2,
                         getHeight() - 4, getHeight() - 4, getHeight() - 4);
-                g2.setColor(Theme.alpha(color, 0.18));
+                g2.setColor(Theme.mix(Theme.Comic.candyColor(color), Color.WHITE, 0.3));
                 g2.fill(pill);
-                Theme.Glow.paintGlowStroke(g2, pill, color, 1.2f, 0.6);
+                g2.setColor(Theme.Comic.inkColor());
+                g2.setStroke(new BasicStroke(1.8f));
+                g2.draw(pill);
                 g2.setFont(Theme.Fonts.baseFont(13, true));
                 FontMetrics fm = g2.getFontMetrics();
-                g2.setColor(Theme.mix(color, Color.WHITE, 0.6));
+                g2.setColor(Theme.Comic.inkColor());
                 g2.drawString(text, 11f, (float) (getHeight() / 2.0 + (fm.getAscent() - fm.getDescent()) / 2.0));
                 g2.dispose();
             }
         }
         /**
-         * One answer: a dark pill with a cyan neon edge. After answering, the correct answer turns neon green with a
-         * "✓ CORRECT" mark and the player's wrong choice neon red with a "✗ YOUR ANSWER" mark, both with black text so
-         * it reads well; the other answers fade.
+         * One answer: a white key raised on a blue side, with an ink outline; all four keys have the same height and
+         * the words sit in their middle. After answering, the correct answer turns green with a "✓ CORRECT" mark and the
+         * player's wrong choice pink-red with a "✗ YOUR ANSWER" mark, both with black text so it reads well; the other
+         * answers fade.
          */
         static final class AnswerButton extends JButton {
 
@@ -667,14 +677,24 @@ public final class Popups {
              */
             AnswerButton(String text) {
                 super();
-                label = new Widgets.Paragraph(text, Theme.Fonts.baseFont(16, true), Color.WHITE, ANSWER_WIDTH).setCentered(true);
-                setLayout(new BorderLayout(0, 4));
+                label = new Widgets.Paragraph(text, Theme.Fonts.baseFont(16, true), Theme.Comic.inkColor(), ANSWER_WIDTH)
+                        .setCentered(true);
                 mark.setVisible(false);
-                add(mark, BorderLayout.NORTH);
-                add(label, BorderLayout.CENTER);
+                // The mark and the words in the middle of the key.
+                setLayout(new GridBagLayout());
+                GridBagConstraints k = new GridBagConstraints();
+                k.gridx = 0;
+                k.gridy = 0;
+                k.insets = new Insets(0, 0, 4, 0);
+                add(mark, k);
+                k.gridy = 1;
+                k.insets = new Insets(0, 0, 0, 0);
+                k.weightx = 1;
+                k.fill = GridBagConstraints.HORIZONTAL;
+                add(label, k);
                 // The words are drawn by the label, so screen readers get them from the accessible name.
                 getAccessibleContext().setAccessibleName(text);
-                setForeground(Color.WHITE);
+                setForeground(Theme.Comic.inkColor());
                 setContentAreaFilled(false);
                 setBorderPainted(false);
                 setFocusPainted(false);
@@ -694,7 +714,7 @@ public final class Popups {
             public Dimension getPreferredSize() {
                 Dimension size = super.getPreferredSize();
                 Insets in = getInsets();
-                return new Dimension(ANSWER_WIDTH + in.left + in.right, size.height);
+                return new Dimension(ANSWER_WIDTH + in.left + in.right, Math.max(size.height, MIN_ANSWER_HEIGHT));
             }
 
             /**
@@ -704,7 +724,7 @@ public final class Popups {
              */
             void showResult(int state) {
                 this.state = state;
-                setForeground(state == RIGHT || state == WRONG ? Color.BLACK : new Color(0x8A93C0));
+                setForeground(state == RIGHT || state == WRONG ? Color.BLACK : new Color(0x9A90B8));
                 label.setForeground(getForeground());
                 setCursor(Cursor.getDefaultCursor());
                 if (state == RIGHT || state == WRONG) {
@@ -734,43 +754,31 @@ public final class Popups {
             protected void paintComponent(Graphics g) {
                 Graphics2D g2 = (Graphics2D) g.create();
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                java.awt.geom.RoundRectangle2D pill = new java.awt.geom.RoundRectangle2D.Double(4, 4, getWidth() - 8,
-                        getHeight() - 8, 22, 22);
                 boolean hover = state == NONE && getModel().isRollover();
-                switch (state) {
-                    case RIGHT, WRONG -> {
-                        Color neon = state == RIGHT ? NEON_GREEN : NEON_RED;
-                        for (int i = 3; i >= 1; i--) {
-                            g2.setColor(Theme.alpha(neon, 0.16));
-                            g2.setStroke(new BasicStroke(2f + i * 3f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-                            g2.draw(pill);
-                        }
-                        g2.setPaint(new GradientPaint(0, 4, Theme.mix(neon, Color.WHITE, 0.75), 0, getHeight() - 4,
-                                neon));
-                        g2.fill(pill);
-                        g2.setColor(Theme.mix(neon, Color.WHITE, 0.5));
-                        g2.setStroke(new BasicStroke(2f));
-                        g2.draw(pill);
-                    }
-                    case OTHER -> {
-                        g2.setColor(new Color(20, 26, 66, 200));
-                        g2.fill(pill);
-                        g2.setColor(new Color(0x39406E));
-                        g2.setStroke(new BasicStroke(1.5f));
-                        g2.draw(pill);
-                    }
-                    default -> {
-                        g2.setColor(hover ? new Color(28, 40, 96) : new Color(20, 28, 74));
-                        g2.fill(pill);
-                        Theme.Glow.paintGlowStroke(g2, pill, NEON_CYAN, 1.6f, hover ? 0.9 : 0.5);
-                    }
-                }
+                java.awt.geom.RoundRectangle2D face = new java.awt.geom.RoundRectangle2D.Double(4, 3, getWidth() - 8,
+                        getHeight() - 11, 22, 22);
+                java.awt.geom.RoundRectangle2D side = new java.awt.geom.RoundRectangle2D.Double(4, 8, getWidth() - 8,
+                        getHeight() - 11, 22, 22);
+                Color top = state == RIGHT ? new Color(0x86EFAC) : state == WRONG ? new Color(0xFDA4AF)
+                        : state == OTHER ? new Color(0xF3F0FA) : hover ? new Color(0xE0F7FF) : Color.WHITE;
+                Color under = state == RIGHT ? new Color(0x16A34A) : state == WRONG ? new Color(0xE11D48)
+                        : state == OTHER ? new Color(0xC9C2DC) : new Color(0x38BDF8);
+                Color line = state == OTHER ? new Color(0xB5ADCB) : Theme.Comic.inkColor();
+                g2.setColor(under);
+                g2.fill(side);
+                g2.setColor(line);
+                g2.setStroke(new BasicStroke(2.4f));
+                g2.draw(side);
+                g2.setColor(top);
+                g2.fill(face);
+                g2.setColor(line);
+                g2.draw(face);
                 g2.dispose();
                 super.paintComponent(g);
             }
 
             /**
-             * The small dark tag at the top of a marked answer: a drawn check mark and "CORRECT", or a drawn cross and
+             * The small white tag at the top of a marked answer: a drawn check mark and "CORRECT", or a drawn cross and
              * "YOUR ANSWER" (the drawn signs look the same in every font and language).
              */
             static final class Mark extends JComponent {
@@ -822,9 +830,12 @@ public final class Popups {
                     double w = fm.stringWidth(shown) + HEIGHT + 18;
                     double x = (getWidth() - w) / 2;
                     RoundRectangle2D pill = new RoundRectangle2D.Double(x, 0, w, HEIGHT, HEIGHT, HEIGHT);
-                    g2.setColor(new Color(0x0B1033));
+                    g2.setColor(Color.WHITE);
                     g2.fill(pill);
-                    Color neon = correct ? NEON_GREEN : NEON_RED;
+                    g2.setColor(Theme.Comic.inkColor());
+                    g2.setStroke(new BasicStroke(1.6f));
+                    g2.draw(pill);
+                    Color neon = correct ? new Color(0x16A34A) : new Color(0xE11D48);
                     boolean rtl = !getComponentOrientation().isLeftToRight();
                     double cx = rtl ? x + w - HEIGHT / 2.0 - 3 : x + HEIGHT / 2.0 + 3;
                     double cy = HEIGHT / 2.0;
@@ -843,7 +854,7 @@ public final class Popups {
                     }
                     g2.draw(sign);
                     g2.setFont(font);
-                    g2.setColor(Color.WHITE);
+                    g2.setColor(Theme.Comic.inkColor());
                     double tx = rtl ? x + 9 : x + HEIGHT + 6;
                     g2.drawString(shown, (float) tx, (float) ((HEIGHT + fm.getAscent() - fm.getDescent()) / 2.0));
                     g2.dispose();
@@ -936,19 +947,17 @@ public final class Popups {
         }
 
         /**
-         * The explanation that pops up under the answers (FR-44), in one dark box with a frame in the color of the
-         * result. At the top a comic shout and what happens to the panther; for a wrong answer then why that answer is
-         * wrong (red label); under a thin blue line why the correct answer is right (green label). Each row has a round
+         * The explanation that pops up under the answers (FR-44), in one white box with an ink frame and a hard shadow
+         * in the color of the result: green for a right answer, a pink red for a wrong one. At the top a comic shout and what happens to the panther; for a wrong answer then why that answer is
+         * wrong (red label); under a thin black line why the correct answer is right (green label). Each row has a round
          * mark (✗ or ✓). The box fades and slides in.
          */
         static final class Explanation extends JPanel {
 
-            /** Blue of the line between the two reasons. */
-            private static final Color DIVIDER = Theme.Brand.CYAN;
 
             private final JLabel shout = new JLabel(" ");
             private final Widgets.Paragraph result = new Widgets.Paragraph(" ", Theme.Fonts.baseFont(15, true),
-                    Color.WHITE, 2 * ANSWER_WIDTH - 50);
+                    Theme.Comic.inkColor(), 2 * ANSWER_WIDTH - 50);
             private final Reason wrong = new Reason(false);
             private final JComponent line = new JComponent() {
                 @Override
@@ -958,7 +967,7 @@ public final class Popups {
 
                 @Override
                 protected void paintComponent(Graphics g) {
-                    g.setColor(Theme.alpha(DIVIDER, 0.75));
+                    g.setColor(Theme.Comic.inkColor());
                     g.fillRect(0, 0, getWidth(), 2);
                 }
             };
@@ -975,9 +984,11 @@ public final class Popups {
                 setOpaque(false);
                 setVisible(false);
                 setBorder(BorderFactory.createEmptyBorder(0, 0, 4, 0));
-                JPanel head = new JPanel(new FlowLayout(FlowLayout.LEADING, 10, 0));
+                JPanel head = new JPanel(new FlowLayout(FlowLayout.LEADING, 14, 0));
                 head.setOpaque(false);
                 head.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
+                // The comic letters lean to the right; the extra room keeps the last letter whole.
+                shout.setBorder(BorderFactory.createEmptyBorder(0, 2, 0, 12));
                 head.add(shout);
                 head.add(result);
                 GridBagConstraints c = new GridBagConstraints();
@@ -1004,7 +1015,7 @@ public final class Popups {
              */
             void show(String pop, Game.Answer answer) {
                 boolean correct = answer.wasCorrect();
-                color = correct ? NEON_GREEN : NEON_RED;
+                color = correct ? RIGHT_GREEN : WRONG_PINK;
                 shout.setFont(Theme.Fonts.comicFont(30f, pop));
                 shout.setForeground(color);
                 shout.setText(Assets.Texts.directional(pop));
@@ -1051,11 +1062,11 @@ public final class Popups {
                 g2.translate(0, (1 - alpha) * 14);
                 double w = getWidth() - 4;
                 double h = getHeight() - 8;
-                // A dark box with a hard shadow under it, framed in the color of the result.
-                g2.setColor(Theme.alpha(color.darker().darker(), 0.85));
+                // A white box with a hard shadow under it in the color of the result.
+                g2.setColor(color);
                 g2.fill(new java.awt.geom.RoundRectangle2D.Double(2, 6, w, h, 16, 16));
                 java.awt.geom.RoundRectangle2D card = new java.awt.geom.RoundRectangle2D.Double(2, 2, w, h, 16, 16);
-                g2.setColor(new Color(0x0B0918));
+                g2.setColor(Color.WHITE);
                 g2.fill(card);
                 // The top row with the shout has a light wash of the result's color and a line under it.
                 int headBottom = getComponent(0).getHeight();
@@ -1066,8 +1077,8 @@ public final class Popups {
                 g2.setColor(Theme.alpha(color, 0.9));
                 g2.fillRect(0, headBottom + 1, getWidth(), 2);
                 g2.setClip(clip);
-                g2.setColor(color);
-                g2.setStroke(new BasicStroke(2f));
+                g2.setColor(Theme.Comic.inkColor());
+                g2.setStroke(new BasicStroke(2.6f));
                 g2.draw(card);
                 g2.dispose();
             }
@@ -1080,7 +1091,7 @@ public final class Popups {
                 private final boolean right;
                 private final JLabel label = new JLabel(" ");
                 private final Widgets.Paragraph text = new Widgets.Paragraph(" ", Theme.Fonts.baseFont(15, false),
-                        new Color(0xE6EAFF), 2 * ANSWER_WIDTH - 30);
+                        Theme.Comic.inkColor(), 2 * ANSWER_WIDTH - 30);
 
                 /**
                  * @param right {@code true} for why the correct answer is right
@@ -1102,6 +1113,9 @@ public final class Popups {
                             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
                             g2.setColor(right ? NEON_GREEN : NEON_RED);
                             g2.fill(new java.awt.geom.Ellipse2D.Double(1, 1, 24, 24));
+                            g2.setColor(Theme.Comic.inkColor());
+                            g2.setStroke(new BasicStroke(1.8f));
+                            g2.draw(new java.awt.geom.Ellipse2D.Double(1, 1, 24, 24));
                             g2.setColor(new Color(0x0B0918));
                             g2.setStroke(new BasicStroke(3f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
                             if (right) {
@@ -1118,7 +1132,7 @@ public final class Popups {
                     markBox.setOpaque(false);
                     markBox.add(mark, BorderLayout.NORTH);
                     label.setFont(Theme.Fonts.baseFont(15, true));
-                    label.setForeground(right ? NEON_GREEN : NEON_RED);
+                    label.setForeground(right ? new Color(0x15803D) : new Color(0xBE123C));
                     JPanel words = new JPanel(new BorderLayout(0, 2));
                     words.setOpaque(false);
                     words.add(label, BorderLayout.NORTH);
@@ -1385,6 +1399,29 @@ public final class Popups {
     public static final class Rules extends JDialog {
 
         /**
+         * The stripe colors from one side of the window to the other, for the band along its top.
+         */
+        private static final class StripeIcon implements Icon {
+
+            @Override
+            public void paintIcon(Component c, Graphics g, int x, int y) {
+                Graphics2D g2 = (Graphics2D) g;
+                g2.setPaint(new LinearGradientPaint(0, 0, c.getWidth(), 0, new float[]{0f, 0.5f, 1f}, Keys.STRIPE));
+                g2.fillRect(x, y, c.getWidth(), getIconHeight());
+            }
+
+            @Override
+            public int getIconWidth() {
+                return 2000;
+            }
+
+            @Override
+            public int getIconHeight() {
+                return 10;
+            }
+        }
+
+        /**
          * Builds the window: title, scrollable rules and a Close button (Esc also closes).
          */
         private Rules(Window owner, Game.Level level) {
@@ -1392,8 +1429,10 @@ public final class Popups {
             // A pop-up card without the system title bar; Close and Esc close it.
             setUndecorated(true);
             JPanel root = new JPanel(new BorderLayout());
-            root.setBackground(Theme.background());
-            root.setBorder(BorderFactory.createLineBorder(Theme.neonPurple(), 2));
+            // The thick ink frame of the cards of the game, and the stripe colors along the top.
+            root.setBackground(Decor.face());
+            root.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(Theme.Comic.inkColor(), 4),
+                    BorderFactory.createMatteBorder(10, 0, 0, 0, new StripeIcon())));
 
             JPanel header = new JPanel();
             header.setOpaque(false);
@@ -1401,6 +1440,11 @@ public final class Popups {
             Widgets.Title title = new Widgets.Title(Assets.Texts.get("rules.title"), 30);
             title.setAlignmentX(Component.CENTER_ALIGNMENT);
             header.add(title);
+            // A short stripe line under the title.
+            JPanel line = new JPanel(new FlowLayout(FlowLayout.CENTER, 0, 0));
+            line.setOpaque(false);
+            line.add(new Keys.Underline(150));
+            header.add(line);
             if (level != null) {
                 // During a match only the rules of its level are shown, so the window says which level that is.
                 JLabel forLevel = new JLabel(Assets.Texts.get("rules.forLevel", Assets.Texts.level(level)));
@@ -1418,7 +1462,8 @@ public final class Popups {
             scroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
             root.add(scroll, BorderLayout.CENTER);
 
-            Widgets.Button close = new Widgets.Button(Assets.Texts.get("common.close"), Theme.neonPurple(), true);
+            Keys.Push close = new Keys.Push(Assets.Texts.get("common.close").toUpperCase(Locale.ROOT), Theme.Brand.PURPLE,
+                    Theme.Brand.PINK, new Color(0x6D28D9), 20f);
             close.addActionListener(e -> dispose());
             JPanel footer = new JPanel(new FlowLayout(FlowLayout.TRAILING, 14, 6));
             footer.setOpaque(false);
@@ -1487,6 +1532,9 @@ public final class Popups {
             /** The level whose rules are shown, or {@code null} for every level. */
             private final Game.Level level;
 
+            /** How many rules have a card so far; it chooses the color of the next band. */
+            private int sections;
+
             /**
              * Builds the whole rules page.
              *
@@ -1496,7 +1544,7 @@ public final class Popups {
                 this.level = level;
                 setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
                 setBackground(Theme.background());
-                setBorder(BorderFactory.createEmptyBorder(8, 22, 18, 22));
+                setBorder(BorderFactory.createEmptyBorder(22, 22, 18, 22));
                 // A level without question and surprise squares: those rules are left out.
                 boolean specialSquares = level == null || level.questionSquares() > 0 || level.surpriseSquares() > 0;
 
@@ -1566,19 +1614,87 @@ public final class Popups {
              */
             private void section(String key, RulePicture.Kind picture, String body) {
                 String shortTitle = "rules." + key + ".titleShort";
-                add(heading(Assets.Texts.get(level != null && Assets.Texts.contains(shortTitle) ? shortTitle
-                        : "rules." + key + ".title")));
+                String title = Assets.Texts.get(level != null && Assets.Texts.contains(shortTitle) ? shortTitle
+                        : "rules." + key + ".title");
                 JPanel row = new JPanel(new BorderLayout(18, 0));
                 row.setOpaque(false);
                 row.setAlignmentX(start());
+                row.setBorder(BorderFactory.createEmptyBorder(6, 22, 0, 26));
                 JPanel pictureHolder = new JPanel(new BorderLayout());
                 pictureHolder.setOpaque(false);
                 pictureHolder.add(new RulePicture(picture, level), BorderLayout.NORTH);
                 row.add(pictureHolder, BorderLayout.LINE_START);
                 row.add(text(body != null ? body : Assets.Texts.get("rules." + key + ".p1") + "<br><br>"
                                 + Assets.Texts.get("rules." + key + ".p2")), BorderLayout.CENTER);
-                add(row);
-                add(Box.createVerticalStrut(18));
+                // Every rule on its own card, under a band in blue, yellow or pink, one after the other.
+                RuleCard card = new RuleCard(title, sections++);
+                card.add(row, BorderLayout.CENTER);
+                card.setAlignmentX(start());
+                add(card);
+                add(Box.createVerticalStrut(14));
+            }
+
+            /**
+             * The card of one rule: white with an ink frame and a hard shadow, and a band across its top in blue,
+             * yellow or pink with the title in white comic letters.
+             */
+            private static final class RuleCard extends JPanel {
+                /** Height of the band with the title. */
+                private static final int BAND = 46;
+                /** The two colors of each band, in turn. */
+                private static final Color[][] BANDS = {{new Color(0x38D5F8), new Color(0x0EA5E9)},
+                        {new Color(0xFFD23F), new Color(0xF59E0B)}, {new Color(0xFF7AC0), new Color(0xEC4899)}};
+                private final Color[] band;
+
+                /**
+                 * @param title the title of the rule
+                 * @param index the place of the rule on the page; it chooses the color of the band
+                 */
+                RuleCard(String title, int index) {
+                    super(new BorderLayout(0, 8));
+                    band = BANDS[index % BANDS.length];
+                    setOpaque(false);
+                    setBorder(BorderFactory.createEmptyBorder(0, 0, 18, 0));
+                    String words = title.toUpperCase(Locale.ROOT);
+                    JComponent heading = new JComponent() {
+                        @Override
+                        protected void paintComponent(Graphics g) {
+                            Graphics2D g2 = (Graphics2D) g.create();
+                            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                            Font f = Theme.Fonts.comicFont(25f, words);
+                            FontMetrics fm = g2.getFontMetrics(f);
+                            Theme.Comic.outlinedText(g2, words, f, (getWidth() - 6) / 2.0,
+                                    (BAND + fm.getAscent() - fm.getDescent()) / 2.0 + 1, Color.WHITE, 4f);
+                            g2.dispose();
+                        }
+                    };
+                    heading.setPreferredSize(new Dimension(10, BAND + 2));
+                    add(heading, BorderLayout.NORTH);
+                }
+
+                @Override
+                protected void paintComponent(Graphics g) {
+                    Graphics2D g2 = (Graphics2D) g.create();
+                    g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                    double w = getWidth() - 8;
+                    double h = getHeight() - 8;
+                    RoundRectangle2D face = new RoundRectangle2D.Double(1.5, 1.5, w, h, 20, 20);
+                    g2.setColor(Theme.Comic.inkColor());
+                    g2.fill(new RoundRectangle2D.Double(6, 7, w, h, 20, 20));
+                    g2.setColor(Decor.face());
+                    g2.fill(face);
+                    Shape clip = g2.getClip();
+                    g2.clip(face);
+                    g2.setPaint(new GradientPaint(0, 0, band[0], (float) w, 0, band[1]));
+                    g2.fill(new java.awt.geom.Rectangle2D.Double(1.5, 1.5, w, BAND));
+                    g2.setColor(Theme.Comic.inkColor());
+                    g2.fill(new java.awt.geom.Rectangle2D.Double(1.5, 1.5 + BAND, w, 2.5));
+                    g2.setClip(clip);
+                    g2.setColor(Theme.Comic.inkColor());
+                    g2.setStroke(new BasicStroke(2.6f));
+                    g2.draw(face);
+                    g2.dispose();
+                }
             }
 
             /**
@@ -1681,6 +1797,8 @@ public final class Popups {
             static final int WIDTH = 240;
             /** Height of every picture in pixels. */
             static final int HEIGHT = 130;
+            /** The pictures are drawn a fifth larger than their drawing size. */
+            private static final double SCALE = 1.2;
 
             /** Sample player colors used in the pictures. */
             private static final Player.Color GREEN = Player.Color.PRESETS.get(0);
@@ -1731,7 +1849,7 @@ public final class Popups {
                 this.kind = kind;
                 this.level = level;
                 setOpaque(false);
-                Dimension size = new Dimension(WIDTH, HEIGHT);
+                Dimension size = new Dimension((int) (WIDTH * SCALE), (int) (HEIGHT * SCALE));
                 setPreferredSize(size);
                 setMinimumSize(size);
                 setMaximumSize(size);
@@ -1743,12 +1861,24 @@ public final class Popups {
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
                 g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
                 g2.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
-                // A soft card behind every picture so the drawings stand out from the page.
-                RoundRectangle2D card = new RoundRectangle2D.Double(1, 1, WIDTH - 2, HEIGHT - 2, 18, 18);
-                g2.setColor(Theme.deepBackground());
+                g2.scale(SCALE, SCALE);
+                // A light comic card behind every picture, with faint violet dots, an ink frame and a hard shadow.
+                RoundRectangle2D card = new RoundRectangle2D.Double(1.5, 1.5, WIDTH - 6, HEIGHT - 6, 18, 18);
+                g2.setColor(Theme.Comic.inkColor());
+                g2.fill(new RoundRectangle2D.Double(4.5, 4.5, WIDTH - 6, HEIGHT - 6, 18, 18));
+                g2.setPaint(new GradientPaint(0, 0, new Color(0xFFF7FC), WIDTH, HEIGHT, new Color(0xEEF9FF)));
                 g2.fill(card);
-                g2.setColor(Theme.gridColor());
-                g2.setStroke(new BasicStroke(1f));
+                Shape clip = g2.getClip();
+                g2.clip(card);
+                for (double yy = 8; yy < HEIGHT; yy += 11) {
+                    for (double xx = 8 + (yy % 22 == 8 ? 0 : 5.5); xx < WIDTH; xx += 11) {
+                        g2.setColor(new Color(124, 58, 237, 18));
+                        g2.fill(new Ellipse2D.Double(xx - 1.4, yy - 1.4, 2.8, 2.8));
+                    }
+                }
+                g2.setClip(clip);
+                g2.setColor(Theme.Comic.inkColor());
+                g2.setStroke(new BasicStroke(2.2f));
                 g2.draw(card);
                 switch (kind) {
                     case GOAL -> paintGoal(g2);
@@ -2003,10 +2133,10 @@ public final class Popups {
              */
             private static void tile(Graphics2D g2, double x, double y, Color fill) {
                 RoundRectangle2D square = new RoundRectangle2D.Double(x, y, TILE, TILE, 7, 7);
-                g2.setColor(fill);
+                g2.setColor(fill.equals(Theme.surfaceHighlight()) ? Color.WHITE : fill);
                 g2.fill(square);
-                g2.setStroke(new BasicStroke(1f));
-                g2.setColor(Theme.gridColor());
+                g2.setStroke(new BasicStroke(1.8f));
+                g2.setColor(Theme.Comic.inkColor());
                 g2.draw(square);
             }
 
@@ -2016,10 +2146,13 @@ public final class Popups {
             private static void castle(Graphics2D g2, double x, double y, double w, double h, Player.Color color,
                                            int pieces) {
                 RoundRectangle2D box = new RoundRectangle2D.Double(x, y, w, h, 14, 14);
-                Color neon = Theme.neonOf(color);
-                g2.setColor(Theme.dim(neon));
+                g2.setColor(Theme.Comic.inkColor());
+                g2.fill(new RoundRectangle2D.Double(x + 2.5, y + 3, w, h, 14, 14));
+                g2.setColor(Theme.mix(Theme.colorOf(color), Color.WHITE, 0.55));
                 g2.fill(box);
-                Theme.Glow.paintGlowStroke(g2, box, neon, 1.4f, 0.45);
+                g2.setColor(Theme.Comic.inkColor());
+                g2.setStroke(new BasicStroke(2f));
+                g2.draw(box);
                 for (int i = 0; i < pieces; i++) {
                     double px = x + w / 2 + (pieces == 1 ? 0 : (i % 2 == 0 ? -w / 4.5 : w / 4.5));
                     double py = y + h / 2 + (pieces <= 2 ? 0 : (i < 2 ? -h / 5 : h / 5));
@@ -2049,12 +2182,10 @@ public final class Popups {
              */
             private static void die(Graphics2D g2, double x, double y, double size, int value, Color accent) {
                 RoundRectangle2D face = new RoundRectangle2D.Double(x, y, size, size, size * 0.27, size * 0.27);
-                g2.setColor(Theme.surfaceHighlight());
-                g2.fill(face);
-                Theme.Glow.paintGlowStroke(g2, face, accent, 1.6f, 0.5);
+                comicFace(g2, face, new Color(0x7C3AED));
                 int[][] pips = {{}, {4}, {0, 8}, {0, 4, 8}, {0, 2, 6, 8}, {0, 2, 4, 6, 8}, {0, 2, 3, 5, 6, 8}};
                 double pip = size / 6.5;
-                g2.setColor(Theme.text());
+                g2.setColor(Theme.Comic.inkColor());
                 for (int cell : pips[value]) {
                     double px = x + size / 6.0 + (cell % 3) * (size / 3.0);
                     double py = y + size / 6.0 + (cell / 3) * (size / 3.0);
@@ -2067,14 +2198,29 @@ public final class Popups {
              */
             private static void numberDie(Graphics2D g2, double x, double y, double size, String value) {
                 RoundRectangle2D face = new RoundRectangle2D.Double(x, y, size, size, size * 0.27, size * 0.27);
-                g2.setColor(Theme.surfaceHighlight());
-                g2.fill(face);
-                Theme.Glow.paintGlowStroke(g2, face, Theme.pantherGold(), 1.6f, 0.5);
-                g2.setFont(Theme.Fonts.baseFont((float) (size * 0.45), true));
-                g2.setColor(Theme.pantherGold());
+                comicFace(g2, face, new Color(0xD97706));
+                g2.setFont(Theme.Fonts.comicFont((float) (size * 0.6), value));
+                g2.setColor(Theme.Comic.inkColor());
                 FontMetrics fm = g2.getFontMetrics();
                 g2.drawString(value, (float) (x + (size - fm.stringWidth(value)) / 2),
                         (float) (y + (size + fm.getAscent() - fm.getDescent()) / 2));
+            }
+
+            /**
+             * A white die face raised on a colored side, with an ink outline.
+             */
+            private static void comicFace(Graphics2D g2, RoundRectangle2D face, Color side) {
+                RoundRectangle2D under = new RoundRectangle2D.Double(face.getX(), face.getY() + 4, face.getWidth(),
+                        face.getHeight(), face.getArcWidth(), face.getArcHeight());
+                g2.setColor(side);
+                g2.fill(under);
+                g2.setColor(Theme.Comic.inkColor());
+                g2.setStroke(new BasicStroke(2f));
+                g2.draw(under);
+                g2.setColor(Color.WHITE);
+                g2.fill(face);
+                g2.setColor(Theme.Comic.inkColor());
+                g2.draw(face);
             }
 
             /**
@@ -2087,12 +2233,17 @@ public final class Popups {
                 Path2D curve = new Path2D.Double();
                 curve.moveTo(x1, y1);
                 curve.quadTo(mx, my, x2, y2);
-                g2.setColor(color);
-                g2.setStroke(new BasicStroke(2.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 1f,
-                        new float[]{6f, 5f}, 0f));
+                // An ink dashed line with the colored one on it.
+                float[] dashes = {7f, 6f};
+                g2.setColor(Theme.Comic.inkColor());
+                g2.setStroke(new BasicStroke(5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 1f, dashes, 0f));
+                g2.draw(curve);
+                Color light = Theme.mix(color, Color.WHITE, 0.15);
+                g2.setColor(light);
+                g2.setStroke(new BasicStroke(2.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 1f, dashes, 0f));
                 g2.draw(curve);
                 // The tip points along the last part of the curve.
-                arrowHead(g2, x2, y2, Math.atan2(y2 - my, x2 - mx), color);
+                arrowHead(g2, x2, y2, Math.atan2(y2 - my, x2 - mx), light);
             }
 
             /**
@@ -2108,6 +2259,9 @@ public final class Popups {
                         (int) Math.round(y + size * Math.sin(angle - 2.4)));
                 g2.setColor(color);
                 g2.fill(tip);
+                g2.setColor(Theme.Comic.inkColor());
+                g2.setStroke(new BasicStroke(1.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                g2.draw(tip);
             }
 
             /**
@@ -2121,12 +2275,13 @@ public final class Popups {
             }
 
             /**
-             * Bold text with its baseline at (x, y).
+             * Comic text with an ink outline and its baseline at (x, y); text in the color of the screen's text is white.
              */
             private static void label(Graphics2D g2, String text, double x, double y, Color color) {
-                g2.setFont(Theme.Fonts.baseFont(16, true));
-                g2.setColor(color);
-                g2.drawString(text, (float) x, (float) y);
+                Font f = Theme.Fonts.comicFont(19f, text);
+                FontMetrics fm = g2.getFontMetrics(f);
+                Color fill = color.equals(Theme.text()) ? Color.WHITE : color;
+                Theme.Comic.outlinedText(g2, text, f, x + fm.stringWidth(text) / 2.0, y, fill, 3.2f);
             }
 
             /**
@@ -2134,7 +2289,7 @@ public final class Popups {
              */
             private static void smallText(Graphics2D g2, String text, double x, double y) {
                 g2.setFont(Theme.Fonts.baseFont(12, true));
-                g2.setColor(Theme.textMuted());
+                g2.setColor(Theme.Comic.inkColor());
                 g2.drawString(text, (float) x, (float) y);
             }
 
@@ -2668,7 +2823,7 @@ public final class Popups {
         }
 
         /**
-         * Shows a modern pop-up card: the dark neon card of the question window, a round badge (! for a problem, ? for a
+         * Shows a modern pop-up card: the light comic card of the question window, a round badge (! for a problem, ? for a
          * question, i for information), the first paragraph as a big heading, the rest as text, and gradient buttons
          * like the main menu. It has no system title bar; it closes with its buttons (Esc counts as the last one).
          *
@@ -2699,12 +2854,13 @@ public final class Popups {
             texts.setOpaque(false);
             texts.setLayout(new BoxLayout(texts, BoxLayout.Y_AXIS));
             float start = Assets.Texts.language().isRightToLeft() ? Component.RIGHT_ALIGNMENT : Component.LEFT_ALIGNMENT;
-            Widgets.Paragraph big = new Widgets.Paragraph(heading, Theme.Fonts.baseFont(21, true), Color.WHITE, WIDTH);
+            Widgets.Paragraph big = new Widgets.Paragraph(heading, Theme.Fonts.baseFont(21, true), Theme.Comic.inkColor(),
+                    WIDTH);
             big.setAlignmentX(start);
             texts.add(big);
             if (!body.isEmpty()) {
                 texts.add(Box.createVerticalStrut(8));
-                Widgets.Paragraph small = new Widgets.Paragraph(body, Theme.Fonts.baseFont(16, false), new Color(0xC9D0F5),
+                Widgets.Paragraph small = new Widgets.Paragraph(body, Theme.Fonts.baseFont(16, false), Theme.Comic.inkColor(),
                         WIDTH);
                 small.setAlignmentX(start);
                 texts.add(small);
