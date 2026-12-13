@@ -98,8 +98,8 @@ class WhyWrongTest {
     }
 
     /**
-     * A bank file written without explanations gets them for the questions the game came with; a question the admin
-     * changed keeps what it has.
+     * An encrypted bank file written without explanations is moved into the database, and gets the explanations
+     * for the questions the game came with; a question the admin changed keeps what it has.
      */
     @Test
     void olderBankFileGetsTheExplanations() throws IOException {
@@ -115,8 +115,8 @@ class WhyWrongTest {
         assertTrue(bank.isAvailable());
         assertTrue(bank.questions().get(0).explainsEveryWrongAnswer());
         assertFalse(bank.questions().get(1).explainsEveryWrongAnswer(), "the admin's own question is not changed");
-        Question saved = new QuestionFileCreator.Encrypted(dir.resolve("questions.key"))
-                .load(dir.resolve("questions.dat")).questions().get(0);
-        assertTrue(saved.explainsEveryWrongAnswer(), "the bank was saved with the explanations");
+        Question saved = new QuestionFileCreator.Database(dir.resolve("questions.key"))
+                .load(dir.resolve("questions-db")).questions().get(0);
+        assertTrue(saved.explainsEveryWrongAnswer(), "the database was saved with the explanations");
     }
 }

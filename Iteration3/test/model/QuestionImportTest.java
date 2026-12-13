@@ -127,12 +127,12 @@ class QuestionImportTest {
     }
 
     /**
-     * While the bank file cannot be read, nothing can be imported or exported, so the damaged file is not replaced.
+     * While the bank's database cannot be read, nothing can be imported or exported, so it is not replaced.
      */
     @Test
     void unreadableBankRefusesImportAndExport() throws IOException {
         new QuestionBank(dir);
-        Files.write(dir.resolve("questions.dat"), new byte[]{1, 2, 3});
+        Files.write(dir.resolve("questions.key"), new byte[]{1, 2, 3});
         QuestionBank bank = new QuestionBank(dir);
         assertFalse(bank.isAvailable());
         QuestionBank.ImportPlan plan = bank.planImport(List.of(question("A brand new question about Scrum?",
