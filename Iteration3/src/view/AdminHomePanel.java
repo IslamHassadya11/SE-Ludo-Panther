@@ -128,14 +128,17 @@ public final class AdminHomePanel extends Widgets.Background {
         heading.setOpaque(false);
         heading.add(Widgets.PageLayout.backRow(menu), BorderLayout.NORTH);
         logout.setIconName("icon_players");
-        heading.add(new TitleBanner(Assets.Texts.get("admin.title"), Assets.Texts.get("admin.subtitle"), logout),
-                BorderLayout.CENTER);
+        // The title and, under a stripe line, the search and the filters, in one card.
+        JPanel card = new PageCard();
+        card.add(new TitleBanner(Assets.Texts.get("admin.title"), Assets.Texts.get("admin.subtitle"), logout),
+                BorderLayout.NORTH);
+        JPanel tools = new JPanel(new BorderLayout());
+        tools.setOpaque(false);
+        tools.setBorder(BorderFactory.createEmptyBorder(26, 8, 4, 8));
+        tools.add(buildToolbar(), BorderLayout.CENTER);
+        card.add(tools, BorderLayout.CENTER);
+        heading.add(card, BorderLayout.CENTER);
         north.add(heading, BorderLayout.NORTH);
-        // Search, Level and Topic in the middle of a white card with a dark frame, the statistics small at the end.
-        JPanel toolRow = new ToolCard(new BorderLayout(12, 0));
-        toolRow.setBorder(BorderFactory.createEmptyBorder(8, 12, 12, 14));
-        toolRow.add(buildToolbar(), BorderLayout.CENTER);
-        north.add(toolRow, BorderLayout.CENTER);
         bankProblem.setVisible(false);
         north.add(bankProblem, BorderLayout.SOUTH);
         add(north, BorderLayout.NORTH);
@@ -604,17 +607,76 @@ public final class AdminHomePanel extends Widgets.Background {
     }
 
     /**
-     * The title of the page in a white comic card: a pink-purple-cyan stripe on the reading side, the quiz master icon,
-     * the title and the subtitle, and the buttons at the other end. The card has a dark frame and a hard shadow. In the
-     * dark appearance the card is dark with light text, a grey violet frame and a ribbon in the stripe colors along its
-     * top.
+     * A white comic card for the top of a page: a dark frame, a hard shadow, a pink-purple-cyan stripe down the
+     * reading side and a stripe line under its first part (the title). In the dark appearance the card is dark.
+     * Question Management and the game history use it for the title and the tools under it.
      */
-    private static final class TitleBanner extends JPanel {
+    static final class PageCard extends JPanel {
 
-        /** Width of the colored stripe. */
+        /** Width of the stripe on the reading side. */
         private static final int STRIPE = 16;
         /** How far the hard shadow falls to the right and down. */
         private static final int SHADOW = 7;
+
+        /**
+         * Makes an empty card; its first part goes to {@link BorderLayout#NORTH}.
+         */
+        PageCard() {
+            super(new BorderLayout(0, 0));
+            setOpaque(false);
+            setComponentOrientation(getComponentOrientation());
+        }
+
+        @Override
+        public void setComponentOrientation(ComponentOrientation o) {
+            super.setComponentOrientation(o);
+            // The wide margin is on the side of the stripe.
+            boolean ltr = o.isLeftToRight();
+            setBorder(BorderFactory.createEmptyBorder(10, ltr ? STRIPE + 14 : 18, 18, ltr ? 18 : STRIPE + 14));
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            Color[] stripe = {Theme.Brand.PINK, Theme.Brand.PURPLE, Theme.Brand.CYAN};
+            double w = getWidth() - SHADOW - 3;
+            double h = getHeight() - SHADOW - 3;
+            java.awt.geom.RoundRectangle2D card = new java.awt.geom.RoundRectangle2D.Double(1.5, 1.5, w, h, 24, 24);
+            g2.setColor(Theme.Comic.inkColor());
+            g2.fill(new java.awt.geom.RoundRectangle2D.Double(1.5 + SHADOW, 2.5 + SHADOW, w, h, 24, 24));
+            g2.setColor(cardFace());
+            g2.fill(card);
+            Shape clip = g2.getClip();
+            g2.clip(card);
+            boolean ltr = getComponentOrientation().isLeftToRight();
+            double stripeX = ltr ? 1.5 : 1.5 + w - STRIPE;
+            g2.setPaint(new LinearGradientPaint(0, 1, 0, (float) (1 + h), new float[]{0f, 0.5f, 1f}, stripe));
+            g2.fill(new java.awt.geom.Rectangle2D.Double(stripeX, 1.5, STRIPE, h));
+            g2.setColor(Theme.Comic.inkColor());
+            g2.fill(new java.awt.geom.Rectangle2D.Double(ltr ? stripeX + STRIPE : stripeX - 2.5, 1.5, 2.5, h));
+            // The stripe line under the title.
+            if (getComponentCount() > 0) {
+                Component title = getComponent(0);
+                double under = title.getY() + title.getHeight() + 2;
+                double from = ltr ? STRIPE + 14 : 24;
+                g2.setPaint(new LinearGradientPaint((float) from, 0, (float) (from + w - 50), 0,
+                        new float[]{0f, 0.5f, 1f}, stripe));
+                g2.fill(new java.awt.geom.RoundRectangle2D.Double(from, under - 1, w - 50, 4, 4, 4));
+            }
+            g2.setClip(clip);
+            g2.setColor(cardFrame());
+            g2.setStroke(new BasicStroke(3f));
+            g2.draw(card);
+            g2.dispose();
+        }
+    }
+
+    /**
+     * The title row of Question Management: the quiz master icon, the title in white comic letters with a pink and
+     * blue shadow, the line under it, and the buttons at the other end.
+     */
+    private static final class TitleBanner extends JPanel {
 
         /** The title and the line under it. */
         private final JPanel texts;
@@ -622,26 +684,27 @@ public final class AdminHomePanel extends Widgets.Background {
         /**
          * @param title    the title
          * @param subtitle the line under it
-         * @param buttons  the buttons at the end of the card
+         * @param buttons  the buttons at the end of the row
          */
         TitleBanner(String title, String subtitle, JComponent... buttons) {
             super(new BorderLayout(16, 0));
             setOpaque(false);
-            setBorder(BorderFactory.createEmptyBorder(14, STRIPE + 20, 14 + SHADOW, 22 + SHADOW));
+            setBorder(BorderFactory.createEmptyBorder(6, 8, 16, 8));
             JPanel left = new JPanel(new BorderLayout(16, 0));
             left.setOpaque(false);
             left.add(new JLabel(Theme.iconOf("feature_quiz_master", 64)), BorderLayout.LINE_START);
-            JPanel texts = new JPanel();
+            texts = new JPanel();
             texts.setOpaque(false);
             texts.setLayout(new BoxLayout(texts, BoxLayout.Y_AXIS));
-            JLabel big = new JLabel(title);
-            big.setFont(Theme.Fonts.baseFont(36, true));
-            big.setForeground(cardText());
+            texts.add(new Decor.ComicTitle(title.toUpperCase(Locale.ROOT), 36f));
             JLabel small = new JLabel(subtitle);
-            small.setFont(Theme.Fonts.baseFont(17, false));
-            small.setForeground(cardMuted());
-            texts.add(big);
+            small.setFont(Theme.Fonts.baseFont(16, true));
+            small.setForeground(cardText());
+            small.setBorder(BorderFactory.createEmptyBorder(8, 6, 0, 0));
             texts.add(small);
+            for (Component line : texts.getComponents()) {
+                ((JComponent) line).setAlignmentX(Component.LEFT_ALIGNMENT);
+            }
             // The title and the line under it start at the reading side, next to the icon.
             JPanel middle = new JPanel(new GridBagLayout());
             middle.setOpaque(false);
@@ -650,7 +713,6 @@ public final class AdminHomePanel extends Widgets.Background {
             c.anchor = GridBagConstraints.LINE_START;
             middle.add(texts, c);
             left.add(middle, BorderLayout.CENTER);
-            this.texts = texts;
             add(left, BorderLayout.LINE_START);
             JPanel end = new JPanel(new FlowLayout(FlowLayout.TRAILING, 10, 0));
             end.setOpaque(false);
@@ -666,81 +728,12 @@ public final class AdminHomePanel extends Widgets.Background {
         @Override
         public void setComponentOrientation(ComponentOrientation o) {
             super.setComponentOrientation(o);
-            // The stripe is on the reading side, so the wide margin moves with it.
-            boolean ltr = o.isLeftToRight();
             if (texts != null) {
-                float side = ltr ? Component.LEFT_ALIGNMENT : Component.RIGHT_ALIGNMENT;
+                float side = o.isLeftToRight() ? Component.LEFT_ALIGNMENT : Component.RIGHT_ALIGNMENT;
                 for (Component line : texts.getComponents()) {
                     ((JComponent) line).setAlignmentX(side);
                 }
             }
-            setBorder(BorderFactory.createEmptyBorder(14, ltr ? STRIPE + 20 : 22 + SHADOW, 14 + SHADOW,
-                    ltr ? 22 + SHADOW : STRIPE + 20));
-        }
-
-        @Override
-        protected void paintComponent(Graphics g) {
-            Graphics2D g2 = (Graphics2D) g.create();
-            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            int w = getWidth() - SHADOW - 2;
-            int h = getHeight() - SHADOW - 2;
-            java.awt.geom.RoundRectangle2D card = new java.awt.geom.RoundRectangle2D.Double(1, 1, w, h, 22, 22);
-            g2.setColor(Theme.Comic.inkColor());
-            g2.fill(new java.awt.geom.RoundRectangle2D.Double(1 + SHADOW, 1 + SHADOW + 2, w, h, 22, 22));
-            g2.setColor(cardFace());
-            g2.fill(card);
-            Shape clip = g2.getClip();
-            g2.clip(card);
-            int stripeX = getComponentOrientation().isLeftToRight() ? 1 : 1 + w - STRIPE;
-            g2.setPaint(new LinearGradientPaint(0, 1, 0, 1 + h, new float[]{0f, 0.5f, 1f},
-                    new Color[]{Theme.Brand.PINK, Theme.Brand.PURPLE, Theme.Brand.CYAN}));
-            g2.fillRect(stripeX, 1, STRIPE, h);
-            if (dark()) {
-                // In the dark appearance a ribbon in the same colors runs along the top of the card.
-                g2.setPaint(new LinearGradientPaint(1, 0, 1 + w, 0, new float[]{0f, 0.5f, 1f},
-                        new Color[]{Theme.Brand.PINK, Theme.Brand.PURPLE, Theme.Brand.CYAN}));
-                g2.fillRect(1, 1, w, 7);
-            }
-            g2.setClip(clip);
-            g2.setColor(cardFrame());
-            g2.setStroke(new BasicStroke(3f));
-            g2.draw(card);
-            g2.dispose();
-        }
-    }
-
-    /**
-     * A white rounded card with a dark frame, behind the search field and the filters, with a thin line along its
-     * bottom in the colors of the title stripe. In the dark appearance the card is dark with a grey violet frame.
-     */
-    private static final class ToolCard extends JPanel {
-
-        /**
-         * @param layout layout of the card's parts
-         */
-        ToolCard(LayoutManager layout) {
-            super(layout);
-            setOpaque(false);
-        }
-
-        @Override
-        protected void paintComponent(Graphics g) {
-            Graphics2D g2 = (Graphics2D) g.create();
-            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            java.awt.geom.RoundRectangle2D card = new java.awt.geom.RoundRectangle2D.Double(1, 1, getWidth() - 3,
-                    getHeight() - 3, 16, 16);
-            g2.setColor(cardFace());
-            g2.fill(card);
-            Shape clip = g2.getClip();
-            g2.clip(card);
-            g2.setPaint(new LinearGradientPaint(0, 0, getWidth(), 0, new float[]{0f, 0.5f, 1f},
-                    new Color[]{Theme.Brand.PINK, Theme.Brand.PURPLE, Theme.Brand.CYAN}));
-            g2.fillRect(0, getHeight() - 6, getWidth(), 5);
-            g2.setClip(clip);
-            g2.setColor(cardFrame());
-            g2.setStroke(new BasicStroke(2f));
-            g2.draw(card);
-            g2.dispose();
         }
     }
 
@@ -749,7 +742,7 @@ public final class AdminHomePanel extends Widgets.Background {
      * the title stripe (pink, orchid, purple, cyan), and dark lines between the headings like between the cells. In the
      * dark appearance the headings are light letters on a dark face, with the lines of the table between them.
      */
-    private static final class HeaderCell implements javax.swing.table.TableCellRenderer {
+    static final class HeaderCell implements javax.swing.table.TableCellRenderer {
 
         /** The line under each column, in the colors of the title stripe. */
         private static final Color[] LINES = {Theme.Brand.PINK, new Color(0xB06CF4), Theme.Brand.PURPLE,
@@ -958,7 +951,7 @@ public final class AdminHomePanel extends Widgets.Background {
      * @param color   its color
      * @return the control raised like a comic key: a side in its color under it, with a dark outline
      */
-    private static JComponent raised(JComponent control, Color color) {
+    static JComponent raised(JComponent control, Color color) {
         JPanel box = new JPanel(new BorderLayout()) {
             @Override
             protected void paintComponent(Graphics g) {
@@ -986,7 +979,7 @@ public final class AdminHomePanel extends Widgets.Background {
      * row under the mouse is tinted in the filter's color. In the dark appearance the face and the list are dark with
      * light text and a grey violet outline.
      */
-    private static void styleFilter(JComboBox<Object> combo, Color color) {
+    static void styleFilter(JComboBox<?> combo, Color color) {
         combo.setFont(Theme.Fonts.baseFont(17, true));
         combo.setFocusable(false);
         combo.setOpaque(false);
