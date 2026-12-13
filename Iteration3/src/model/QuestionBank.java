@@ -32,6 +32,11 @@ public final class QuestionBank {
     public static final int MIN_TOTAL = 30;
     /** Fewest questions each difficulty may have (FR-59, FR-67). */
     public static final int MIN_PER_LEVEL = 10;
+    /**
+     * Where the database engine writes its messages: nowhere, so no log file appears next to the game. It must be a
+     * public field of a public class for the engine to find it.
+     */
+    public static final java.io.OutputStream DATABASE_LOG = java.io.OutputStream.nullOutputStream();
 
     /** File name of the encrypted question bank inside the data folder. */
     private static final String BANK_FILE = "questions.dat";

@@ -13,7 +13,9 @@ import java.util.Objects;
  * <ul>
  *     <li>{@link Csv} creates a {@link CsvQuestionFile} and {@link Excel} an {@link ExcelQuestionFile}, for importing
  *         and exporting questions (FR-65–68); {@link #forFile(Path)} picks one by the file name;</li>
- *     <li>{@link Encrypted} creates an {@link EncryptedQuestionFile}, the question bank's own file (NFR-34).</li>
+ *     <li>{@link Database} creates a {@link DatabaseQuestionFile}, the question bank's own database (NFR-34);</li>
+ *     <li>{@link Encrypted} creates an {@link EncryptedQuestionFile}, the question bank's encrypted file; a bank
+ *         in such a file is moved into the database once.</li>
  * </ul>
  * The question bank and the admin screens call {@link #load(Path)} and {@link #save(Path, Collection)} and never name
  * a concrete file class, so a new file format needs only a new subclass.
@@ -106,7 +108,28 @@ public abstract class QuestionFileCreator {
     }
 
     /**
-     * Concrete creator of the question bank's encrypted file, which uses the key kept next to it.
+     * Concrete creator of the question bank's database (NFR-34), encrypted with the key kept next to it.
+     */
+    public static final class Database extends QuestionFileCreator {
+
+        private final Path keyFile;
+
+        /**
+         * @param keyFile the file that holds the bank's key
+         */
+        public Database(Path keyFile) {
+            this.keyFile = Objects.requireNonNull(keyFile);
+        }
+
+        @Override
+        protected QuestionFile createFile(Path path) {
+            return new DatabaseQuestionFile(path, keyFile);
+        }
+    }
+
+    /**
+     * Concrete creator of the question bank's encrypted file, which uses the key kept next to it. A bank in such a
+     * file is moved into the database once.
      */
     public static final class Encrypted extends QuestionFileCreator {
 
