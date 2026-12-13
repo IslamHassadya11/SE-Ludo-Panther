@@ -11,8 +11,8 @@ import java.util.List;
 import java.util.SplittableRandom;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static view.Components.button;
-import static view.Components.find;
+import static view.TestComponents.button;
+import static view.TestComponents.find;
 
 /**
  * Tests of the admin's test panel (NFR-30): its controls pass exactly the admin's choices on (the next roll with the

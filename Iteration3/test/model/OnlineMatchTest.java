@@ -1,6 +1,6 @@
 package model;
 
-import controller.OnlineBots;
+import controller.OnlineTestBots;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -23,13 +23,13 @@ class OnlineMatchTest {
     @Test
     void twoComputersWithTheSameActionsShowTheSameGame() {
         for (Game.Level level : Game.Level.values()) {
-            RoomMessages.Event start = OnlineBots.start(2026L, level, "Dana", "Omar", "Lea");
+            RoomMessages.Event start = OnlineTestBots.start(2026L, level, "Dana", "Omar", "Lea");
             OnlineMatch first = new OnlineMatch(start);
             OnlineMatch second = new OnlineMatch(start);
             assertEquals(first.digest(), second.digest(), "the same board and first player");
             SplittableRandom salts = new SplittableRandom(7);
             for (int i = 0; i < 4000 && !first.game().isOver(); i++) {
-                OnlineMatch.Command command = OnlineBots.nextAction(first).orElseThrow();
+                OnlineMatch.Command command = OnlineTestBots.nextAction(first).orElseThrow();
                 long salt = salts.nextLong();
                 assertTrue(play(first, command, salt), "the action is performed: " + command);
                 assertTrue(play(second, command, salt));
@@ -42,7 +42,7 @@ class OnlineMatchTest {
 
     @Test
     void theGameIsPlayedByTheRulesOfTheModel() {
-        OnlineMatch match = new OnlineMatch(OnlineBots.start(1L, Game.Level.EASY, "Dana", "Omar"));
+        OnlineMatch match = new OnlineMatch(OnlineTestBots.start(1L, Game.Level.EASY, "Dana", "Omar"));
         assertEquals(Game.Phase.AWAITING_ROLL, match.game().phase());
         assertEquals(2, match.game().players().size());
         assertEquals(List.of("Dana", "Omar"), names(match.game().players()));
@@ -53,7 +53,7 @@ class OnlineMatchTest {
 
     @Test
     void differentNumbersFromTheServerGiveDifferentRolls() {
-        RoomMessages.Event start = OnlineBots.start(99L, Game.Level.EASY, "Dana", "Omar");
+        RoomMessages.Event start = OnlineTestBots.start(99L, Game.Level.EASY, "Dana", "Omar");
         java.util.Set<Integer> steps = new java.util.HashSet<>();
         for (long salt = 0; salt < 40; salt++) {
             OnlineMatch match = new OnlineMatch(start);
@@ -65,7 +65,7 @@ class OnlineMatchTest {
 
     @Test
     void anActionThatDoesNotFitThePhaseIsIgnoredButCounted() {
-        OnlineMatch match = new OnlineMatch(OnlineBots.start(3L, Game.Level.EASY, "Dana", "Omar"));
+        OnlineMatch match = new OnlineMatch(OnlineTestBots.start(3L, Game.Level.EASY, "Dana", "Omar"));
         String before = match.digest();
         assertFalse(play(match, new OnlineMatch.Command(OnlineMatch.Action.CONTINUE), 1L));
         assertFalse(play(match, new OnlineMatch.Command(OnlineMatch.Action.MOVE, 0, 1), 1L));
@@ -77,7 +77,7 @@ class OnlineMatchTest {
 
     @Test
     void onlyTheComputerOfThePlayerWhoMustActMayAct() {
-        OnlineMatch match = new OnlineMatch(OnlineBots.start(3L, Game.Level.EASY, "Dana", "Omar"));
+        OnlineMatch match = new OnlineMatch(OnlineTestBots.start(3L, Game.Level.EASY, "Dana", "Omar"));
         Player actor = match.game().playerToAct();
         int other = 1 - match.seatOf(actor);
         String before = match.digest();
@@ -89,7 +89,7 @@ class OnlineMatchTest {
 
     @Test
     void theFirstConnectedPlayerActsForAnAbsentPlayer() {
-        OnlineMatch match = new OnlineMatch(OnlineBots.start(3L, Game.Level.EASY, "Dana", "Omar", "Lea"));
+        OnlineMatch match = new OnlineMatch(OnlineTestBots.start(3L, Game.Level.EASY, "Dana", "Omar", "Lea"));
         Player actor = match.game().playerToAct();
         int seat = match.seatOf(actor);
         assertEquals(seat, match.driverOf(actor));
@@ -107,7 +107,7 @@ class OnlineMatchTest {
 
     @Test
     void aPlayerWhoWasAwayAtTheStartIsAbsent() {
-        RoomMessages.Event start = OnlineBots.start(3L, Game.Level.EASY, "Dana", "Omar");
+        RoomMessages.Event start = OnlineTestBots.start(3L, Game.Level.EASY, "Dana", "Omar");
         java.util.Map<String, String> data = new java.util.LinkedHashMap<>(start.data());
         data.put("away", "1");
         OnlineMatch match = new OnlineMatch(new RoomMessages.Event(0, RoomMessages.Type.START, 0, data));
@@ -117,7 +117,7 @@ class OnlineMatchTest {
 
     @Test
     void onlyThePlayerThemselvesHandsTheTurnToTheComputerOrTakesItBack() {
-        OnlineMatch match = new OnlineMatch(OnlineBots.start(3L, Game.Level.EASY, "Dana", "Omar"));
+        OnlineMatch match = new OnlineMatch(OnlineTestBots.start(3L, Game.Level.EASY, "Dana", "Omar"));
         Player actor = match.game().playerToAct();
         Player other = match.game().players().get(1 - match.game().players().indexOf(actor));
         String before = match.digest();
@@ -142,7 +142,7 @@ class OnlineMatchTest {
 
     @Test
     void theQuestionsOfTheHostArriveUnchanged() {
-        List<Question> questions = OnlineBots.questions();
+        List<Question> questions = OnlineTestBots.questions();
         assertFalse(questions.isEmpty());
         List<Question> arrived = OnlineMatch.decodeQuestions(OnlineMatch.encodeQuestions(questions));
         assertEquals(questions, arrived, "texts, answers, explanations, levels, topics and translations");
@@ -184,7 +184,7 @@ class OnlineMatchTest {
 
     /** A START event in which the players wish for these colors (RGB numbers; -1 for no wish). */
     private static RoomMessages.Event startWithColors(int... wishes) {
-        RoomMessages.Event start = OnlineBots.start(4L, Game.Level.EASY, "Dana", "Omar", "Lea", "Noa");
+        RoomMessages.Event start = OnlineTestBots.start(4L, Game.Level.EASY, "Dana", "Omar", "Lea", "Noa");
         java.util.Map<String, String> colors = new java.util.LinkedHashMap<>();
         for (int i = 0; i < wishes.length; i++) {
             if (wishes[i] >= 0) {
@@ -206,7 +206,7 @@ class OnlineMatchTest {
 
     @Test
     void withoutWishesThePlayersGetTheFirstColorsOfTheGame() {
-        OnlineMatch match = new OnlineMatch(OnlineBots.start(4L, Game.Level.EASY, "Dana", "Omar", "Lea", "Noa"));
+        OnlineMatch match = new OnlineMatch(OnlineTestBots.start(4L, Game.Level.EASY, "Dana", "Omar", "Lea", "Noa"));
         assertEquals(Player.Color.PRESETS.subList(0, 4), colors(match));
     }
 
