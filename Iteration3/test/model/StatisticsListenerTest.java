@@ -18,7 +18,7 @@ class StatisticsListenerTest {
      */
     @Test
     void statisticsAreAnObserverOfTheGame() {
-        Game game = TestGames.game(new ScriptedDice(), Board.Seat.TOP_LEFT, Board.Seat.BOTTOM_RIGHT);
+        Game game = TestGames.game(new ScriptedTestDice(), Board.Seat.TOP_LEFT, Board.Seat.BOTTOM_RIGHT);
         assertInstanceOf(Game.Listener.class, game.stats());
     }
 
@@ -27,7 +27,7 @@ class StatisticsListenerTest {
      */
     @Test
     void statisticsCountWhatTheyHear() {
-        Game game = TestGames.game(new ScriptedDice(), Board.Seat.TOP_LEFT, Board.Seat.BOTTOM_RIGHT);
+        Game game = TestGames.game(new ScriptedTestDice(), Board.Seat.TOP_LEFT, Board.Seat.BOTTOM_RIGHT);
         Player green = game.players().get(0);
         Player other = game.players().get(1);
         GameStats stats = new GameStats(game.players());
@@ -60,7 +60,7 @@ class StatisticsListenerTest {
      */
     @Test
     void answerMovesCountOnlyForward() {
-        Game game = TestGames.game(new ScriptedDice(), Board.Seat.TOP_LEFT, Board.Seat.BOTTOM_RIGHT);
+        Game game = TestGames.game(new ScriptedTestDice(), Board.Seat.TOP_LEFT, Board.Seat.BOTTOM_RIGHT);
         Player green = game.players().get(0);
         Piece piece = green.pieces().get(0);
         GameStats stats = new GameStats(game.players());
@@ -74,7 +74,7 @@ class StatisticsListenerTest {
      */
     @Test
     void statisticsHearBeforeTheScreens() {
-        Game game = TestGames.game(new ScriptedDice().steps(3), Board.Seat.TOP_LEFT, Board.Seat.BOTTOM_RIGHT);
+        Game game = TestGames.game(new ScriptedTestDice().steps(3), Board.Seat.TOP_LEFT, Board.Seat.BOTTOM_RIGHT);
         Player green = game.currentPlayer();
         Piece mover = green.pieces().get(0);
         Piece victim = TestGames.player(game, Board.Seat.BOTTOM_RIGHT).pieces().get(0);
@@ -98,7 +98,7 @@ class StatisticsListenerTest {
      */
     @Test
     void removingAScreenKeepsTheCounting() {
-        Game game = TestGames.game(new ScriptedDice().steps(6), Board.Seat.TOP_LEFT, Board.Seat.BOTTOM_RIGHT);
+        Game game = TestGames.game(new ScriptedTestDice().steps(6), Board.Seat.TOP_LEFT, Board.Seat.BOTTOM_RIGHT);
         Game.Listener screen = new Game.Listener() {
         };
         game.addListener(screen);
@@ -113,8 +113,8 @@ class StatisticsListenerTest {
      */
     @Test
     void strangerHasNoCounts() {
-        Game game = TestGames.game(new ScriptedDice(), Board.Seat.TOP_LEFT, Board.Seat.BOTTOM_RIGHT);
-        Game other = TestGames.game(new ScriptedDice(), Board.Seat.TOP_LEFT, Board.Seat.BOTTOM_RIGHT);
+        Game game = TestGames.game(new ScriptedTestDice(), Board.Seat.TOP_LEFT, Board.Seat.BOTTOM_RIGHT);
+        Game other = TestGames.game(new ScriptedTestDice(), Board.Seat.TOP_LEFT, Board.Seat.BOTTOM_RIGHT);
         Player stranger = other.players().get(0);
         assertEquals(0, game.stats().captures(stranger));
         assertEquals(0, game.stats().squaresWalked(stranger));

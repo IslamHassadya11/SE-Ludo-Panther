@@ -55,7 +55,7 @@ class QuestionTest {
      */
     @Test
     void computerPicksFurthestVictim() {
-        Game game = TestGames.game(new ScriptedDice(), Board.Seat.TOP_LEFT, Board.Seat.BOTTOM_RIGHT);
+        Game game = TestGames.game(new ScriptedTestDice(), Board.Seat.TOP_LEFT, Board.Seat.BOTTOM_RIGHT);
         Player other = TestGames.player(game, Board.Seat.BOTTOM_RIGHT);
         Piece near = other.pieces().get(0);
         Piece far = other.pieces().get(1);

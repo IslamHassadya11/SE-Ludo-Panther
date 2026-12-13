@@ -137,7 +137,7 @@ class SquareEffectsTest {
      * effect, puts a piece 3 squares before it and rolls 3 × (2 − 1) = 3 steps with the Boost die.
      */
     private static Landing landOn(Square.Type type, Surprise surprise) {
-        Game game = game(new ScriptedDice().add(new Dice.Roll(3, 2)), surprise);
+        Game game = game(new ScriptedTestDice().add(new Dice.Roll(3, 2)), surprise);
         Piece piece = game.currentPlayer().pieces().get(0);
         int target = -1;
         for (int i = 6; i < piece.path().size() - 6 && target < 0; i++) {
@@ -163,7 +163,7 @@ class SquareEffectsTest {
      * scripted roll is a step roll of 4.
      */
     private static Landing landOnWithOpponent(Surprise surprise, int opponentProgress) {
-        Game game = game(new ScriptedDice().add(new Dice.Roll(3, 2)).add(new Dice.Roll(4, 1)), surprise);
+        Game game = game(new ScriptedTestDice().add(new Dice.Roll(3, 2)).add(new Dice.Roll(4, 1)), surprise);
         game.players().get(1).pieces().get(0).setProgress(opponentProgress);
         Piece piece = game.currentPlayer().pieces().get(0);
         int target = -1;
@@ -195,7 +195,7 @@ class SquareEffectsTest {
     /**
      * A two-player Medium game with scripted dice, the fixed question and always the same surprise.
      */
-    private static Game game(ScriptedDice dice, Surprise surprise) {
+    private static Game game(ScriptedTestDice dice, Surprise surprise) {
         Board board = Board.build(Game.Level.MEDIUM, new SplittableRandom(42));
         List<Player.Setup> setups = new ArrayList<>();
         for (Board.Seat seat : Board.Seat.forPlayers(2)) {

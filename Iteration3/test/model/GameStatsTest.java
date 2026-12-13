@@ -14,7 +14,7 @@ class GameStatsTest {
     /**
      * @return a two-player Easy game with scripted dice
      */
-    private static Game twoPlayers(ScriptedDice dice) {
+    private static Game twoPlayers(ScriptedTestDice dice) {
         return TestGames.game(dice, Board.Seat.TOP_LEFT, Board.Seat.BOTTOM_RIGHT);
     }
 
@@ -23,7 +23,7 @@ class GameStatsTest {
      */
     @Test
     void sixIsCounted() {
-        Game game = twoPlayers(new ScriptedDice().steps(6));
+        Game game = twoPlayers(new ScriptedTestDice().steps(6));
         Player green = game.currentPlayer();
         game.roll();
         assertEquals(1, game.stats().sixes(green));
@@ -34,7 +34,7 @@ class GameStatsTest {
      */
     @Test
     void captureIsCountedForBothPlayers() {
-        Game game = twoPlayers(new ScriptedDice().steps(3));
+        Game game = twoPlayers(new ScriptedTestDice().steps(3));
         Player green = game.currentPlayer();
         Piece mover = green.pieces().get(0);
         Player other = TestGames.player(game, Board.Seat.BOTTOM_RIGHT);
@@ -57,7 +57,7 @@ class GameStatsTest {
      */
     @Test
     void releaseIsNotWalking() {
-        Game game = twoPlayers(new ScriptedDice().steps(6, 4));
+        Game game = twoPlayers(new ScriptedTestDice().steps(6, 4));
         Player green = game.currentPlayer();
         game.roll();
         game.move(green.pieces().get(0));
@@ -72,7 +72,7 @@ class GameStatsTest {
      */
     @Test
     void quitBeforeAnyoneFinishedHasNoWinner() {
-        Game game = TestGames.game(new ScriptedDice(), Board.Seat.TOP_LEFT, Board.Seat.TOP_RIGHT, Board.Seat.BOTTOM_RIGHT);
+        Game game = TestGames.game(new ScriptedTestDice(), Board.Seat.TOP_LEFT, Board.Seat.TOP_RIGHT, Board.Seat.BOTTOM_RIGHT);
         Player second = TestGames.player(game, Board.Seat.TOP_RIGHT);
         // Even a player with a panther home and one far on the track has not won.
         Piece home = second.pieces().get(0);
@@ -101,7 +101,7 @@ class GameStatsTest {
      */
     @Test
     void finishedPlayerKeepsPlaceWhenQuit() {
-        Game game = TestGames.game(new ScriptedDice().steps(6), Board.Seat.TOP_LEFT, Board.Seat.TOP_RIGHT, Board.Seat.BOTTOM_RIGHT);
+        Game game = TestGames.game(new ScriptedTestDice().steps(6), Board.Seat.TOP_LEFT, Board.Seat.TOP_RIGHT, Board.Seat.BOTTOM_RIGHT);
         Player green = game.currentPlayer();
         for (int i = 1; i < 4; i++) {
             Piece piece = green.pieces().get(i);
