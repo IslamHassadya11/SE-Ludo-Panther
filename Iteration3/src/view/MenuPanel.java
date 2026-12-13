@@ -46,6 +46,11 @@ public final class MenuPanel extends Widgets.Background {
         void newGameChosen();
 
         /**
+         * Play Online was pressed.
+         */
+        void onlineChosen();
+
+        /**
          * Game History was pressed.
          */
         void historyChosen();
@@ -72,6 +77,7 @@ public final class MenuPanel extends Widgets.Background {
     }
 
     private final Widgets.Button newGame = new Widgets.Button(Assets.Texts.get("menu.newGame"), Theme.neonPurple(), true);
+    private final Widgets.Button online = new Widgets.Button(Assets.Texts.get("menu.online"), Theme.neonCyan(), false);
     private final Widgets.Button history = new Widgets.Button(Assets.Texts.get("menu.history"), Theme.neonCyan(), false);
     private final Widgets.Button questions = new Widgets.Button(Assets.Texts.get("menu.questions"), Theme.neonCyan(), false);
     private final Widgets.Button profile = new Widgets.Button(Assets.Texts.get("menu.profile"), Theme.neonCyan(), false);
@@ -240,11 +246,11 @@ public final class MenuPanel extends Widgets.Background {
             }
         }
         setButtonHeight(newGame, (int) Math.round(MAIN_BUTTON * s));
-        for (JButton button : new JButton[]{history, questions, testGame, profile, exit}) {
+        for (JButton button : new JButton[]{online, history, questions, testGame, profile, exit}) {
             setButtonHeight(button, (int) Math.round(BUTTON * s));
         }
         float font = (float) (Theme.Fonts.BUTTON.getSize2D() * Math.max(0.75, s));
-        for (JButton button : new JButton[]{newGame, history, questions, testGame, profile, exit}) {
+        for (JButton button : new JButton[]{newGame, online, history, questions, testGame, profile, exit}) {
             button.setFont(Theme.Fonts.BUTTON.deriveFont(font));
         }
         // The layouts keep the sizes they measured last; they must measure the new sizes now.
@@ -290,6 +296,7 @@ public final class MenuPanel extends Widgets.Background {
         JPanel card = new Widgets.GlowCard(new GridBagLayout(), 70);
         // Every menu button has its own colors, like the Panther Ludo logo.
         newGame.setGradient(Theme.Brand.PURPLE, Theme.Brand.PINK);
+        online.setGradient(Theme.Brand.PURPLE, Theme.Brand.BLUE);
         history.setGradient(Theme.Brand.BLUE, Theme.Brand.CYAN);
         questions.setGradient(new Color(0xFF9F1C), Theme.Brand.GOLD);
         profile.setGradient(new Color(0x14B8A6), new Color(0x2EE66B));
@@ -303,6 +310,8 @@ public final class MenuPanel extends Widgets.Background {
         c.insets = new Insets(2, 0, 2, 0);
 
         newGame.setIconName("feature_dice_king");
+        online.setIconName("icon_players");
+        online.setToolTipText(Assets.Texts.get("menu.onlineTip"));
         history.setIconName("icon_history");
         questions.setIconName("feature_quiz_master");
         profile.setIconName("tile_block");
@@ -314,6 +323,11 @@ public final class MenuPanel extends Widgets.Background {
         c.gridy++;
         setButtonHeight(newGame, 58);
         card.add(newGame, c);
+        // Play Online: the same game with friends on other computers.
+        c.gridy++;
+        c.insets = new Insets(5, 0, 1, 0);
+        setButtonHeight(online, 48);
+        card.add(online, c);
 
         c.gridy++;
         c.insets = new Insets(12, 0, 2, 0);
@@ -383,6 +397,7 @@ public final class MenuPanel extends Widgets.Background {
     public void setListener(Listener listener) {
         leave.addActionListener(e -> listener.logOutChosen());
         onNewGame(e -> listener.newGameChosen());
+        online.addActionListener(e -> listener.onlineChosen());
         onHistory(e -> listener.historyChosen());
         onQuestions(e -> listener.questionsChosen());
         profile.addActionListener(e -> listener.profileChosen());

@@ -243,7 +243,8 @@ class ScreensTest {
     }
 
     /**
-     * The main menu passes its buttons on: New Game, Game History, Question Management, Edit Profile, Exit.
+     * The main menu passes its buttons on: New Game, Play Online, Game History, Question Management, Edit Profile,
+     * Exit.
      */
     @Test
     void menuPassesItsButtonsOn() {
@@ -251,12 +252,12 @@ class ScreensTest {
         MenuPanel menu = new MenuPanel();
         menu.setListener(recorder(MenuPanel.Listener.class, calls));
         menu.showSession(true, "boss");
-        for (String key : List.of("menu.newGame", "menu.history", "menu.questions", "menu.profile", "common.exit",
-                "menu.logOut")) {
+        for (String key : List.of("menu.newGame", "menu.online", "menu.history", "menu.questions", "menu.profile",
+                "common.exit", "menu.logOut")) {
             button(menu, Assets.Texts.get(key)).doClick();
         }
-        assertEquals(List.of("newGameChosen", "historyChosen", "questionsChosen", "profileChosen", "exitChosen",
-                "logOutChosen"), calls);
+        assertEquals(List.of("newGameChosen", "onlineChosen", "historyChosen", "questionsChosen", "profileChosen",
+                "exitChosen", "logOutChosen"), calls);
     }
 
     /**

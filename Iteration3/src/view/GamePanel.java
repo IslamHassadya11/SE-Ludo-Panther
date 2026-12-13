@@ -88,26 +88,21 @@ public final class GamePanel extends Widgets.Background implements Game.Listener
     private final BoardPanel board = new BoardPanel();
     private final DiceView dice = new DiceView();
     private final PlayerCard playerCard = new PlayerCard();
-    private final Widgets.PillLabel gameNumberPill = new Widgets.PillLabel(Assets.Texts.get("game.id", 1), Theme.pantherGold());
-    private final Widgets.PillLabel clockPill = new Widgets.PillLabel("00:00:00", Theme.neonCyan());
-    private final Widgets.PillLabel roundPill = new Widgets.PillLabel(Assets.Texts.get("game.round", 1), Theme.neonPurple());
+    /** The level of the match and its facts, at the start of the top bar. */
+    private final LevelBadge levelBadge = new LevelBadge();
+    /** The game number, the room, the round and the game time, in the middle of the top bar. */
+    private final ScoreStrip scoreStrip = new ScoreStrip();
     private final Widgets.Paragraph rollLabel = new Widgets.Paragraph(" ", Theme.Fonts.BASE, Theme.textMuted(),
             TEXT_WIDTH);
     private final RollFormula formula = new RollFormula();
-    /** The HUD title, e.g. "EASY GAME", and the board facts under it. */
-    private final JLabel hudTitle = new JLabel(" ");
     /** The column of the admin's test panel next to a test game, or {@code null}. */
     private JComponent testColumn;
     /** The red bar over a test game of the admin's test mode (NFR-30). */
     private final JLabel testBanner = new JLabel(Assets.Texts.get("test.banner"), SwingConstants.CENTER);
-    /** The facts of the level under the title, each in its own small label: the squares and the dice. */
     /** The column with the dice, the prompt and the turn order. */
     private JPanel sidePanel;
     /** The side panel in its scroll pane, which scrolls only when the window is too low for the whole panel. */
     private JScrollPane sideColumn;
-    private final JPanel hudFacts = new JPanel(new FlowLayout(FlowLayout.LEADING, 6, 0));
-    private final FactChip squaresFact = new FactChip();
-    private final FactChip diceFact = new FactChip();
     private final Widgets.Paragraph promptLabel = new Widgets.Paragraph(" ", Theme.Fonts.BOLD, Theme.text(),
             TEXT_WIDTH);
     private final EventLog eventLog = new EventLog();
@@ -120,8 +115,11 @@ public final class GamePanel extends Widgets.Background implements Game.Listener
             return isEnabled() ? 0.6 * Theme.Motion.pulse(1.1) : 0;
         }
     };
-    private final Widgets.Button rulesButton = new Widgets.Button(Assets.Texts.get("game.rules"), Theme.pantherGold(), false);
-    private final Widgets.Button quitButton = new Widgets.Button(Assets.Texts.get("game.quit"), Theme.error(), false);
+    /** Rules and Quit Game: raised comic keys, orange and pink. */
+    private final Keys.Push rulesButton = new Keys.Push(Assets.Texts.get("game.rules").toUpperCase(Locale.ROOT),
+            new Color(0xFF9F1C), Theme.Brand.GOLD, new Color(0xB45309), 19f);
+    private final Keys.Push quitButton = new Keys.Push(Assets.Texts.get("game.quit").toUpperCase(Locale.ROOT),
+            Theme.Brand.PINK, new Color(0xFF5A5F), new Color(0xB91C4B), 19f);
     /** The pieces that may be clicked now (also chosen with the keys 1–4). */
     private Set<Piece> selectable = Set.of();
     private Consumer<Piece> onPieceClicked = p -> { };
@@ -140,6 +138,432 @@ public final class GamePanel extends Widgets.Background implements Game.Listener
     private Runnable onNoticeClosed = () -> { };
     /** The last second for which the countdown tick was played. */
     private int lastTickSecond = -1;
+    /** The red bar under the top bar while the connection of an online match is lost. */
+    private final JLabel connectionBanner = new JLabel(Assets.Texts.get("online.connectionLost"),
+            SwingConstants.CENTER);
+    /**
+     * In an online match: says whether the player who must act now plays at this computer. {@code null} in a match at
+     * one computer, where everyone plays here.
+     */
+    private java.util.function.BooleanSupplier localTurn;
+    /** In an online match: the text of the Roll Dice button while another player must act. */
+    private java.util.function.Supplier<String> waitingText = () -> " ";
+
+
+    /**
+     * Lays out the top bar on one line: the level badge where reading starts, Rules and Quit Game at the other end,
+     * and the bar with the game number, the round and the game time in the middle of the window.
+     */
+    private static final class TopBarLayout implements LayoutManager {
+
+        @Override
+        public void addLayoutComponent(String name, Component comp) {
+        }
+
+        @Override
+        public void removeLayoutComponent(Component comp) {
+        }
+
+        @Override
+        public Dimension preferredLayoutSize(Container parent) {
+            int w = 0;
+            int h = 0;
+            for (Component c : parent.getComponents()) {
+                Dimension d = c.getPreferredSize();
+                w += d.width;
+                h = Math.max(h, d.height);
+            }
+            return new Dimension(w + 16, h);
+        }
+
+        @Override
+        public Dimension minimumLayoutSize(Container parent) {
+            return preferredLayoutSize(parent);
+        }
+
+        @Override
+        public void layoutContainer(Container parent) {
+            int w = parent.getWidth();
+            int h = parent.getHeight();
+            boolean rtl = Assets.Texts.language().isRightToLeft();
+            Component start = parent.getComponent(rtl ? 2 : 0);
+            Component middle = parent.getComponent(1);
+            Component end = parent.getComponent(rtl ? 0 : 2);
+            Dimension ds = start.getPreferredSize();
+            Dimension dm = middle.getPreferredSize();
+            Dimension de = end.getPreferredSize();
+            start.setBounds(0, (h - ds.height) / 2, ds.width, ds.height);
+            end.setBounds(w - de.width, (h - de.height) / 2, de.width, de.height);
+            // The middle of the whole window, not of this bar (the bar has margins), as long as there is room.
+            int mid = parent.getParent().getWidth() / 2 - parent.getX();
+            int x = Math.max(ds.width + 8, Math.min(mid - dm.width / 2, w - de.width - 8 - dm.width));
+            middle.setBounds(x, (h - dm.height) / 2, dm.width, dm.height);
+        }
+    }
+
+    /**
+     * @return a color of the bar made light: the candy shade of the color mixed with white
+     */
+    private static Color pastel(Color accent) {
+        return Theme.mix(Theme.Comic.candyColor(accent), Color.WHITE, 0.22);
+    }
+
+    /**
+     * The level of the match on a round plate in its color, with comic dots, and under it two chips with the facts of
+     * the level: the number of squares and the dice.
+     */
+    private static final class LevelBadge extends JComponent {
+        /** Height of the plate and of a chip. */
+        private static final double PLATE = 42;
+        private static final double CHIP = 25;
+        /** Room between the two chips. */
+        private static final int CHIP_GAP = 5;
+
+        private Game.Level level;
+        private String title = " ";
+        private String squares = " ";
+        private String dice = " ";
+
+        /**
+         * @param level   the level of the match
+         * @param title   the title, e.g. "EASY GAME"
+         * @param squares the first fact, e.g. "116 squares"
+         * @param dice    the second fact, e.g. "Step die + Boost die"
+         */
+        void show(Game.Level level, String title, String squares, String dice) {
+            this.level = level;
+            this.title = title;
+            this.squares = squares;
+            this.dice = dice;
+            revalidate();
+            repaint();
+        }
+
+        private Font titleFont() {
+            return Theme.Fonts.comicFont(31f, title);
+        }
+
+        private static Font factFont(String fact) {
+            return Theme.Fonts.comicFont(16f, fact);
+        }
+
+        private int chipWidth(String fact) {
+            return getFontMetrics(factFont(fact)).stringWidth(fact) + 30;
+        }
+
+        private static Shape pill(double x, double y, double w, double h) {
+            return new RoundRectangle2D.Double(x, y, w, h, h, h);
+        }
+
+        private double plateWidth() {
+            int chips = chipWidth(squares) + chipWidth(dice) + CHIP_GAP;
+            return Math.max(getFontMetrics(titleFont()).stringWidth(title) + 64, chips + 24);
+        }
+
+        @Override
+        public Dimension getPreferredSize() {
+            return new Dimension((int) plateWidth() + 12, 82);
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            if (level == null) {
+                return;
+            }
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            boolean rtl = Assets.Texts.language().isRightToLeft();
+            Color color = Theme.levelKey(level);
+            Color ink = Theme.Comic.inkColor();
+            double pw = plateWidth();
+            // The two chips under the plate, in its middle.
+            String[] facts = {squares, dice};
+            double chips = chipWidth(squares) + chipWidth(dice) + CHIP_GAP;
+            double x = 2 + (pw - chips) / 2;
+            double y = 2 + PLATE + 7;
+            for (int i = 0; i < facts.length; i++) {
+                Font font = factFont(facts[i]);
+                FontMetrics fm = g2.getFontMetrics(font);
+                double w = chipWidth(facts[i]);
+                double cx = rtl ? getWidth() - x - w : x;
+                Shape chip = pill(cx, y, w, CHIP);
+                g2.setColor(ink);
+                g2.fill(pill(cx + 3, y + 4, w, CHIP));
+                g2.setColor(i == 0 ? Color.WHITE : pastel(color));
+                g2.fill(chip);
+                g2.setColor(ink);
+                g2.setStroke(new BasicStroke(2.2f));
+                g2.draw(chip);
+                g2.setFont(font);
+                g2.drawString(facts[i], (float) (cx + (w - fm.stringWidth(facts[i])) / 2),
+                        (float) (y + 3 + (CHIP + fm.getAscent() - fm.getDescent()) / 2.0 - 1));
+                x += w + CHIP_GAP;
+            }
+            // The plate with its hard shadow.
+            double px = rtl ? getWidth() - 2 - pw - 6 : 2;
+            Shape plate = pill(px, 2, pw, PLATE);
+            g2.setColor(ink);
+            g2.fill(pill(px + 4, 7, pw, PLATE));
+            g2.setPaint(new GradientPaint((float) px, 0, color, (float) (px + pw), 0, Theme.levelKeySide(level)));
+            g2.fill(plate);
+            Shape clip = g2.getClip();
+            g2.clip(plate);
+            // Comic dots that fade toward the middle, and a light shine along the top.
+            g2.setColor(new Color(255, 255, 255, 70));
+            for (int r = 0; r < 6; r++) {
+                for (int c = 0; c < 9; c++) {
+                    double d = Math.max(0, 3.4 - c * 0.42);
+                    double dx = c * 9 + (r % 2) * 4.5;
+                    double cx = rtl ? px + 6 + dx : px + pw - 6 - dx;
+                    double cy = 4 + r * 8;
+                    g2.fill(new Ellipse2D.Double(cx - d, cy - d, 2 * d, 2 * d));
+                }
+            }
+            g2.setColor(new Color(255, 255, 255, 60));
+            g2.fill(new Rectangle2D.Double(px + 4, 2, pw - 8, 9));
+            g2.setClip(clip);
+            g2.setColor(ink);
+            g2.setStroke(new BasicStroke(2.8f));
+            g2.draw(plate);
+            FontMetrics tm = g2.getFontMetrics(titleFont());
+            Theme.Comic.outlinedText(g2, title, titleFont(), px + pw / 2, 2 + (PLATE + tm.getAscent() - tm.getDescent()) / 2.0,
+                    Color.WHITE, 4f);
+            g2.dispose();
+        }
+    }
+
+    /**
+     * One bar with the game number, the room of an online match, the round and the game time. Each part is light in
+     * its color and starts with a round comic badge: a die, a door, an arrow going round, a clock.
+     */
+    private static final class ScoreStrip extends JComponent {
+        /** Diameter of a badge and height of the bar. */
+        private static final double BADGE = 42;
+        private static final double BAR = 32;
+
+        /** One part of the bar. */
+        private record Part(String text, Color color, boolean time, int badge, String tip) {
+        }
+
+        private String gameId = " ";
+        private String room;
+
+        /**
+         * Makes an empty bar; each part says what it is when the mouse rests on it.
+         */
+        ScoreStrip() {
+            ToolTipManager.sharedInstance().registerComponent(this);
+        }
+
+        private String round = " ";
+        private String time = "00:00:00";
+
+        /**
+         * @param text the game number, e.g. "GAME #12"
+         */
+        void setGameId(String text) {
+            gameId = text;
+            changed();
+        }
+
+        /**
+         * @param text the room of an online match, or {@code null} for a match at one computer
+         */
+        void setRoom(String text) {
+            room = text;
+            changed();
+        }
+
+        /**
+         * @param text the round, e.g. "ROUND 3"
+         */
+        void setRound(String text) {
+            round = text;
+            changed();
+        }
+
+        /**
+         * @param text the game time as HH:MM:SS
+         */
+        void setTime(String text) {
+            time = text;
+            changed();
+        }
+
+        private void changed() {
+            revalidate();
+            repaint();
+        }
+
+        /**
+         * @return the parts in reading order
+         */
+        private List<Part> parts() {
+            List<Part> list = new ArrayList<>();
+            list.add(new Part(gameId, Theme.pantherGold(), false, 0, Assets.Texts.get("game.idTip")));
+            if (room != null) {
+                list.add(new Part(room, Theme.Brand.PINK, false, 1, Assets.Texts.get("online.roomTip")));
+            }
+            list.add(new Part(round, Theme.neonPurple(), false, 2, Assets.Texts.get("game.roundTip")));
+            list.add(new Part(time, Theme.neonCyan(), true, 3, Assets.Texts.get("game.timeTip")));
+            if (Assets.Texts.language().isRightToLeft()) {
+                Collections.reverse(list);
+            }
+            return list;
+        }
+
+        private static Font font(Part part) {
+            return part.time() ? Theme.Fonts.CLOCK : Theme.Fonts.comicFont(19f, part.text());
+        }
+
+        private int width(Part part) {
+            return getFontMetrics(font(part)).stringWidth(part.text()) + 66;
+        }
+
+        @Override
+        public Dimension getPreferredSize() {
+            int w = 0;
+            for (Part part : parts()) {
+                w += width(part);
+            }
+            return new Dimension(w + 10, 50);
+        }
+
+        @Override
+        public String getToolTipText(MouseEvent e) {
+            double x = 2;
+            for (Part part : parts()) {
+                int w = width(part);
+                if (e.getX() >= x && e.getX() < x + w) {
+                    return part.tip();
+                }
+                x += w;
+            }
+            return null;
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            Color ink = Theme.Comic.inkColor();
+            List<Part> parts = parts();
+            int total = 0;
+            for (Part part : parts) {
+                total += width(part);
+            }
+            boolean rtl = Assets.Texts.language().isRightToLeft();
+            double x = 2;
+            double y0 = 2 + (BADGE - BAR) / 2;
+            // One bar for all of them, each part in its light color.
+            RoundRectangle2D bar = new RoundRectangle2D.Double(x, y0, total, BAR, BAR, BAR);
+            g2.setColor(ink);
+            g2.fill(new RoundRectangle2D.Double(x + 3, y0 + 4, total, BAR, BAR, BAR));
+            Shape clip = g2.getClip();
+            g2.clip(bar);
+            double sx = x;
+            for (Part part : parts) {
+                int w = width(part);
+                g2.setColor(pastel(part.color()));
+                g2.fill(new Rectangle2D.Double(sx, y0, w + 1, BAR));
+                sx += w;
+            }
+            g2.setColor(new Color(255, 255, 255, 110));
+            g2.fill(new Rectangle2D.Double(x, y0, total, 7));
+            g2.setClip(clip);
+            g2.setColor(ink);
+            g2.setStroke(new BasicStroke(2.6f));
+            g2.draw(bar);
+            for (Part part : parts) {
+                int w = width(part);
+                double bx = rtl ? x + w - BADGE + 2 : x - 2;
+                paintBadge(g2, part, bx, 2);
+                Font font = font(part);
+                g2.setFont(font);
+                FontMetrics fm = g2.getFontMetrics();
+                double room = w - BADGE + 2;
+                double tx = (rtl ? x : x + BADGE - 2) + (room - fm.stringWidth(part.text())) / 2 + (rtl ? 3 : -3);
+                g2.setColor(ink);
+                g2.drawString(part.text(), (float) tx, (float) (y0 + (BAR + fm.getAscent() - fm.getDescent()) / 2.0));
+                x += w;
+            }
+            g2.dispose();
+        }
+
+        /**
+         * Paints the round badge of a part, with its little picture.
+         */
+        private static void paintBadge(Graphics2D g2, Part part, double bx, double by) {
+            Color ink = Theme.Comic.inkColor();
+            Color accent = Theme.Comic.candyColor(part.color());
+            Ellipse2D badge = new Ellipse2D.Double(bx, by, BADGE, BADGE);
+            g2.setColor(ink);
+            g2.fill(new Ellipse2D.Double(bx + 2.5, by + 3.5, BADGE, BADGE));
+            g2.setPaint(new GradientPaint(0, (float) by, Theme.mix(accent, Color.WHITE, 0.35), 0,
+                    (float) (by + BADGE), accent));
+            g2.fill(badge);
+            g2.setColor(ink);
+            g2.setStroke(new BasicStroke(2.6f));
+            g2.draw(badge);
+            double cx = bx + BADGE / 2;
+            double cy = by + BADGE / 2;
+            switch (part.badge()) {
+                case 0 -> {
+                    // A die showing three.
+                    RoundRectangle2D die = new RoundRectangle2D.Double(cx - 9, cy - 9, 18, 18, 6, 6);
+                    g2.setColor(Color.WHITE);
+                    g2.fill(die);
+                    g2.setColor(ink);
+                    g2.setStroke(new BasicStroke(2f));
+                    g2.draw(die);
+                    for (double[] pip : new double[][]{{-4.2, -4.2}, {4.2, 4.2}, {0, 0}}) {
+                        g2.fill(new Ellipse2D.Double(cx + pip[0] - 1.8, cy + pip[1] - 1.8, 3.6, 3.6));
+                    }
+                }
+                case 1 -> {
+                    // A door.
+                    java.awt.geom.Path2D door = new java.awt.geom.Path2D.Double();
+                    door.moveTo(cx - 7, cy + 9);
+                    door.lineTo(cx - 7, cy - 4);
+                    door.curveTo(cx - 7, cy - 12, cx + 7, cy - 12, cx + 7, cy - 4);
+                    door.lineTo(cx + 7, cy + 9);
+                    door.closePath();
+                    g2.setColor(Color.WHITE);
+                    g2.fill(door);
+                    g2.setColor(ink);
+                    g2.setStroke(new BasicStroke(2f));
+                    g2.draw(door);
+                    g2.fill(new Ellipse2D.Double(cx + 1.5, cy + 0.5, 3.4, 3.4));
+                }
+                case 2 -> {
+                    // An arrow going round.
+                    g2.setStroke(new BasicStroke(3.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                    g2.setColor(Color.WHITE);
+                    g2.draw(new java.awt.geom.Arc2D.Double(cx - 9, cy - 9, 18, 18, 60, 280, java.awt.geom.Arc2D.OPEN));
+                    java.awt.geom.Path2D head = new java.awt.geom.Path2D.Double();
+                    head.moveTo(cx + 1, cy - 14);
+                    head.lineTo(cx + 8, cy - 8.5);
+                    head.lineTo(cx + 0.5, cy - 4.5);
+                    head.closePath();
+                    g2.fill(head);
+                }
+                default -> {
+                    // A clock.
+                    Ellipse2D face = new Ellipse2D.Double(cx - 10, cy - 10, 20, 20);
+                    g2.setColor(Color.WHITE);
+                    g2.fill(face);
+                    g2.setColor(ink);
+                    g2.setStroke(new BasicStroke(2f));
+                    g2.draw(face);
+                    g2.setStroke(new BasicStroke(2.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                    g2.draw(new java.awt.geom.Line2D.Double(cx, cy, cx, cy - 6));
+                    g2.draw(new java.awt.geom.Line2D.Double(cx, cy, cx + 4.5, cy + 2.5));
+                }
+            }
+        }
+    }
 
     /**
      * Builds the screen. It stays empty until {@link #bind(Game.State, int)} gives it a match to show.
@@ -177,51 +601,22 @@ public final class GamePanel extends Widgets.Background implements Game.Listener
         JPanel top = new JPanel(new BorderLayout());
         top.setOpaque(false);
         top.setBorder(BorderFactory.createEmptyBorder(10, 14, 0, 18));
-        JPanel left = new JPanel(new FlowLayout(FlowLayout.LEADING, 6, 0));
-        left.setOpaque(false);
-        JPanel titleBox = new JPanel();
-        titleBox.setOpaque(false);
-        titleBox.setLayout(new BoxLayout(titleBox, BoxLayout.Y_AXIS));
-        hudTitle.setForeground(Theme.text());
-        hudFacts.setOpaque(false);
-        hudFacts.setAlignmentX(Component.LEFT_ALIGNMENT);
-        hudFacts.setBorder(BorderFactory.createEmptyBorder(2, 0, 0, 0));
-        hudFacts.add(squaresFact);
-        hudFacts.add(diceFact);
-        ((FlowLayout) hudFacts.getLayout()).setHgap(6);
-        hudTitle.setAlignmentX(Component.LEFT_ALIGNMENT);
-        titleBox.add(hudTitle);
-        titleBox.add(hudFacts);
-        titleBox.setBorder(BorderFactory.createEmptyBorder(0, 4, 0, 14));
-        left.add(titleBox);
-        clockPill.setFont(Theme.Fonts.CLOCK);
-        clockPill.setIcon(new ClockIcon());
-        clockPill.setIconTextGap(8);
-        clockPill.setToolTipText(Assets.Texts.get("game.timeTip"));
-        roundPill.setToolTipText(Assets.Texts.get("game.roundTip"));
-        gameNumberPill.setToolTipText(Assets.Texts.get("game.idTip"));
-        // Game number, round and game time side by side in the top bar.
-        left.add(gameNumberPill);
-        left.add(roundPill);
-        left.add(clockPill);
-        JPanel right = new JPanel(new FlowLayout(FlowLayout.TRAILING, 6, 0));
+        JPanel right = new JPanel(new FlowLayout(FlowLayout.TRAILING, 10, 0));
         right.setOpaque(false);
-        rulesButton.setFont(Theme.Fonts.BOLD);
-        rulesButton.setIconName("tile_quiz");
-        rulesButton.setBorder(BorderFactory.createEmptyBorder(9, 22, 9, 22));
         rulesButton.setFocusable(false);
         rulesButton.setToolTipText(Assets.Texts.get("game.rulesTip"));
-        quitButton.setFont(Theme.Fonts.BOLD);
-        quitButton.setIconName("square_home");
-        quitButton.setBorder(BorderFactory.createEmptyBorder(9, 22, 9, 22));
         quitButton.setFocusable(false);
         quitButton.setToolTipText(Assets.Texts.get("game.quitTip"));
         right.add(rulesButton);
         right.add(quitButton);
         // Room for the Settings gear that floats in this corner.
         right.add(Box.createHorizontalStrut(Widgets.CORNER_ROOM));
-        top.add(left, BorderLayout.LINE_START);
-        top.add(right, BorderLayout.LINE_END);
+        JPanel line = new JPanel(new TopBarLayout());
+        line.setOpaque(false);
+        line.add(levelBadge);
+        line.add(scoreStrip);
+        line.add(right);
+        top.add(line, BorderLayout.CENTER);
         testBanner.setOpaque(true);
         testBanner.setBackground(Theme.error());
         testBanner.setForeground(Color.WHITE);
@@ -229,6 +624,13 @@ public final class GamePanel extends Widgets.Background implements Game.Listener
         testBanner.setBorder(BorderFactory.createEmptyBorder(5, 8, 5, 8));
         testBanner.setVisible(false);
         top.add(testBanner, BorderLayout.NORTH);
+        connectionBanner.setOpaque(true);
+        connectionBanner.setBackground(Theme.error());
+        connectionBanner.setForeground(Color.WHITE);
+        connectionBanner.setFont(Theme.Fonts.BOLD);
+        connectionBanner.setBorder(BorderFactory.createEmptyBorder(5, 8, 5, 8));
+        connectionBanner.setVisible(false);
+        top.add(connectionBanner, BorderLayout.SOUTH);
         return top;
     }
 
@@ -400,21 +802,21 @@ public final class GamePanel extends Widgets.Background implements Game.Listener
     public void bind(Game.State game, int gameId) {
         unbind();
         this.game = game;
+        // A match at one computer, until setOnline says otherwise.
+        localTurn = null;
+        scoreStrip.setRoom(null);
+        connectionBanner.setVisible(false);
         placeColumns();
         testBanner.setVisible(game.isTestGame());
-        gameNumberPill.setText(Assets.Texts.get("game.id", gameId));
+        scoreStrip.setGameId(Assets.Texts.get("game.id", gameId));
         board.setGame(game);
         game.addListener(this);
         eventLog.clear();
         dice.showStatic(game.lastRoll().orElse(null), diceCaption(), colorOfCurrent());
-        String title = Assets.Texts.get("hud.title", Assets.Texts.level(game.level())).toUpperCase(java.util.Locale.ROOT);
-        hudTitle.setText(title);
-        hudTitle.setFont(Theme.Fonts.comicFont(38f, title));
-        hudTitle.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 10));
+        String title = Assets.Texts.get("hud.title", Assets.Texts.level(game.level())).toUpperCase(Locale.ROOT);
         String dice = game.level().multiplierDieName().isEmpty() ? Assets.Texts.get("hud.stepDie")
                 : Assets.Texts.get("hud.stepAnd", game.level().multiplierDieName());
-        squaresFact.setText(Assets.Texts.get("hud.squares", game.board().sharedTrack().size()));
-        diceFact.setText(dice);
+        levelBadge.show(game.level(), title, Assets.Texts.get("hud.squares", game.board().sharedTrack().size()), dice);
         playerRows.clear();
         playersList.removeAll();
         for (Player player : game.players()) {
@@ -595,6 +997,88 @@ public final class GamePanel extends Widgets.Background implements Game.Listener
      */
     public void showSurprise(Game.SurpriseEvent event, boolean auto, Popups.Surprise.Listener listener) {
         Popups.Surprise.show(this, event, auto, listener);
+    }
+
+    // ------------------------------------------------------------------ an online match
+
+    /**
+     * Marks the match on screen as an online match: the room code is shown in the top bar, and the Roll Dice button
+     * and the panthers can only be used while the player who must act plays at this computer.
+     *
+     * @param roomCode    the code of the room
+     * @param localTurn   says whether the player who must act now plays at this computer
+     * @param waitingText gives the text of the Roll Dice button while another player must act
+     */
+    public void setOnline(String roomCode, java.util.function.BooleanSupplier localTurn,
+                          java.util.function.Supplier<String> waitingText) {
+        this.localTurn = localTurn;
+        this.waitingText = waitingText;
+        scoreStrip.setRoom(Assets.Texts.get("online.roomPill", roomCode));
+        refreshControls();
+    }
+
+    /**
+     * Something changed in the room (a player left or came back): the controls are brought up to date.
+     */
+    public void onlineChanged() {
+        refreshControls();
+    }
+
+    /**
+     * Shows or hides the red bar that says the connection to the room is lost.
+     *
+     * @param lost {@code true} while the room server cannot be reached
+     */
+    public void setConnectionLost(boolean lost) {
+        if (connectionBanner.isVisible() != lost) {
+            connectionBanner.setVisible(lost);
+            revalidate();
+            repaint();
+        }
+    }
+
+    /**
+     * Tells everyone at this computer what happened to a player of an online match (left, lost the connection, is
+     * back): a short message in the middle of the board and a line in the event log.
+     *
+     * @param player   the player it is about
+     * @param title    the headline
+     * @param text     the message
+     * @param computer {@code true} if the computer plays for that player from now on
+     */
+    public void showPresence(Player player, String title, String text, boolean computer) {
+        if (game == null) {
+            return;
+        }
+        Assets.Sound.play(Assets.Sound.Effect.NOTICE);
+        eventLog.addEntry("ONLINE", Theme.neonOf(player.color()), title + ". " + text);
+        runWhenIdle(() -> showBanner(title, text, player, GamePanel.NOTICE_DISPLAY_MILLIS, null,
+                computer ? "feature_game_bot" : null));
+        refreshControls();
+    }
+
+    /**
+     * Shows a question window of an online match; it is driven by the room (see {@link Popups.Remote}).
+     *
+     * @param player   the player who answers
+     * @param question the question
+     * @param listener is told when the window has closed
+     * @param remote   passes the presses to the room and changes the window when the room says so
+     */
+    public void showQuestion(Player player, Question question, Popups.Question.Listener listener,
+                             Popups.Remote remote) {
+        Popups.Question.show(this, player, question, listener, remote);
+    }
+
+    /**
+     * Shows a surprise window of an online match; it is driven by the room (see {@link Popups.Remote}).
+     *
+     * @param event    the drawn event
+     * @param listener is told when the window has closed
+     * @param remote   passes the press on OK to the room and closes the window when the room says so
+     */
+    public void showSurprise(Game.SurpriseEvent event, Popups.Surprise.Listener listener, Popups.Remote remote) {
+        Popups.Surprise.show(this, event, listener, remote);
     }
 
     /**
@@ -879,7 +1363,12 @@ public final class GamePanel extends Widgets.Background implements Game.Listener
         }
         Player current = game.currentPlayer();
         boolean idle = !isBusy();
-        if (computerPlaying && !game.isOver()) {
+        // In an online match the controls work only while the player who must act plays at this computer.
+        boolean here = game.isOver() || localTurn == null || localTurn.getAsBoolean();
+        if (!here) {
+            rollButton.setText(waitingText.get());
+            rollButton.setEnabled(false);
+        } else if (computerPlaying && !game.isOver()) {
             rollButton.setText(Assets.Texts.get("game.takeBack"));
             rollButton.setEnabled(true);
         } else {
@@ -888,9 +1377,9 @@ public final class GamePanel extends Widgets.Background implements Game.Listener
         }
         rollButton.setAccent(Theme.neonOf(current.color()));
         Set<Piece> selectable = Set.of();
-        if (idle && game.phase() == Game.Phase.AWAITING_MOVE && game.legalMoves().size() > 1) {
+        if (here && idle && game.phase() == Game.Phase.AWAITING_MOVE && game.legalMoves().size() > 1) {
             selectable = game.movablePieces();
-        } else if (idle && game.phase() == Game.Phase.CHOOSING_VICTIM) {
+        } else if (here && idle && game.phase() == Game.Phase.CHOOSING_VICTIM) {
             selectable = game.victimChoices();
         }
         board.setSelectablePieces(selectable);
@@ -898,7 +1387,7 @@ public final class GamePanel extends Widgets.Background implements Game.Listener
         playerCard.setPlayer(current, Assets.Texts.statusLine(game, idle));
         playerCard.setStats(game.stats().squaresWalked(current), game.stats().captures(current));
         quitButton.setEnabled(!game.isOver());
-        roundPill.setText(Assets.Texts.get("game.round", game.round()));
+        scoreStrip.setRound(Assets.Texts.get("game.round", game.round()));
         updateClock();
         List<Player> ranking = game.ranking();
         for (int i = 0; i < playerRows.size(); i++) {
@@ -913,7 +1402,7 @@ public final class GamePanel extends Widgets.Background implements Game.Listener
      */
     private void updateClock() {
         if (game != null) {
-            clockPill.setText(Assets.Texts.formatDuration(game.elapsed()));
+            scoreStrip.setTime(Assets.Texts.formatDuration(game.elapsed()));
         }
     }
 
@@ -1122,32 +1611,6 @@ public final class GamePanel extends Widgets.Background implements Game.Listener
                 lines.add(line.toString());
             }
             return lines;
-        }
-    }
-
-    /** Small clock symbol for the game-time pill. */
-    private static final class ClockIcon implements Icon {
-
-        @Override
-        public void paintIcon(Component c, Graphics g, int x, int y) {
-            Graphics2D g2 = (Graphics2D) g.create();
-            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            g2.setColor(Theme.neonCyan());
-            g2.setStroke(new BasicStroke(1.6f));
-            g2.draw(new Ellipse2D.Double(x + 1, y + 1, 13, 13));
-            g2.draw(new Line2D.Double(x + 7.5, y + 7.5, x + 7.5, y + 3.5));
-            g2.draw(new Line2D.Double(x + 7.5, y + 7.5, x + 10.5, y + 9));
-            g2.dispose();
-        }
-
-        @Override
-        public int getIconWidth() {
-            return 16;
-        }
-
-        @Override
-        public int getIconHeight() {
-            return 16;
         }
     }
 
@@ -1878,34 +2341,4 @@ public final class GamePanel extends Widgets.Background implements Game.Listener
         }
     }
 
-    /**
-     * A small rounded label for one fact of the level under the title ("116 squares", "Step die + Boost die").
-     */
-    private static final class FactChip extends JLabel {
-
-        /**
-         * Creates an empty label.
-         */
-        FactChip() {
-            super(" ");
-            setFont(Theme.Fonts.baseFont(13, true));
-            setForeground(Theme.textMuted());
-            setBorder(BorderFactory.createEmptyBorder(2, 10, 2, 10));
-        }
-
-        @Override
-        protected void paintComponent(Graphics g) {
-            Graphics2D g2 = (Graphics2D) g.create();
-            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            java.awt.geom.RoundRectangle2D pill = new java.awt.geom.RoundRectangle2D.Double(1, 1, getWidth() - 2,
-                    getHeight() - 2, getHeight() - 2, getHeight() - 2);
-            g2.setColor(Theme.alpha(Theme.surface(), 0.75));
-            g2.fill(pill);
-            g2.setColor(Theme.alpha(Theme.textMuted(), 0.45));
-            g2.setStroke(new BasicStroke(1.3f));
-            g2.draw(pill);
-            g2.dispose();
-            super.paintComponent(g);
-        }
-    }
 }

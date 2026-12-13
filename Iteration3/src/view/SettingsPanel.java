@@ -2,6 +2,7 @@ package view;
 
 import javax.swing.*;
 import java.awt.*;
+import java.util.Locale;
 import java.util.function.Consumer;
 
 /**
@@ -193,8 +194,11 @@ public final class SettingsPanel extends Widgets.Background {
         timerOff.addActionListener(e -> onTimerChange.accept(false));
         gameGroup.item(Assets.Texts.get("settings.name.timer"), new ClockIcon(30), row(timerOn, timerOff),
                 Assets.Texts.get("settings.timerHint"));
-        rules.setIconName("tile_quiz");
-        gameGroup.item(Assets.Texts.get("settings.name.rules"), null, row(rules), Assets.Texts.get("settings.rulesHint"));
+        // A raised orange key that presses the Rules button.
+        Keys.Push rulesKey = new Keys.Push(Assets.Texts.get("settings.openRules").toUpperCase(Locale.ROOT),
+                new Color(0xFF9F1C), Theme.Brand.GOLD, new Color(0xB45309), 19f);
+        rulesKey.addActionListener(e -> rules.doClick());
+        gameGroup.item(Assets.Texts.get("settings.name.rules"), null, row(rulesKey), Assets.Texts.get("settings.rulesHint"));
         return gameGroup;
     }
 

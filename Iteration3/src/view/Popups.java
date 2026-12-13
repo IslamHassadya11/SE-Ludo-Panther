@@ -15,6 +15,8 @@ import java.util.List; // java.util.List, not java.awt.List
  * Every pop-up window of the program, each in its own nested class:
  * <ul>
  *     <li>{@link Question} and {@link Surprise}: the windows that open when a panther stops on a special square;</li>
+ *     <li>{@link Remote}: lets an online match drive these two windows, so every computer in the room shows the
+ *         same;</li>
  *     <li>{@link Rules}: the game rules;</li>
  *     <li>{@link QuestionEditor}: adding or editing a question in question management;</li>
  *     <li>{@link Message}: short messages, errors and yes/no questions.</li>
@@ -119,6 +121,138 @@ public final class Popups {
     }
 
     /**
+     * Lets an online match drive a question or surprise window. In a match at one computer a press on a button of the
+     * window acts at once. In an online match every computer in the room shows the same window, so:
+     * <ul>
+     *     <li>a press is only sent to the room ({@code onAnswer}, {@code onClose}), and only from the computer of the
+     *         player who must answer;</li>
+     *     <li>the window changes when the room says so: {@link #answered} marks the answers, {@link #close} closes
+     *         it. This way all computers show the same thing at the same step;</li>
+     *     <li>on the other computers the window cannot be pressed, does not block the rest of the screen, and
+     *         a line of text says who everyone is waiting for ({@link #setStatus}).</li>
+     * </ul>
+     */
+    public static final class Remote {
+
+        private final boolean mayPress;
+        private final java.util.function.IntConsumer onAnswer;
+        private final Runnable onClose;
+        private java.util.function.Consumer<Game.Answer> showAnswer = answer -> { };
+        private java.util.function.Consumer<String> showStatus = text -> { };
+        private Runnable closeWindow = () -> { };
+        private String status = "";
+        private boolean open;
+        private boolean answered;
+
+        /**
+         * @param mayPress {@code true} on the computer of the player who must answer or press OK
+         * @param onAnswer called with the number of the answer that was pressed
+         * @param onClose  called when Continue or OK was pressed
+         */
+        public Remote(boolean mayPress, java.util.function.IntConsumer onAnswer, Runnable onClose) {
+            this.mayPress = mayPress;
+            this.onAnswer = onAnswer;
+            this.onClose = onClose;
+        }
+
+        /**
+         * The room says the question was answered: the window marks the answers and explains them (FR-44).
+         *
+         * @param answer the answer, as the game judged it
+         */
+        public void answered(Game.Answer answer) {
+            if (open && !answered) {
+                answered = true;
+                showAnswer.accept(answer);
+            }
+        }
+
+        /**
+         * The room says Continue or OK was pressed: the window closes.
+         */
+        public void close() {
+            if (open) {
+                open = false;
+                closeWindow.run();
+            }
+        }
+
+        /**
+         * Shows who everyone is waiting for, under the question or the surprise.
+         *
+         * @param text the line of text, or an empty text for none
+         */
+        public void setStatus(String text) {
+            String wanted = text == null ? "" : text;
+            if (!wanted.equals(status)) {
+                status = wanted;
+                showStatus.accept(wanted);
+            }
+        }
+
+        /**
+         * @return {@code true} while the window is on screen
+         */
+        public boolean isOpen() {
+            return open;
+        }
+
+        /**
+         * @return {@code true} once the window shows the answer
+         */
+        public boolean isAnswered() {
+            return answered;
+        }
+
+        /**
+         * Connects a window that was just built. A window nobody at this computer may press does not block the
+         * screen behind it, so its player can still open the rules or leave the match.
+         */
+        private void attach(JDialog dialog, java.util.function.Consumer<Game.Answer> showAnswer,
+                            java.util.function.Consumer<String> showStatus, Runnable closed) {
+            this.showAnswer = showAnswer;
+            this.showStatus = showStatus;
+            this.closeWindow = dialog::dispose;
+            this.open = true;
+            if (!mayPress) {
+                dialog.setModalityType(Dialog.ModalityType.MODELESS);
+            }
+            dialog.setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
+            dialog.addWindowListener(new java.awt.event.WindowAdapter() {
+                @Override
+                public void windowClosed(java.awt.event.WindowEvent e) {
+                    open = false;
+                    closed.run();
+                }
+            });
+            showStatus.accept(status);
+        }
+    }
+
+    /**
+     * @return the line of an online window that says who everyone is waiting for; it takes no room while empty
+     */
+    private static Widgets.Paragraph statusLine(int width) {
+        Widgets.Paragraph line = new Widgets.Paragraph(" ", Theme.Fonts.SMALL, Theme.warning(), width);
+        line.setVisible(false);
+        return line;
+    }
+
+    /**
+     * Shows a text in a status line and makes the window fit it.
+     */
+    private static void showStatus(JDialog dialog, Widgets.Paragraph line, String text) {
+        line.setText(text.isEmpty() ? " " : text);
+        if (line.isVisible() != !text.isEmpty()) {
+            line.setVisible(!text.isEmpty());
+            if (dialog.isDisplayable()) {
+                dialog.pack();
+                Widgets.ScreenFit.keepOnScreen(dialog);
+            }
+        }
+    }
+
+    /**
      * The question window (FR-42–44): the question with its level and four answers, visible to everyone at the
      * computer; only the current player answers and there is no time limit. After the answer the correct answer is
      * marked as correct and a wrong choice as wrong, a short note under the wrong choice says why it is wrong, and the
@@ -162,6 +296,29 @@ public final class Popups {
          */
         public static void show(Component parent, Player player, model.Question asked, int autoChoice,
                                 Listener listener) {
+            show(parent, player, asked, autoChoice, listener, null);
+        }
+
+        /**
+         * Shows a question of an online match. The window is driven by the room: see {@link Remote}.
+         *
+         * @param parent   a component of the game screen
+         * @param player   the player who answers
+         * @param asked    the question
+         * @param listener is told when the window has closed
+         * @param remote   passes the presses to the room and changes the window when the room says so
+         */
+        public static void show(Component parent, Player player, model.Question asked, Listener listener,
+                                Remote remote) {
+            show(parent, player, asked, -1, listener, Objects.requireNonNull(remote));
+        }
+
+        /**
+         * Builds and shows the question window, for a match at one computer ({@code remote} is {@code null}) or for
+         * an online match.
+         */
+        private static void show(Component parent, Player player, model.Question asked, int autoChoice,
+                                 Listener listener, Remote remote) {
             // The question, its answers and explanations in the language of the screen.
             model.Question question = Assets.Texts.question(asked);
             JDialog dialog = dialog(parent, Assets.Texts.get("question.title"));
@@ -186,24 +343,33 @@ public final class Popups {
             Explanation explanation = new Explanation();
             Widgets.Button next = new Widgets.Button(Assets.Texts.get("common.continue"), Theme.neonPurple(), true);
             next.setVisible(false);
-            java.util.function.IntConsumer answered = choice -> {
-                if (next.isVisible()) {
-                    return;
-                }
-                Game.Answer answer = listener.answerChosen(choice);
+            java.util.function.Consumer<Game.Answer> reveal = answer -> {
                 for (int j = 0; j < buttons.size(); j++) {
                     buttons.get(j).showResult(resultOf(j, answer));
                 }
                 String pop = Assets.Texts.get((answer.wasCorrect() ? "pop.right" : "pop.wrong")
                         + (1 + new Random().nextInt(3)));
                 explanation.show(pop, answer);
-                next.setVisible(true);
+                // In an online match only the player who answers gets Continue.
+                next.setVisible(remote == null || remote.mayPress);
                 dialog.getRootPane().setDefaultButton(next);
                 // The explanation makes the window taller: it grows, then is moved (or made scrollable) so its
                 // bottom with Continue never goes under the taskbar.
                 dialog.pack();
                 Widgets.ScreenFit.keepOnScreen(dialog);
                 next.requestFocusInWindow();
+            };
+            java.util.function.IntConsumer answered = choice -> {
+                if (remote != null) {
+                    if (remote.mayPress && !remote.answered) {
+                        remote.onAnswer.accept(choice);
+                    }
+                    return;
+                }
+                if (next.isVisible()) {
+                    return;
+                }
+                reveal.accept(listener.answerChosen(choice));
                 if (autoChoice >= 0) {
                     runLater(2 * Popups.AUTO_PLAY_DELAY_MILLIS, next::doClick);
                 }
@@ -217,6 +383,9 @@ public final class Popups {
                         BOX_WIDTH), c);
                 runLater(Popups.AUTO_PLAY_DELAY_MILLIS, () -> buttons.get(autoChoice).doClick());
             }
+            Widgets.Paragraph status = statusLine(BOX_WIDTH);
+            c.gridy++;
+            box.add(status, c);
             c.gridy++;
             c.insets = new Insets(12, 0, 0, 0);
             box.add(explanation, c);
@@ -226,9 +395,15 @@ public final class Popups {
             c.anchor = GridBagConstraints.LINE_END;
             box.add(next, c);
             content.add(box, BorderLayout.CENTER);
-            next.addActionListener(e -> dialog.dispose());
             // No time limit and no way around the question: the window closes only through Continue (FR-42, FR-44).
             dialog.setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
+            if (remote != null) {
+                next.addActionListener(e -> remote.onClose.run());
+                remote.attach(dialog, reveal, text -> showStatus(dialog, status, text), listener::questionClosed);
+                open(dialog, content, parent);
+                return;
+            }
+            next.addActionListener(e -> dialog.dispose());
             open(dialog, content, parent);
             listener.questionClosed();
         }
@@ -995,6 +1170,27 @@ public final class Popups {
          * @param listener is told when the window has closed
          */
         public static void show(Component parent, Game.SurpriseEvent event, boolean auto, Listener listener) {
+            show(parent, event, auto, listener, null);
+        }
+
+        /**
+         * Shows a surprise event of an online match. The window is driven by the room: see {@link Remote}.
+         *
+         * @param parent   a component of the game screen
+         * @param event    the drawn event
+         * @param listener is told when the window has closed
+         * @param remote   passes the press on OK to the room and closes the window when the room says so
+         */
+        public static void show(Component parent, Game.SurpriseEvent event, Listener listener, Remote remote) {
+            show(parent, event, false, listener, Objects.requireNonNull(remote));
+        }
+
+        /**
+         * Builds and shows the surprise window, for a match at one computer ({@code remote} is {@code null}) or for
+         * an online match.
+         */
+        private static void show(Component parent, Game.SurpriseEvent event, boolean auto, Listener listener,
+                                 Remote remote) {
             JDialog dialog = dialog(parent, Assets.Texts.get("surprise.heading"));
             JPanel content = new ComicPanel(new GridBagLayout(), Theme.pantherGold());
             GridBagConstraints c = constraints();
@@ -1015,11 +1211,23 @@ public final class Popups {
             content.add(new Widgets.Paragraph(Assets.Texts.surprise(event), Theme.Fonts.baseFont(17, false), Theme.text(),
                     DIALOG_WIDTH - 80).setCentered(true), c);
             Widgets.Button ok = new Widgets.Button(Assets.Texts.get("common.ok"), Theme.neonPurple(), true);
-            ok.addActionListener(e -> dialog.dispose());
             c.gridy++;
             c.insets = new Insets(4, 0, 0, 0);
             content.add(ok, c);
             dialog.getRootPane().setDefaultButton(ok);
+            if (remote != null) {
+                // In an online match only the player the surprise is for gets OK; the others see who they wait for.
+                Widgets.Paragraph status = statusLine(DIALOG_WIDTH - 80).setCentered(true);
+                c.gridy++;
+                content.add(status, c);
+                ok.setVisible(remote.mayPress);
+                ok.addActionListener(e -> remote.onClose.run());
+                remote.attach(dialog, answer -> { }, text -> showStatus(dialog, status, text),
+                        listener::surpriseClosed);
+                open(dialog, content, parent);
+                return;
+            }
+            ok.addActionListener(e -> dialog.dispose());
             // Closing the window counts as OK: the event happens in any case.
             dialog.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
             if (auto) {
