@@ -17,8 +17,8 @@ import java.util.List;
 import java.util.SplittableRandom;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static view.Components.button;
-import static view.Components.find;
+import static view.TestComponents.button;
+import static view.TestComponents.find;
 
 /**
  * Tests of the screens (without opening a window): every screen can be built, laid out and drawn in every language and

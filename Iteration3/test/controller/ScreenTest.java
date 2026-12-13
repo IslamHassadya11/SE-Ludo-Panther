@@ -20,7 +20,7 @@ import java.util.List;
  * The automated screen test (NFR-29): it starts the real program and plays the scenarios of the report on the real
  * screens, in all four languages, the way a player and the admin would: it clicks the buttons by their words, types
  * names and passwords, answers questions and uses the admin's test mode to reach every situation of the game. Each
- * scenario is a {@link ScreenScenario} (Template Method pattern) and leaves a screenshot.
+ * scenario is a {@link ScreenTestScenario} (Template Method pattern) and leaves a screenshot.
  * <p>Started by running this class ({@link #main}), with the result folder as an optional argument. It never touches
  * the players' data: the run uses its own data folder inside the result folder, with its own admin account. At the
  * end it writes {@code report.txt} (every scenario with PASSED or FAILED, and for a failure what was expected and what
@@ -99,15 +99,15 @@ public final class ScreenTest {
         report.add("Panther Ludo – automated screen test, " + LocalDateTime.now()
                 .format(DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm:ss")));
         for (Assets.Texts.Language language : Assets.Texts.Language.values()) {
-            ScreenRobot robot = new ScreenRobot(folder.resolve("screens"), language.code());
+            ScreenTestRobot robot = new ScreenTestRobot(folder.resolve("screens"), language.code());
             if (robot.read(Assets.Texts::language) != language) {
                 robot.onScreen(() -> AppController.instance().languageChanged(language));
                 robot.waitForScreen(Screen.SETTINGS);
             }
             report.add("");
             report.add("== " + language.name() + " (" + language.nativeName() + ")");
-            for (ScreenScenario scenario : scenarios()) {
-                ScreenScenario.Result result = scenario.run(robot);
+            for (ScreenTestScenario scenario : scenarios()) {
+                ScreenTestScenario.Result result = scenario.run(robot);
                 if (result.passed()) {
                     passed++;
                 } else {
@@ -132,7 +132,7 @@ public final class ScreenTest {
     /**
      * @return the scenarios, in the order they are played; later ones go on from where earlier ones stopped
      */
-    private List<ScreenScenario> scenarios() {
+    private List<ScreenTestScenario> scenarios() {
         return List.of(new WelcomeScreen(), new GuestMenu(), new LongNameRefused(), new EasyGameStarts(),
                 new QuitGameNotSaved(), new HistoryScreen(), new RulesWindow(), new WrongLoginRefused(),
                 new AdminLogsIn(), new NewGameOffersTestGame(), new QuestionManagement(), new ExportQuestions(folder),
@@ -163,7 +163,7 @@ public final class ScreenTest {
      * @param robot the robot
      * @return the test panel on screen
      */
-    static TestPanel testPanel(ScreenRobot robot) {
+    static TestPanel testPanel(ScreenTestRobot robot) {
         robot.waitUntil("the test panel", () -> TestModeController.instance().panel() != null
                 && TestModeController.instance().panel().isShowing());
         return robot.read(() -> TestModeController.instance().panel());
@@ -173,7 +173,7 @@ public final class ScreenTest {
      * Chooses values in the drop-downs of the test panel, in their order on the panel: step, multiplier, panther,
      * question difficulty, question topic and surprise; {@code null} keeps a value.
      */
-    static void choose(ScreenRobot robot, Object... values) {
+    static void choose(ScreenTestRobot robot, Object... values) {
         TestPanel panel = testPanel(robot);
         robot.onScreen(() -> {
             List<JComboBox<?>> combos = new ArrayList<>();
@@ -189,7 +189,7 @@ public final class ScreenTest {
     /**
      * Puts a panther on a square with the test panel's controls.
      */
-    static void place(ScreenRobot robot, Piece piece, int progress) {
+    static void place(ScreenTestRobot robot, Piece piece, int progress) {
         if (robot.read(() -> game().currentPlayer()) != piece.owner()) {
             // The panel moves only the panthers of the player whose turn it is; an opponent is put there directly.
             robot.onScreen(() -> game().testControls().placePiece(piece, progress));
@@ -213,7 +213,7 @@ public final class ScreenTest {
      * on the board and nothing of its owner stands ahead of it. The board is random, so the scenarios that look for
      * a question square ahead of it then always find one.
      */
-    static void othersToCastle(ScreenRobot robot, Piece piece) {
+    static void othersToCastle(ScreenTestRobot robot, Piece piece) {
         for (Piece other : piece.owner().pieces()) {
             if (other != piece && robot.read(other::isOnBoard)) {
                 robot.onScreen(() -> game().testControls().placePiece(other, Piece.IN_CASTLE));
@@ -225,7 +225,7 @@ public final class ScreenTest {
     /**
      * Chooses the next roll with the test panel and rolls with the Roll Dice button.
      */
-    static void rollWith(ScreenRobot robot, int step, int multiplier) {
+    static void rollWith(ScreenTestRobot robot, int step, int multiplier) {
         robot.waitUntil("the game waiting for a roll", () -> game().phase() == Game.Phase.AWAITING_ROLL);
         choose(robot, step, multiplier);
         // SET rolls the chosen roll by itself.
@@ -317,99 +317,99 @@ public final class ScreenTest {
     // ------------------------------------------------------------------ the scenarios
 
     /** Scenario 1: the program opens on the welcome screen with its two ways in (TD-09). */
-    static final class WelcomeScreen extends ScreenScenario {
+    static final class WelcomeScreen extends ScreenTestScenario {
         @Override
         public String name() {
             return "welcome";
         }
 
         @Override
-        protected void setUp(ScreenRobot robot) {
+        protected void setUp(ScreenTestRobot robot) {
             robot.onScreen(() -> AppController.instance().showWelcome());
             robot.waitForScreen(Screen.WELCOME);
         }
 
         @Override
-        protected void act(ScreenRobot robot) {
+        protected void act(ScreenTestRobot robot) {
         }
 
         @Override
-        protected String check(ScreenRobot robot) {
+        protected String check(ScreenTestRobot robot) {
             return expect(robot.hasButton(Assets.Texts.get("welcome.guestGo"))
                     && robot.hasButton(Assets.Texts.get("welcome.adminGo")), "the guest and admin buttons");
         }
     }
 
     /** Scenario 2: a guest enters the main menu, which has no admin items (FR-01, FR-60). */
-    static final class GuestMenu extends ScreenScenario {
+    static final class GuestMenu extends ScreenTestScenario {
         @Override
         public String name() {
             return "guest-menu";
         }
 
         @Override
-        protected void setUp(ScreenRobot robot) {
+        protected void setUp(ScreenTestRobot robot) {
         }
 
         @Override
-        protected void act(ScreenRobot robot) {
+        protected void act(ScreenTestRobot robot) {
             robot.clickText("welcome.guestGo");
             robot.waitForScreen(Screen.MENU);
         }
 
         @Override
-        protected String check(ScreenRobot robot) {
+        protected String check(ScreenTestRobot robot) {
             return expect(robot.hasButton(Assets.Texts.get("menu.newGame"))
                     && !robot.hasButton(Assets.Texts.get("menu.questions")), "New Game, and no Question Management");
         }
     }
 
     /** Scenario 3: a name of 11 characters is refused, so Start Game stays off (FR-10, NFR-25). */
-    static final class LongNameRefused extends ScreenScenario {
+    static final class LongNameRefused extends ScreenTestScenario {
         @Override
         public String name() {
             return "long-name-refused";
         }
 
         @Override
-        protected void setUp(ScreenRobot robot) {
+        protected void setUp(ScreenTestRobot robot) {
             robot.clickText("menu.newGame");
             robot.waitForScreen(Screen.SETUP);
         }
 
         @Override
-        protected void act(ScreenRobot robot) {
+        protected void act(ScreenTestRobot robot) {
             List<view.Widgets.TextField> names = robot.showing(view.Widgets.TextField.class);
             robot.type(names.get(0), "Islam");
             robot.type(names.get(1), "ElevenChars");
         }
 
         @Override
-        protected String check(ScreenRobot robot) {
+        protected String check(ScreenTestRobot robot) {
             return expect(!robot.isEnabled(Assets.Texts.get("setup.start")), "Start Game switched off");
         }
     }
 
     /** Scenario 4: two valid names start an Easy game with the level's music (FR-09, FR-13). */
-    static final class EasyGameStarts extends ScreenScenario {
+    static final class EasyGameStarts extends ScreenTestScenario {
         @Override
         public String name() {
             return "easy-game";
         }
 
         @Override
-        protected void setUp(ScreenRobot robot) {
+        protected void setUp(ScreenTestRobot robot) {
         }
 
         @Override
-        protected void act(ScreenRobot robot) {
+        protected void act(ScreenTestRobot robot) {
             robot.type(robot.showing(view.Widgets.TextField.class).get(1), "Rami");
             robot.clickText("setup.start");
             robot.waitForScreen(Screen.GAME);
         }
 
         @Override
-        protected String check(ScreenRobot robot) {
+        protected String check(ScreenTestRobot robot) {
             Game game = game();
             return expect(game != null && game.level() == Game.Level.EASY && game.players().size() == 2
                     && !game.isTestGame() && Assets.Sound.currentMusic() == Assets.Sound.Music.EASY,
@@ -418,7 +418,7 @@ public final class ScreenTest {
     }
 
     /** Scenario 5: Quit Game asks first, and a quit game is not saved (FR-03, FR-56). */
-    static final class QuitGameNotSaved extends ScreenScenario {
+    static final class QuitGameNotSaved extends ScreenTestScenario {
         private int before;
 
         @Override
@@ -427,86 +427,86 @@ public final class ScreenTest {
         }
 
         @Override
-        protected void setUp(ScreenRobot robot) {
+        protected void setUp(ScreenTestRobot robot) {
             before = historySize();
         }
 
         @Override
-        protected void act(ScreenRobot robot) {
+        protected void act(ScreenTestRobot robot) {
             robot.later(() -> AppController.instance().quitGameRequested());
             robot.clickText("common.yes");
             robot.waitForScreen(Screen.GAME_OVER);
         }
 
         @Override
-        protected String check(ScreenRobot robot) {
+        protected String check(ScreenTestRobot robot) {
             return expect(historySize() == before, "no new row in the history");
         }
     }
 
     /** Scenario 6: the game history opens from the game-over screen (FR-57). */
-    static final class HistoryScreen extends ScreenScenario {
+    static final class HistoryScreen extends ScreenTestScenario {
         @Override
         public String name() {
             return "history";
         }
 
         @Override
-        protected void setUp(ScreenRobot robot) {
+        protected void setUp(ScreenTestRobot robot) {
         }
 
         @Override
-        protected void act(ScreenRobot robot) {
+        protected void act(ScreenTestRobot robot) {
             robot.clickText("menu.history");
             robot.waitForScreen(Screen.HISTORY);
         }
 
         @Override
-        protected String check(ScreenRobot robot) {
+        protected String check(ScreenTestRobot robot) {
             return expect(Screen.HISTORY == robot.read(() -> AppController.instance().currentScreen()),
                     "the history screen");
         }
 
         @Override
-        protected void tearDown(ScreenRobot robot) {
+        protected void tearDown(ScreenTestRobot robot) {
             robot.onScreen(() -> AppController.instance().historyClosed());
             robot.waitForScreen(Screen.MENU);
         }
     }
 
     /** Scenario 7: the Rules window opens and explains the game (FR-07). */
-    static final class RulesWindow extends ScreenScenario {
+    static final class RulesWindow extends ScreenTestScenario {
         @Override
         public String name() {
             return "rules";
         }
 
         @Override
-        protected void setUp(ScreenRobot robot) {
+        protected void setUp(ScreenTestRobot robot) {
         }
 
         @Override
-        protected void act(ScreenRobot robot) {
+        protected void act(ScreenTestRobot robot) {
             robot.later(() -> AppController.instance().rulesChosen());
             robot.waitUntil("the Rules window", () -> robot.hasDialog(Assets.Texts.get("rules.window")));
             robot.settle();
         }
 
         @Override
-        protected String check(ScreenRobot robot) {
+        protected String check(ScreenTestRobot robot) {
             return expect(robot.hasDialog(Assets.Texts.get("rules.window")), "the Rules window");
         }
     }
 
     /** Scenario 8: a wrong password gets the one generic message (FR-60, NFR-32). */
-    static final class WrongLoginRefused extends ScreenScenario {
+    static final class WrongLoginRefused extends ScreenTestScenario {
         @Override
         public String name() {
             return "wrong-login";
         }
 
         @Override
-        protected void setUp(ScreenRobot robot) {
+        protected void setUp(ScreenTestRobot robot) {
             robot.onScreen(() -> AppController.instance().showWelcome());
             robot.waitForScreen(Screen.WELCOME);
             robot.clickText("welcome.adminGo");
@@ -514,7 +514,7 @@ public final class ScreenTest {
         }
 
         @Override
-        protected void act(ScreenRobot robot) {
+        protected void act(ScreenTestRobot robot) {
             robot.type(robot.showing(view.Widgets.TextField.class).get(0), ADMIN_NAME);
             robot.type(robot.showing(view.Widgets.PasswordField.class).get(0), "not-the-right-password");
             robot.clickText("login.logIn");
@@ -522,61 +522,61 @@ public final class ScreenTest {
         }
 
         @Override
-        protected String check(ScreenRobot robot) {
+        protected String check(ScreenTestRobot robot) {
             return expect(Screen.ADMIN_LOGIN == robot.read(() -> AppController.instance().currentScreen()),
                     "still on the login screen");
         }
 
         @Override
-        protected void tearDown(ScreenRobot robot) {
+        protected void tearDown(ScreenTestRobot robot) {
         }
     }
 
     /** Scenario 9: the right password opens the admin's main menu (FR-60). */
-    static final class AdminLogsIn extends ScreenScenario {
+    static final class AdminLogsIn extends ScreenTestScenario {
         @Override
         public String name() {
             return "admin-login";
         }
 
         @Override
-        protected void setUp(ScreenRobot robot) {
+        protected void setUp(ScreenTestRobot robot) {
             // The wait after the failed login (NFR-33).
             robot.pause(2500);
         }
 
         @Override
-        protected void act(ScreenRobot robot) {
+        protected void act(ScreenTestRobot robot) {
             robot.type(robot.showing(view.Widgets.PasswordField.class).get(0), ADMIN_PASSWORD);
             robot.clickText("login.logIn");
             robot.waitForScreen(Screen.MENU);
         }
 
         @Override
-        protected String check(ScreenRobot robot) {
+        protected String check(ScreenTestRobot robot) {
             return expect(robot.hasButton(Assets.Texts.get("menu.questions")), "Question Management on the menu");
         }
     }
 
     /** Scenario 10: Question Management lists every question of the bank (FR-63). */
-    static final class QuestionManagement extends ScreenScenario {
+    static final class QuestionManagement extends ScreenTestScenario {
         @Override
         public String name() {
             return "question-management";
         }
 
         @Override
-        protected void setUp(ScreenRobot robot) {
+        protected void setUp(ScreenTestRobot robot) {
         }
 
         @Override
-        protected void act(ScreenRobot robot) {
+        protected void act(ScreenTestRobot robot) {
             robot.clickText("menu.questions");
             robot.waitForScreen(Screen.ADMIN_HOME);
         }
 
         @Override
-        protected String check(ScreenRobot robot) {
+        protected String check(ScreenTestRobot robot) {
             int rows = robot.showing(JTable.class).get(0).getModel().getRowCount();
             int bank = QuestionBank.instance().questions().size();
             return expect(rows == bank && bank >= QuestionBank.MIN_TOTAL, "every question in the table: " + rows + " of "
@@ -585,7 +585,7 @@ public final class ScreenTest {
     }
 
     /** Scenario 11: Export CSV writes every question to the chosen file. */
-    static final class ExportQuestions extends ScreenScenario {
+    static final class ExportQuestions extends ScreenTestScenario {
         private final Path file;
 
         /**
@@ -601,7 +601,7 @@ public final class ScreenTest {
         }
 
         @Override
-        protected void setUp(ScreenRobot robot) {
+        protected void setUp(ScreenTestRobot robot) {
             try {
                 Files.deleteIfExists(file);
             } catch (IOException e) {
@@ -610,7 +610,7 @@ public final class ScreenTest {
         }
 
         @Override
-        protected void act(ScreenRobot robot) {
+        protected void act(ScreenTestRobot robot) {
             robot.clickText("admin.export");
             chooseFile(robot, file, false);
             robot.waitUntil("the exported file", () -> Files.exists(file));
@@ -618,7 +618,7 @@ public final class ScreenTest {
         }
 
         @Override
-        protected String check(ScreenRobot robot) {
+        protected String check(ScreenTestRobot robot) {
             try {
                 long rows = Files.readAllLines(file, StandardCharsets.UTF_8).stream().filter(l -> !l.isBlank()).count();
                 int bank = QuestionBank.instance().questions().size();
@@ -630,7 +630,7 @@ public final class ScreenTest {
     }
 
     /** Scenario 12: importing the same questions again adds nothing: every question is already in the bank. */
-    static final class ImportSameFile extends ScreenScenario {
+    static final class ImportSameFile extends ScreenTestScenario {
         private final Path file;
 
         /**
@@ -646,11 +646,11 @@ public final class ScreenTest {
         }
 
         @Override
-        protected void setUp(ScreenRobot robot) {
+        protected void setUp(ScreenTestRobot robot) {
         }
 
         @Override
-        protected void act(ScreenRobot robot) {
+        protected void act(ScreenTestRobot robot) {
             robot.clickText("admin.import");
             chooseFile(robot, file, true);
             robot.waitUntil("the import window", () -> robot.hasDialog(Assets.Texts.get("import.title")));
@@ -658,14 +658,14 @@ public final class ScreenTest {
         }
 
         @Override
-        protected String check(ScreenRobot robot) {
+        protected String check(ScreenTestRobot robot) {
             return expect(!robot.isEnabled(Assets.Texts.get("import.do"))
                     && robot.showsText(Assets.Texts.get("import.nothingNew")), "Import switched off: nothing new");
         }
     }
 
     /** Scenario 13: a file with one new question and one bad row imports the question and names the bad row. */
-    static final class ImportNewQuestion extends ScreenScenario {
+    static final class ImportNewQuestion extends ScreenTestScenario {
         private final Path file;
         private int before;
 
@@ -682,7 +682,7 @@ public final class ScreenTest {
         }
 
         @Override
-        protected void setUp(ScreenRobot robot) {
+        protected void setUp(ScreenTestRobot robot) {
             before = QuestionBank.instance().questions().size();
             try {
                 Files.writeString(file, String.join("\r\n",
@@ -698,7 +698,7 @@ public final class ScreenTest {
         }
 
         @Override
-        protected void act(ScreenRobot robot) {
+        protected void act(ScreenTestRobot robot) {
             robot.clickText("admin.import");
             chooseFile(robot, file, true);
             robot.waitUntil("the import window", () -> robot.hasDialog(Assets.Texts.get("import.title")));
@@ -709,24 +709,24 @@ public final class ScreenTest {
         }
 
         @Override
-        protected String check(ScreenRobot robot) {
+        protected String check(ScreenTestRobot robot) {
             return expect(robot.showsText(Assets.Texts.get("import.done", 1)), "the message that 1 question was imported");
         }
     }
 
     /** Scenario 14: Test &amp; Debug Game on the main menu opens the setup screen of a test game (NFR-30). */
-    static final class TestModeSetup extends ScreenScenario {
+    static final class TestModeSetup extends ScreenTestScenario {
         @Override
         public String name() {
             return "test-mode-setup";
         }
 
         @Override
-        protected void setUp(ScreenRobot robot) {
+        protected void setUp(ScreenTestRobot robot) {
         }
 
         @Override
-        protected void act(ScreenRobot robot) {
+        protected void act(ScreenTestRobot robot) {
             robot.onScreen(() -> AppController.instance().menuChosen());
             robot.waitForScreen(Screen.MENU);
             robot.clickText("menu.testGame");
@@ -734,20 +734,20 @@ public final class ScreenTest {
         }
 
         @Override
-        protected String check(ScreenRobot robot) {
+        protected String check(ScreenTestRobot robot) {
             return expect(robot.showsText(Assets.Texts.get("test.setupNote")), "the test-game note");
         }
     }
 
     /** Scenario 15: a Medium test game starts with the test bar, the test panel and the Medium music. */
-    static final class TestGameStarts extends ScreenScenario {
+    static final class TestGameStarts extends ScreenTestScenario {
         @Override
         public String name() {
             return "test-game";
         }
 
         @Override
-        protected void setUp(ScreenRobot robot) {
+        protected void setUp(ScreenTestRobot robot) {
             robot.click(Assets.Texts.level(Game.Level.MEDIUM));
             List<view.Widgets.TextField> names = robot.showing(view.Widgets.TextField.class);
             robot.type(names.get(0), "Islam");
@@ -755,14 +755,14 @@ public final class ScreenTest {
         }
 
         @Override
-        protected void act(ScreenRobot robot) {
+        protected void act(ScreenTestRobot robot) {
             robot.clickText("setup.start");
             robot.waitForScreen(Screen.GAME);
             testPanel(robot);
         }
 
         @Override
-        protected String check(ScreenRobot robot) {
+        protected String check(ScreenTestRobot robot) {
             Game game = game();
             return expect(game != null && game.isTestGame() && game.level() == Game.Level.MEDIUM
                     && robot.showsText(Assets.Texts.get("test.banner"))
@@ -771,7 +771,7 @@ public final class ScreenTest {
         }
 
         @Override
-        protected void tearDown(ScreenRobot robot) {
+        protected void tearDown(ScreenTestRobot robot) {
         }
     }
 
@@ -779,70 +779,70 @@ public final class ScreenTest {
      * Scenario: New Game opens the setup of a normal game at once, also for the admin (a test game has its own button,
      * Test &amp; Debug Game, under Manage).
      */
-    static final class NewGameOffersTestGame extends ScreenScenario {
+    static final class NewGameOffersTestGame extends ScreenTestScenario {
         @Override
         public String name() {
             return "new-game-normal";
         }
 
         @Override
-        protected void setUp(ScreenRobot robot) {
+        protected void setUp(ScreenTestRobot robot) {
             robot.waitForScreen(Screen.MENU);
         }
 
         @Override
-        protected void act(ScreenRobot robot) {
+        protected void act(ScreenTestRobot robot) {
             robot.clickText("menu.newGame");
             robot.waitForScreen(Screen.SETUP);
         }
 
         @Override
-        protected String check(ScreenRobot robot) {
+        protected String check(ScreenTestRobot robot) {
             return expect(!robot.showsText(Assets.Texts.get("test.setupNote"))
                             && robot.read(() -> !SetupController.instance().isTestMode()),
                     "the setup of a normal game, without asking first");
         }
 
         @Override
-        protected void tearDown(ScreenRobot robot) {
+        protected void tearDown(ScreenTestRobot robot) {
             robot.onScreen(() -> SetupController.instance().setupClosed());
             robot.waitForScreen(Screen.MENU);
         }
     }
 
     /** Scenario: Settings opened during a match keeps the music of the match's level. */
-    static final class SettingsKeepGameMusic extends ScreenScenario {
+    static final class SettingsKeepGameMusic extends ScreenTestScenario {
         @Override
         public String name() {
             return "settings-keep-music";
         }
 
         @Override
-        protected void setUp(ScreenRobot robot) {
+        protected void setUp(ScreenTestRobot robot) {
             robot.waitForScreen(Screen.GAME);
         }
 
         @Override
-        protected void act(ScreenRobot robot) {
+        protected void act(ScreenTestRobot robot) {
             robot.onScreen(() -> AppController.instance().settingsChosen());
             robot.waitForScreen(Screen.SETTINGS);
         }
 
         @Override
-        protected String check(ScreenRobot robot) {
+        protected String check(ScreenTestRobot robot) {
             return expect(robot.read(Assets.Sound::currentMusic) == Assets.Sound.Music.MEDIUM,
                     "the Medium music on Settings during the Medium game");
         }
 
         @Override
-        protected void tearDown(ScreenRobot robot) {
+        protected void tearDown(ScreenTestRobot robot) {
             robot.onScreen(() -> AppController.instance().settingsClosed());
             robot.waitForScreen(Screen.GAME);
         }
     }
 
     /** Scenario: the test panel asks a question of a chosen difficulty and topic. */
-    static final class QuestionOfATopic extends ScreenScenario {
+    static final class QuestionOfATopic extends ScreenTestScenario {
         private Piece piece;
         private int start;
 
@@ -852,7 +852,7 @@ public final class ScreenTest {
         }
 
         @Override
-        protected void setUp(ScreenRobot robot) {
+        protected void setUp(ScreenTestRobot robot) {
             robot.waitUntil("the game waiting for a roll", () -> game().phase() == Game.Phase.AWAITING_ROLL);
             Game game = game();
             piece = robot.read(() -> game.currentPlayer().pieces().get(0));
@@ -861,7 +861,7 @@ public final class ScreenTest {
         }
 
         @Override
-        protected void act(ScreenRobot robot) {
+        protected void act(ScreenTestRobot robot) {
             choose(robot, null, null, null, Game.Level.MEDIUM, Question.Topic.MVC);
             robot.clickText("test.ask");
             robot.waitUntil("the question window", () -> robot.hasDialog(Assets.Texts.get("question.title")));
@@ -869,7 +869,7 @@ public final class ScreenTest {
         }
 
         @Override
-        protected String check(ScreenRobot robot) {
+        protected String check(ScreenTestRobot robot) {
             model.Question asked = robot.read(() -> game().question().orElseThrow());
             String problem = expect(asked.level() == Game.Level.MEDIUM && asked.topic() == Question.Topic.MVC,
                     "a Medium question about MVC, got " + asked.level() + " / " + asked.topic());
@@ -882,7 +882,7 @@ public final class ScreenTest {
     }
 
     /** Scenario 16: a 6 brings a panther out of the castle and gives another roll (FR-24, FR-27). */
-    static final class SixReleasesPanther extends ScreenScenario {
+    static final class SixReleasesPanther extends ScreenTestScenario {
         private Player player;
 
         @Override
@@ -891,12 +891,12 @@ public final class ScreenTest {
         }
 
         @Override
-        protected void setUp(ScreenRobot robot) {
+        protected void setUp(ScreenTestRobot robot) {
             player = robot.read(() -> game().currentPlayer());
         }
 
         @Override
-        protected void act(ScreenRobot robot) {
+        protected void act(ScreenTestRobot robot) {
             rollWith(robot, 6, 2);
             clickPanther(robot, player.pieces().get(0));
             robot.waitUntil("a panther on the start square", () -> player.pieces().stream().anyMatch(p -> p.progress() == 0));
@@ -905,17 +905,17 @@ public final class ScreenTest {
         }
 
         @Override
-        protected String check(ScreenRobot robot) {
+        protected String check(ScreenTestRobot robot) {
             return expect(robot.read(() -> game().currentPlayer()) == player, "the same player rolls again after a 6");
         }
 
         @Override
-        protected void tearDown(ScreenRobot robot) {
+        protected void tearDown(ScreenTestRobot robot) {
         }
     }
 
     /** Scenario 17: landing on a lone opponent on a regular square sends it back to its castle (FR-33). */
-    static final class CaptureSendsHome extends ScreenScenario {
+    static final class CaptureSendsHome extends ScreenTestScenario {
         private Player eater;
         private Piece victim;
 
@@ -925,7 +925,7 @@ public final class ScreenTest {
         }
 
         @Override
-        protected void setUp(ScreenRobot robot) {
+        protected void setUp(ScreenTestRobot robot) {
             Game game = game();
             eater = robot.read(game::currentPlayer);
             Player other = robot.read(() -> game.players().stream().filter(p -> p != eater).findFirst().orElseThrow());
@@ -939,24 +939,24 @@ public final class ScreenTest {
         }
 
         @Override
-        protected void act(ScreenRobot robot) {
+        protected void act(ScreenTestRobot robot) {
             rollWith(robot, 3, 2);
             robot.waitUntil("the opponent back in its castle", () -> victim.isInCastle());
             robot.settle();
         }
 
         @Override
-        protected String check(ScreenRobot robot) {
+        protected String check(ScreenTestRobot robot) {
             return expect(robot.read(() -> game().stats().captures(eater)) == 1, "one capture counted");
         }
 
         @Override
-        protected void tearDown(ScreenRobot robot) {
+        protected void tearDown(ScreenTestRobot robot) {
         }
     }
 
     /** Scenario 18: a right answer to a Medium question moves the panther 2 squares forward (FR-43, FR-44). */
-    static final class RightAnswerMovesForward extends ScreenScenario {
+    static final class RightAnswerMovesForward extends ScreenTestScenario {
         private Piece piece;
         private int start;
 
@@ -966,7 +966,7 @@ public final class ScreenTest {
         }
 
         @Override
-        protected void setUp(ScreenRobot robot) {
+        protected void setUp(ScreenTestRobot robot) {
             robot.waitUntil("the game waiting for a roll", () -> game().phase() == Game.Phase.AWAITING_ROLL);
             Game game = game();
             piece = robot.read(() -> game.currentPlayer().pieces().get(1));
@@ -975,7 +975,7 @@ public final class ScreenTest {
         }
 
         @Override
-        protected void act(ScreenRobot robot) {
+        protected void act(ScreenTestRobot robot) {
             choose(robot, null, null, null, Game.Level.MEDIUM);
             robot.clickText("test.ask");
             answer(robot, true);
@@ -984,7 +984,7 @@ public final class ScreenTest {
         }
 
         @Override
-        protected String check(ScreenRobot robot) {
+        protected String check(ScreenTestRobot robot) {
             String explanation = robot.read(() -> game().question().map(q -> Assets.Texts.question(q).explanation())
                     .orElse(""));
             String problem = expect(robot.showsText(explanation), "the explanation of the right answer");
@@ -995,7 +995,7 @@ public final class ScreenTest {
     }
 
     /** Scenario 19: a wrong answer to a Hard question says why it is wrong and moves the panther 3 back (FR-44). */
-    static final class WrongAnswerIsExplained extends ScreenScenario {
+    static final class WrongAnswerIsExplained extends ScreenTestScenario {
         private Piece piece;
         private int start;
 
@@ -1005,7 +1005,7 @@ public final class ScreenTest {
         }
 
         @Override
-        protected void setUp(ScreenRobot robot) {
+        protected void setUp(ScreenTestRobot robot) {
             robot.waitUntil("the game waiting for a roll", () -> game().phase() == Game.Phase.AWAITING_ROLL);
             Game game = game();
             piece = robot.read(() -> game.currentPlayer().pieces().get(2));
@@ -1014,7 +1014,7 @@ public final class ScreenTest {
         }
 
         @Override
-        protected void act(ScreenRobot robot) {
+        protected void act(ScreenTestRobot robot) {
             choose(robot, null, null, null, Game.Level.HARD);
             robot.clickText("test.ask");
             answer(robot, false);
@@ -1023,7 +1023,7 @@ public final class ScreenTest {
         }
 
         @Override
-        protected String check(ScreenRobot robot) {
+        protected String check(ScreenTestRobot robot) {
             Game.Answer given = robot.read(() -> {
                 model.Question q = game().question().orElseThrow();
                 return new Game.Answer(game().currentPlayer(), q, (q.correctIndex() + 1) % 4, false);
@@ -1040,7 +1040,7 @@ public final class ScreenTest {
      * Scenario: the "back 3" surprise moves a panther back onto a question square; after the move the question window
      * opens with a question of that square's difficulty (FR-40, FR-51).
      */
-    static final class SurpriseBackOntoQuestion extends ScreenScenario {
+    static final class SurpriseBackOntoQuestion extends ScreenTestScenario {
         private Piece piece;
         private int start;
 
@@ -1050,7 +1050,7 @@ public final class ScreenTest {
         }
 
         @Override
-        protected void setUp(ScreenRobot robot) {
+        protected void setUp(ScreenTestRobot robot) {
             robot.waitUntil("the game waiting for a roll", () -> game().phase() == Game.Phase.AWAITING_ROLL);
             Game game = game();
             piece = robot.read(() -> game.currentPlayer().pieces().get(1));
@@ -1060,7 +1060,7 @@ public final class ScreenTest {
         }
 
         @Override
-        protected void act(ScreenRobot robot) {
+        protected void act(ScreenTestRobot robot) {
             choose(robot, null, null, null, null, null, Surprise.BACK_THREE);
             robot.clickText("test.draw");
             robot.clickText("common.ok");
@@ -1069,7 +1069,7 @@ public final class ScreenTest {
         }
 
         @Override
-        protected String check(ScreenRobot robot) {
+        protected String check(ScreenTestRobot robot) {
             Square square = robot.read(() -> piece.path().get(start - 3));
             String problem = expect(robot.read(piece::progress) == start - 3, "the panther 3 squares back");
             if (problem == null) {
@@ -1083,7 +1083,7 @@ public final class ScreenTest {
          * Answers the question wrong and waits until the panther has moved back and the next player can roll.
          */
         @Override
-        protected void tearDown(ScreenRobot robot) {
+        protected void tearDown(ScreenTestRobot robot) {
             int back = robot.read(() -> piece.path().get(start - 3).questionLevel().answerSteps());
             answer(robot, false);
             robot.waitUntil("the explanation", () -> robot.hasButton(Assets.Texts.get("common.continue")));
@@ -1126,7 +1126,7 @@ public final class ScreenTest {
      * start (NFR-09), and when a panther stops on a question square, the question window opens within 0.5 seconds
      * (NFR-14). The measured times are printed.
      */
-    static final class ResponseTimes extends ScreenScenario {
+    static final class ResponseTimes extends ScreenTestScenario {
         private Piece piece;
         private int question;
         private long windowMillis = -1;
@@ -1137,7 +1137,7 @@ public final class ScreenTest {
         }
 
         @Override
-        protected void setUp(ScreenRobot robot) {
+        protected void setUp(ScreenTestRobot robot) {
             robot.waitUntil("the game waiting for a roll", () -> game().phase() == Game.Phase.AWAITING_ROLL);
             Game game = game();
             piece = robot.read(() -> game.currentPlayer().pieces().get(2));
@@ -1147,7 +1147,7 @@ public final class ScreenTest {
         }
 
         @Override
-        protected void act(ScreenRobot robot) {
+        protected void act(ScreenTestRobot robot) {
             view.GamePanel screen = robot.showing(view.GamePanel.class).get(0);
             rollWith(robot, 1, 2);
             robot.waitUntil("the dice", () -> game().phase() != Game.Phase.AWAITING_ROLL && !screen.isBusy());
@@ -1174,7 +1174,7 @@ public final class ScreenTest {
         }
 
         @Override
-        protected String check(ScreenRobot robot) {
+        protected String check(ScreenTestRobot robot) {
             System.out.println("NFR-09: opening screen after " + openingScreenMillis + " ms (limit 5000 ms)");
             System.out.println("NFR-14: question window " + windowMillis
                     + " ms after the panther stopped (limit 500 ms)");
@@ -1190,7 +1190,7 @@ public final class ScreenTest {
          * Answers the question wrong and waits until the panther has moved back and the game waits for a roll.
          */
         @Override
-        protected void tearDown(ScreenRobot robot) {
+        protected void tearDown(ScreenTestRobot robot) {
             if (robot.read(() -> game().phase() == Game.Phase.AWAITING_ANSWER)) {
                 answer(robot, false);
                 robot.waitUntil("the explanation", () -> robot.hasButton(Assets.Texts.get("common.continue")));
@@ -1239,14 +1239,14 @@ public final class ScreenTest {
     }
 
     /** Scenario 20: the extra-roll surprise gives a roll with the UltraBoost die (FR-46, FR-53). */
-    static final class SurpriseExtraRoll extends ScreenScenario {
+    static final class SurpriseExtraRoll extends ScreenTestScenario {
         @Override
         public String name() {
             return "surprise-extra-roll";
         }
 
         @Override
-        protected void setUp(ScreenRobot robot) {
+        protected void setUp(ScreenTestRobot robot) {
             robot.waitUntil("the game waiting for a roll", () -> game().phase() == Game.Phase.AWAITING_ROLL);
             Game game = game();
             Piece piece = robot.read(() -> game.currentPlayer().pieces().get(3));
@@ -1254,7 +1254,7 @@ public final class ScreenTest {
         }
 
         @Override
-        protected void act(ScreenRobot robot) {
+        protected void act(ScreenTestRobot robot) {
             choose(robot, null, null, null, null, null, Surprise.EXTRA_ROLL);
             robot.clickText("test.draw");
             robot.clickText("common.ok");
@@ -1262,13 +1262,13 @@ public final class ScreenTest {
         }
 
         @Override
-        protected String check(ScreenRobot robot) {
+        protected String check(ScreenTestRobot robot) {
             return expect(robot.read(() -> game().nextRollIsBonus()), "the next roll uses the UltraBoost die");
         }
     }
 
     /** Scenario 21: ending a test game shows the result, and a test game is never saved (NFR-30). */
-    static final class FinishTestGameNotSaved extends ScreenScenario {
+    static final class FinishTestGameNotSaved extends ScreenTestScenario {
         private int before;
 
         @Override
@@ -1277,68 +1277,68 @@ public final class ScreenTest {
         }
 
         @Override
-        protected void setUp(ScreenRobot robot) {
+        protected void setUp(ScreenTestRobot robot) {
             before = historySize();
         }
 
         @Override
-        protected void act(ScreenRobot robot) {
+        protected void act(ScreenTestRobot robot) {
             robot.clickText("test.finish");
             robot.waitForScreen(Screen.GAME_OVER);
         }
 
         @Override
-        protected String check(ScreenRobot robot) {
+        protected String check(ScreenTestRobot robot) {
             return expect(historySize() == before && robot.showsText(Assets.Texts.get("test.notSaved")),
                     "no new row in the history, and the note that the test game was not saved");
         }
     }
 
     /** Scenario 22: AWARDS! opens the comic awards page (FR-55). */
-    static final class AwardsPage extends ScreenScenario {
+    static final class AwardsPage extends ScreenTestScenario {
         @Override
         public String name() {
             return "awards";
         }
 
         @Override
-        protected void setUp(ScreenRobot robot) {
+        protected void setUp(ScreenTestRobot robot) {
         }
 
         @Override
-        protected void act(ScreenRobot robot) {
+        protected void act(ScreenTestRobot robot) {
             robot.clickText("awards.button");
             robot.waitUntil("the awards page", () -> robot.hasDialog(Assets.Texts.get("awards.window")));
             robot.settle();
         }
 
         @Override
-        protected String check(ScreenRobot robot) {
+        protected String check(ScreenTestRobot robot) {
             return expect(robot.hasDialog(Assets.Texts.get("awards.window")), "the awards page");
         }
     }
 
     /** Scenario 23: Log Out returns to the welcome screen as a guest. */
-    static final class AdminLogsOut extends ScreenScenario {
+    static final class AdminLogsOut extends ScreenTestScenario {
         @Override
         public String name() {
             return "logout";
         }
 
         @Override
-        protected void setUp(ScreenRobot robot) {
+        protected void setUp(ScreenTestRobot robot) {
             robot.onScreen(() -> AppController.instance().menuChosen());
             robot.waitForScreen(Screen.MENU);
         }
 
         @Override
-        protected void act(ScreenRobot robot) {
+        protected void act(ScreenTestRobot robot) {
             robot.onScreen(() -> AppController.instance().logOutChosen());
             robot.waitForScreen(Screen.WELCOME);
         }
 
         @Override
-        protected String check(ScreenRobot robot) {
+        protected String check(ScreenTestRobot robot) {
             return expect(!robot.read(() -> AdminController.instance().admin().isAdmin()), "a guest again");
         }
     }
@@ -1349,7 +1349,7 @@ public final class ScreenTest {
      * Clicks a glowing panther on the board, once the dice stopped and it can move (the board's click goes to the
      * game controller, like this).
      */
-    static void clickPanther(ScreenRobot robot, Piece piece) {
+    static void clickPanther(ScreenTestRobot robot, Piece piece) {
         int before = robot.read(piece::progress);
         robot.waitUntil("the panther to move when clicked", () -> {
             if (game().phase() == Game.Phase.AWAITING_MOVE && game().movablePieces().contains(piece)) {
@@ -1363,7 +1363,7 @@ public final class ScreenTest {
     /**
      * Chooses a file in the file window that is opening, and approves it.
      */
-    static void chooseFile(ScreenRobot robot, Path file, boolean open) {
+    static void chooseFile(ScreenTestRobot robot, Path file, boolean open) {
         robot.waitUntil("the file window", () -> !robot.showing(JFileChooser.class).isEmpty());
         JFileChooser chooser = robot.showing(JFileChooser.class).get(0);
         robot.later(() -> {
@@ -1376,7 +1376,7 @@ public final class ScreenTest {
     /**
      * Waits for the question window and clicks the right answer, or a wrong one.
      */
-    static void answer(ScreenRobot robot, boolean right) {
+    static void answer(ScreenTestRobot robot, boolean right) {
         robot.waitUntil("the question window", () -> robot.hasDialog(Assets.Texts.get("question.title")));
         robot.settle();
         // The answers as the window shows them, in the language of the screen.

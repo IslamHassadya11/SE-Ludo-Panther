@@ -26,7 +26,7 @@ import java.util.TreeMap;
  *         level, and the server brings together the players who chose the same. Such a room has no host; it starts
  *         by itself when it is full.</li>
  *     <li>When the host starts, it builds the same match as every other computer in the room ({@link OnlineMatch})
- *         and hands it to the game controller with its online side ({@link OnlinePlay}).</li>
+ *         and hands it to the game controller with its online side ({@link OnlinePlayController}).</li>
  *     <li>It passes on what the room sends, and tells the players when the connection is lost or the room is
  *         gone.</li>
  * </ul>
@@ -97,7 +97,7 @@ public final class OnlineController implements OnlinePanel.Listener {
     private final Map<Integer, Member> members = new TreeMap<>();
     private Game.Level level = Game.Level.EASY;
     /** The online side of the running match, or {@code null} before the start. */
-    private OnlinePlay play;
+    private OnlinePlayController play;
     /** The name the player typed last, offered again the next time. */
     private String lastName = "";
     /** The panther color the player chose last; it is the wish this player enters a room with. */
@@ -535,7 +535,7 @@ public final class OnlineController implements OnlinePanel.Listener {
             return;
         }
         RoomClientController room = client;
-        play = new OnlinePlay(games, match, room.code(), room.seat(), values -> room.send("command", values),
+        play = new OnlinePlayController(games, match, room.code(), room.seat(), values -> room.send("command", values),
                 () -> roomLost("online.problem.sync"));
         if (!app.startOnlineMatch(play)) {
             play = null;

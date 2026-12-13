@@ -29,7 +29,7 @@ import java.util.random.RandomGenerator;
  *     <li>plays the theme of the level and makes it more intense as panthers reach home;</li>
  *     <li>shows the admin's test panel next to a test game ({@link TestModeController}, NFR-30);</li>
  *     <li>in an online match, sends the players' actions to the room instead of to the model, and lets
- *         {@link OnlinePlay} perform them when the room hands them back, so every computer shows the same game.</li>
+ *         {@link OnlinePlayController} perform them when the room hands them back, so every computer shows the same game.</li>
  * </ul>
  * The controller listens to the model ({@link Game.Listener}) to know when to start or stop these timers. Windows are
  * opened only after the model call that asked for them has returned, so a window never runs inside a model method.
@@ -80,7 +80,7 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
     /** {@code true} while the admin paused the countdown on the test panel (NFR-30). */
     private boolean testPaused;
     /** The online side of the match on screen, or {@code null} for a match at one computer. */
-    private OnlinePlay online;
+    private OnlinePlayController online;
 
     /**
      * Use {@link #instance()}.
@@ -136,7 +136,7 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
      * @param gameId the ID this match will have in the game history of this computer
      * @param panel  the game screen that shows it
      */
-    void startOnline(OnlinePlay play, int gameId, GamePanel panel) {
+    void startOnline(OnlinePlayController play, int gameId, GamePanel panel) {
         stop();
         endOnline();
         this.game = play.game();
@@ -249,7 +249,7 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
         panel.setTimerEnabled(timerEnabled);
         panel.bind(game.state(), gameId);
         if (online != null) {
-            OnlinePlay play = online;
+            OnlinePlayController play = online;
             panel.setOnline(play.roomCode(), () -> play.isMine(game.playerToAct()), play::waitingText);
         }
         game.addListener(this);
@@ -652,7 +652,7 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
      */
     private void scheduleAutoMove() {
         if (online != null) {
-            // In an online match one computer sends the move for all (see OnlinePlay).
+            // In an online match one computer sends the move for all (see OnlinePlayController).
             return;
         }
         stopTimer(autoMoveTimer);
@@ -768,7 +768,7 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
      */
     private void scheduleAutoPlay() {
         if (online != null || !computerActs()) {
-            // In an online match one computer sends the computer's play for all (see OnlinePlay).
+            // In an online match one computer sends the computer's play for all (see OnlinePlayController).
             return;
         }
         panel.runWhenIdle(() -> {
@@ -835,7 +835,7 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
     @Override
     public void noticeRaised(Game.TurnNotice notice) {
         if (online != null) {
-            // In an online match one computer closes the notice for all (see OnlinePlay).
+            // In an online match one computer closes the notice for all (see OnlinePlayController).
             return;
         }
         panel.runWhenIdle(() -> {

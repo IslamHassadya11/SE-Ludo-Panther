@@ -16,7 +16,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Tests of the room server together with its clients, over a real connection on this computer: players without a
- * screen ({@link OnlineBots.Bot}) create a room, join it and play whole matches through it.
+ * screen ({@link OnlineTestBots.Bot}) create a room, join it and play whole matches through it.
  */
 class RoomServerControllerTest {
 
@@ -39,27 +39,27 @@ class RoomServerControllerTest {
         server.stop();
     }
 
-    private OnlineBots.Bot host(String name) throws Exception {
+    private OnlineTestBots.Bot host(String name) throws Exception {
         RoomClientController client = RoomClientController.create(address, name);
         clients.add(client);
-        return new OnlineBots.Bot(client);
+        return new OnlineTestBots.Bot(client);
     }
 
-    private OnlineBots.Bot guest(OnlineBots.Bot host, String name) throws Exception {
+    private OnlineTestBots.Bot guest(OnlineTestBots.Bot host, String name) throws Exception {
         RoomClientController client = RoomClientController.join(address, host.client.code(), name);
         clients.add(client);
-        return new OnlineBots.Bot(client);
+        return new OnlineTestBots.Bot(client);
     }
 
-    private OnlineBots.Bot matched(String name, int size, Game.Level level) throws Exception {
+    private OnlineTestBots.Bot matched(String name, int size, Game.Level level) throws Exception {
         RoomClientController client = RoomClientController.match(address, name, size, level.name());
         clients.add(client);
-        return new OnlineBots.Bot(client);
+        return new OnlineTestBots.Bot(client);
     }
 
-    private static void start(OnlineBots.Bot host, Game.Level level) {
+    private static void start(OnlineTestBots.Bot host, Game.Level level) {
         host.client.send("level", RoomMessages.values("level", level.name()));
-        host.client.send("start", RoomMessages.values("questions", OnlineMatch.encodeQuestions(OnlineBots.questions())));
+        host.client.send("start", RoomMessages.values("questions", OnlineMatch.encodeQuestions(OnlineTestBots.questions())));
     }
 
     private static String refusal(ThrowingCall call) throws Exception {
@@ -77,7 +77,7 @@ class RoomServerControllerTest {
 
     @Test
     void aRoomGetsACodeAndTheHostSitsInSeatZero() throws Exception {
-        OnlineBots.Bot host = host("Dana");
+        OnlineTestBots.Bot host = host("Dana");
         assertEquals(RoomMessages.CODE_LENGTH, host.client.code().length());
         assertTrue(host.client.code().chars().allMatch(c -> RoomMessages.CODE_ALPHABET.indexOf(c) >= 0));
         assertEquals(0, host.client.seat());
@@ -88,15 +88,15 @@ class RoomServerControllerTest {
 
     @Test
     void friendsJoinWithTheCodeAndEveryoneSeesEveryone() throws Exception {
-        OnlineBots.Bot host = host("Dana");
-        OnlineBots.Bot omar = guest(host, "Omar");
+        OnlineTestBots.Bot host = host("Dana");
+        OnlineTestBots.Bot omar = guest(host, "Omar");
         // The code is accepted the way people type it: small letters and spaces.
         RoomClientController typed = RoomClientController.join(address, " " + host.client.code().toLowerCase() + " ", "Lea");
         clients.add(typed);
-        OnlineBots.Bot lea = new OnlineBots.Bot(typed);
+        OnlineTestBots.Bot lea = new OnlineTestBots.Bot(typed);
         assertEquals(1, omar.client.seat());
         assertEquals(2, lea.client.seat());
-        for (OnlineBots.Bot bot : List.of(host, omar, lea)) {
+        for (OnlineTestBots.Bot bot : List.of(host, omar, lea)) {
             assertTrue(bot.await(() -> bot.count(RoomMessages.Type.JOINED) == 3, WAIT_MILLIS));
             assertEquals(List.of("Dana", "Omar", "Lea"), bot.events.stream()
                     .filter(e -> e.type() == RoomMessages.Type.JOINED).map(e -> e.get("name")).toList());
@@ -105,7 +105,7 @@ class RoomServerControllerTest {
 
     @Test
     void aRoomRefusesWhoMayNotJoin() throws Exception {
-        OnlineBots.Bot host = host("Dana");
+        OnlineTestBots.Bot host = host("Dana");
         String code = host.client.code();
         assertEquals("unknown", refusal(() -> RoomClientController.join(address, "ZZZZ", "Omar")));
         assertEquals("sameName", refusal(() -> RoomClientController.join(address, code, "dana")));
@@ -123,11 +123,11 @@ class RoomServerControllerTest {
 
     @Test
     void onlyTheHostStartsAndNotAlone() throws Exception {
-        OnlineBots.Bot host = host("Dana");
+        OnlineTestBots.Bot host = host("Dana");
         host.client.send("start", RoomMessages.values("questions", ""));
         // The request is sent in the background; it must reach the server while the host is still alone.
         Thread.sleep(500);
-        OnlineBots.Bot omar = guest(host, "Omar");
+        OnlineTestBots.Bot omar = guest(host, "Omar");
         assertTrue(omar.await(() -> omar.count(RoomMessages.Type.JOINED) == 2, WAIT_MILLIS));
         assertNull(host.match, "one player cannot start a match");
         omar.client.send("start", RoomMessages.values("questions", ""));
@@ -141,16 +141,16 @@ class RoomServerControllerTest {
 
     @Test
     void threeFriendsPlayTheSameMatchToItsEnd() throws Exception {
-        OnlineBots.Bot dana = host("Dana");
-        OnlineBots.Bot omar = guest(dana, "Omar");
-        OnlineBots.Bot lea = guest(dana, "Lea");
+        OnlineTestBots.Bot dana = host("Dana");
+        OnlineTestBots.Bot omar = guest(dana, "Omar");
+        OnlineTestBots.Bot lea = guest(dana, "Lea");
         start(dana, Game.Level.MEDIUM);
-        List<OnlineBots.Bot> bots = List.of(dana, omar, lea);
-        for (OnlineBots.Bot bot : bots) {
+        List<OnlineTestBots.Bot> bots = List.of(dana, omar, lea);
+        for (OnlineTestBots.Bot bot : bots) {
             assertTrue(bot.await(() -> bot.match != null && bot.match.game().isOver(), MATCH_MILLIS),
                     "the match is played to its end");
         }
-        for (OnlineBots.Bot bot : bots) {
+        for (OnlineTestBots.Bot bot : bots) {
             assertEquals(dana.digest(), bot.digest(), "every computer shows the same game");
             assertEquals(names(dana.match.game().ranking()), names(bot.match.game().ranking()));
             assertEquals(Game.Level.MEDIUM, bot.match.game().level());
@@ -161,13 +161,13 @@ class RoomServerControllerTest {
 
     @Test
     void theComputerPlaysForAPlayerWhoLeft() throws Exception {
-        OnlineBots.Bot dana = host("Dana");
-        OnlineBots.Bot omar = guest(dana, "Omar");
-        OnlineBots.Bot lea = guest(dana, "Lea");
+        OnlineTestBots.Bot dana = host("Dana");
+        OnlineTestBots.Bot omar = guest(dana, "Omar");
+        OnlineTestBots.Bot lea = guest(dana, "Lea");
         start(dana, Game.Level.EASY);
         assertTrue(lea.await(() -> lea.match != null && lea.match.handled() >= 30, MATCH_MILLIS));
         lea.client.leave();
-        for (OnlineBots.Bot bot : List.of(dana, omar)) {
+        for (OnlineTestBots.Bot bot : List.of(dana, omar)) {
             assertTrue(bot.await(() -> bot.count(RoomMessages.Type.LEFT) == 1, WAIT_MILLIS));
             assertTrue(bot.await(() -> bot.match.game().isOver(), MATCH_MILLIS),
                     "the match goes on without the player who left");
@@ -179,8 +179,8 @@ class RoomServerControllerTest {
 
     @Test
     void theRoomClosesWhenTheHostLeavesBeforeTheStart() throws Exception {
-        OnlineBots.Bot host = host("Dana");
-        OnlineBots.Bot omar = guest(host, "Omar");
+        OnlineTestBots.Bot host = host("Dana");
+        OnlineTestBots.Bot omar = guest(host, "Omar");
         assertTrue(omar.await(() -> omar.count(RoomMessages.Type.JOINED) == 2, WAIT_MILLIS));
         host.client.leave();
         assertTrue(omar.await(() -> omar.count(RoomMessages.Type.CLOSED) == 1, WAIT_MILLIS));
@@ -189,13 +189,13 @@ class RoomServerControllerTest {
 
     @Test
     void aGuestWhoLeavesBeforeTheStartFreesTheSeat() throws Exception {
-        OnlineBots.Bot host = host("Dana");
-        OnlineBots.Bot omar = guest(host, "Omar");
+        OnlineTestBots.Bot host = host("Dana");
+        OnlineTestBots.Bot omar = guest(host, "Omar");
         guest(host, "Lea");
         guest(host, "Noa");
         omar.client.leave();
         assertTrue(host.await(() -> host.count(RoomMessages.Type.LEFT) == 1, WAIT_MILLIS));
-        OnlineBots.Bot again = guest(host, "Omar");
+        OnlineTestBots.Bot again = guest(host, "Omar");
         start(host, Game.Level.EASY);
         assertTrue(again.await(() -> again.match != null, WAIT_MILLIS));
         assertEquals(List.of("Dana", "Lea", "Noa", "Omar"), names(again.match.game().players()));
@@ -205,8 +205,8 @@ class RoomServerControllerTest {
 
     @Test
     void twoActionsForTheSameMomentBecomeOne() throws Exception {
-        OnlineBots.Bot dana = host("Dana");
-        OnlineBots.Bot omar = guest(dana, "Omar");
+        OnlineTestBots.Bot dana = host("Dana");
+        OnlineTestBots.Bot omar = guest(dana, "Omar");
         dana.silent = true;
         omar.silent = true;
         start(dana, Game.Level.EASY);
@@ -226,14 +226,14 @@ class RoomServerControllerTest {
 
     @Test
     void aStrangerCannotActInARoom() throws Exception {
-        OnlineBots.Bot dana = host("Dana");
-        OnlineBots.Bot omar = guest(dana, "Omar");
+        OnlineTestBots.Bot dana = host("Dana");
+        OnlineTestBots.Bot omar = guest(dana, "Omar");
         dana.silent = true;
         omar.silent = true;
         start(dana, Game.Level.EASY);
         assertTrue(omar.await(() -> omar.match != null, WAIT_MILLIS));
         // Another room: its player knows the code of the first room, but has no seat in it.
-        OnlineBots.Bot stranger = host("Eve");
+        OnlineTestBots.Bot stranger = host("Eve");
         java.net.http.HttpClient http = java.net.http.HttpClient.newHttpClient();
         java.net.http.HttpResponse<String> answer = http.send(java.net.http.HttpRequest.newBuilder(
                         java.net.URI.create(address + "/send"))
@@ -267,47 +267,47 @@ class RoomServerControllerTest {
 
     @Test
     void playersWhoChoseTheSameMatchShareARoom() throws Exception {
-        OnlineBots.Bot dana = matched("Dana", 2, Game.Level.EASY);
-        OnlineBots.Bot three = matched("Noa", 3, Game.Level.EASY);
-        OnlineBots.Bot hard = matched("Adi", 2, Game.Level.HARD);
-        OnlineBots.Bot omar = matched("Omar", 2, Game.Level.EASY);
+        OnlineTestBots.Bot dana = matched("Dana", 2, Game.Level.EASY);
+        OnlineTestBots.Bot three = matched("Noa", 3, Game.Level.EASY);
+        OnlineTestBots.Bot hard = matched("Adi", 2, Game.Level.HARD);
+        OnlineTestBots.Bot omar = matched("Omar", 2, Game.Level.EASY);
         assertEquals(dana.client.code(), omar.client.code(), "the same number of players and the same level");
         assertEquals(0, dana.client.seat());
         assertEquals(1, omar.client.seat());
         assertNotEquals(dana.client.code(), three.client.code(), "another number of players waits elsewhere");
         assertNotEquals(dana.client.code(), hard.client.code(), "another level waits elsewhere");
-        OnlineBots.Bot lea = matched("Lea", 2, Game.Level.EASY);
+        OnlineTestBots.Bot lea = matched("Lea", 2, Game.Level.EASY);
         assertNotEquals(dana.client.code(), lea.client.code(), "a full room takes nobody else");
         assertTrue(dana.await(() -> dana.count(RoomMessages.Type.JOINED) == 2, WAIT_MILLIS));
     }
 
     @Test
     void twoPlayersWithTheSameNameAreNotMatchedTogether() throws Exception {
-        OnlineBots.Bot first = matched("Dana", 2, Game.Level.EASY);
-        OnlineBots.Bot second = matched("dana", 2, Game.Level.EASY);
+        OnlineTestBots.Bot first = matched("Dana", 2, Game.Level.EASY);
+        OnlineTestBots.Bot second = matched("dana", 2, Game.Level.EASY);
         assertNotEquals(first.client.code(), second.client.code(), "names in one match must differ");
-        OnlineBots.Bot omar = matched("Omar", 2, Game.Level.EASY);
+        OnlineTestBots.Bot omar = matched("Omar", 2, Game.Level.EASY);
         assertEquals(first.client.code(), omar.client.code(), "the room that waited longest is filled first");
     }
 
     @Test
     void aMatchStartsOnlyWhenItIsFullAndIsPlayedToItsEnd() throws Exception {
-        OnlineBots.Bot dana = matched("Dana", 3, Game.Level.EASY);
-        OnlineBots.Bot omar = matched("Omar", 3, Game.Level.EASY);
+        OnlineTestBots.Bot dana = matched("Dana", 3, Game.Level.EASY);
+        OnlineTestBots.Bot omar = matched("Omar", 3, Game.Level.EASY);
         omar.client.send("start", RoomMessages.values("questions", ""));
         dana.client.send("level", RoomMessages.values("level", "HARD"));
         // Each client sends in order, so once both colors are seen, the start and the level above were handled.
         omar.client.send("color", RoomMessages.values("color", String.valueOf(Player.Color.PRESETS.get(5).rgb())));
         dana.client.send("color", RoomMessages.values("color", String.valueOf(Player.Color.PRESETS.get(4).rgb())));
         assertTrue(dana.await(() -> dana.count(RoomMessages.Type.COLOR) == 2, WAIT_MILLIS));
-        OnlineBots.Bot lea = matched("Lea", 3, Game.Level.EASY);
+        OnlineTestBots.Bot lea = matched("Lea", 3, Game.Level.EASY);
         assertTrue(lea.await(() -> lea.count(RoomMessages.Type.JOINED) == 3, WAIT_MILLIS));
         assertNull(dana.match, "two of three players are not enough");
         assertEquals(0, lea.count(RoomMessages.Type.LEVEL), "the level of a match is the one the players chose");
         // A matched room has no host: any of its players brings the questions, and the first one counts.
-        lea.client.send("start", RoomMessages.values("questions", OnlineMatch.encodeQuestions(OnlineBots.questions())));
+        lea.client.send("start", RoomMessages.values("questions", OnlineMatch.encodeQuestions(OnlineTestBots.questions())));
         omar.client.send("start", RoomMessages.values("questions", ""));
-        for (OnlineBots.Bot bot : List.of(dana, omar, lea)) {
+        for (OnlineTestBots.Bot bot : List.of(dana, omar, lea)) {
             assertTrue(bot.await(() -> bot.match != null && bot.match.game().isOver(), MATCH_MILLIS));
             assertEquals(1, bot.count(RoomMessages.Type.START));
             assertEquals(Game.Level.EASY, bot.match.game().level());
@@ -318,23 +318,23 @@ class RoomServerControllerTest {
 
     @Test
     void aPlayerWhoStopsWaitingFreesThePlace() throws Exception {
-        OnlineBots.Bot dana = matched("Dana", 3, Game.Level.MEDIUM);
-        OnlineBots.Bot omar = matched("Omar", 3, Game.Level.MEDIUM);
+        OnlineTestBots.Bot dana = matched("Dana", 3, Game.Level.MEDIUM);
+        OnlineTestBots.Bot omar = matched("Omar", 3, Game.Level.MEDIUM);
         dana.client.leave();
         assertTrue(omar.await(() -> omar.count(RoomMessages.Type.LEFT) == 1, WAIT_MILLIS));
         assertEquals(0, omar.count(RoomMessages.Type.CLOSED), "the others go on waiting");
-        OnlineBots.Bot lea = matched("Lea", 3, Game.Level.MEDIUM);
-        OnlineBots.Bot noa = matched("Noa", 3, Game.Level.MEDIUM);
+        OnlineTestBots.Bot lea = matched("Lea", 3, Game.Level.MEDIUM);
+        OnlineTestBots.Bot noa = matched("Noa", 3, Game.Level.MEDIUM);
         assertEquals(omar.client.code(), lea.client.code());
         assertEquals(omar.client.code(), noa.client.code());
-        noa.client.send("start", RoomMessages.values("questions", OnlineMatch.encodeQuestions(OnlineBots.questions())));
+        noa.client.send("start", RoomMessages.values("questions", OnlineMatch.encodeQuestions(OnlineTestBots.questions())));
         assertTrue(omar.await(() -> omar.match != null, WAIT_MILLIS));
         assertEquals(List.of("Omar", "Lea", "Noa"), names(omar.match.game().players()));
     }
 
     @Test
     void aMatchRoomIsNotJoinedWithACodeAndRefusesWrongChoices() throws Exception {
-        OnlineBots.Bot dana = matched("Dana", 4, Game.Level.EASY);
+        OnlineTestBots.Bot dana = matched("Dana", 4, Game.Level.EASY);
         assertEquals("unknown", refusal(() -> RoomClientController.join(address, dana.client.code(), "Omar")));
         assertEquals("bad", refusal(() -> RoomClientController.match(address, "Omar", 5, "EASY")));
         assertEquals("bad", refusal(() -> RoomClientController.match(address, "Omar", 1, "EASY")));
@@ -349,11 +349,11 @@ class RoomServerControllerTest {
         int cyan = Player.Color.PRESETS.get(5).rgb();
         RoomClientController hostClient = RoomClientController.create(address, "Dana", red);
         clients.add(hostClient);
-        OnlineBots.Bot dana = new OnlineBots.Bot(hostClient);
+        OnlineTestBots.Bot dana = new OnlineTestBots.Bot(hostClient);
         RoomClientController guestClient = RoomClientController.join(address, hostClient.code(), "Omar", red);
         clients.add(guestClient);
-        OnlineBots.Bot omar = new OnlineBots.Bot(guestClient);
-        OnlineBots.Bot lea = guest(dana, "Lea");
+        OnlineTestBots.Bot omar = new OnlineTestBots.Bot(guestClient);
+        OnlineTestBots.Bot lea = guest(dana, "Lea");
         assertTrue(lea.await(() -> lea.count(RoomMessages.Type.JOINED) == 3, WAIT_MILLIS));
         assertEquals(String.valueOf(red), lea.events.get(0).get("color"));
         assertEquals("", lea.events.get(2).get("color"), "Lea has no wish");
@@ -364,7 +364,7 @@ class RoomServerControllerTest {
         omar.silent = true;
         lea.silent = true;
         start(dana, Game.Level.EASY);
-        for (OnlineBots.Bot bot : List.of(dana, omar, lea)) {
+        for (OnlineTestBots.Bot bot : List.of(dana, omar, lea)) {
             assertTrue(bot.await(() -> bot.match != null, WAIT_MILLIS));
             assertEquals(red, bot.match.playerAt(0).orElseThrow().color().rgb(), "the first wish for red");
             assertEquals(Player.Color.PRESETS.get(0), bot.match.playerAt(1).orElseThrow().color(),

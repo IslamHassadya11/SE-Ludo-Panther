@@ -797,7 +797,7 @@ public final class AppController implements WelcomePanel.Listener, MenuPanel.Lis
      * @return {@code false} if the match could not get its ID because the game history cannot be read; a window
      *         then explains what to do (NFR-07)
      */
-    boolean startOnlineMatch(OnlinePlay play) {
+    boolean startOnlineMatch(OnlinePlayController play) {
         try {
             int gameId = history.nextGameId();
             gameController.startOnline(play, gameId, gamePanel);

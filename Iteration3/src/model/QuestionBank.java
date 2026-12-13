@@ -7,22 +7,22 @@ import java.util.random.RandomGenerator;
 
 /**
  * Singleton pattern (NFR-21): the one question bank of the program (FR-59–68). Every screen and every new game uses
- * the same instance, so an admin change is seen everywhere and the file is never written by two objects.
+ * the same instance, so an admin change is seen everywhere and the database is never written by two objects.
  * <ul>
- *     <li>On the first run it is filled with the {@link DefaultQuestions} and saved encrypted (NFR-34).</li>
+ *     <li>On the first run it is filled with the {@link DefaultQuestions} and saved in its encrypted database
+ *         (NFR-34).</li>
  *     <li>Every add, edit and delete is saved at once (FR-68). If saving fails, the change is undone.</li>
  *     <li>A delete, or an edit that moves a question to another difficulty, is refused if fewer than 30 questions, or
  *         fewer than 10 of a difficulty, would remain (FR-67).</li>
- *     <li>If the file cannot be read the bank is "unavailable": games are Easy only (NFR-27) and nothing is saved, so
- *         the damaged file is not overwritten.</li>
+ *     <li>If the database cannot be read the bank is "unavailable": games are Easy only (NFR-27) and nothing is
+ *         saved, so the damaged database is not overwritten.</li>
  * </ul>
- * The bank is kept in one encrypted file (NFR-34), {@code data/questions.dat}, encrypted with AES-256-GCM, which hides
- * the questions and answers from anyone opening the file and detects any change to it. The 256-bit key is created
- * randomly the first time and kept in {@code data/questions.key} (S-03, TD-16), so no key is written in the program
- * code. Without that key, or after the file was changed by hand, the bank cannot be read. File layout: the bytes
- * {@code PQB1}, a fresh 12-byte nonce, then the encrypted question list with its 16-byte authentication tag; the
- * question list itself is a {@link Properties} text. The file is read and written through a
- * {@link QuestionFileCreator.Encrypted} (Factory Method pattern), see {@link EncryptedQuestionFile}.
+ * The bank is kept in an embedded database (NFR-34), {@code data/questions-db}, encrypted with AES-256, with a seal that
+ * detects any change made outside the game. The 256-bit key is created randomly the first time and kept in
+ * {@code data/questions.key} (S-03, TD-16), so no key is written in the program code. Without that key, or after the
+ * questions were changed outside the game, the bank cannot be read. The database is read and written through a
+ * {@link QuestionFileCreator.Database} (Factory Method pattern), see {@link DatabaseQuestionFile}. A bank kept in the
+ * encrypted file {@code data/questions.dat} is moved into the database the first time.
  * <p>The admin can also import questions from a CSV file and export the whole bank to one (FR-65–68), through a
  * {@link QuestionFileCreator.Csv}.
  */
@@ -38,14 +38,19 @@ public final class QuestionBank {
      */
     public static final java.io.OutputStream DATABASE_LOG = java.io.OutputStream.nullOutputStream();
 
-    /** File name of the encrypted question bank inside the data folder. */
-    private static final String BANK_FILE = "questions.dat";
+    /** Folder of the question database inside the data folder. */
+    private static final String BANK_DATABASE = "questions-db";
+    /** File name of the encrypted question bank file inside the data folder, moved into the database once. */
+    private static final String OLD_BANK_FILE = "questions.dat";
     /** File name of the encryption key inside the data folder. */
     private static final String KEY_FILE = "questions.key";
 
     private final Path bankFile;
-    /** Makes the encrypted file object of the bank (Factory Method pattern). */
+    /** Makes the database object of the bank (Factory Method pattern). */
     private final QuestionFileCreator bankFiles;
+    /** The encrypted file of an older bank, and the creator that reads it. */
+    private final Path oldBankFile;
+    private final QuestionFileCreator oldBankFiles;
 
     private static QuestionBank uniqueInstance;
 
@@ -54,13 +59,15 @@ public final class QuestionBank {
     private UnreadableException.Reason loadProblem;
 
     /**
-     * Loads the bank from its file, or creates the default bank on the first run.
+     * Loads the bank from its database, or creates the default bank on the first run.
      *
-     * @param dataDirectory folder that holds the bank file and its key (created when saving)
+     * @param dataDirectory folder that holds the bank's database and its key (created when saving)
      */
     QuestionBank(Path dataDirectory) {
-        this.bankFile = dataDirectory.resolve(BANK_FILE);
-        this.bankFiles = new QuestionFileCreator.Encrypted(dataDirectory.resolve(KEY_FILE));
+        this.bankFile = dataDirectory.resolve(BANK_DATABASE);
+        this.bankFiles = new QuestionFileCreator.Database(dataDirectory.resolve(KEY_FILE));
+        this.oldBankFile = dataDirectory.resolve(OLD_BANK_FILE);
+        this.oldBankFiles = new QuestionFileCreator.Encrypted(dataDirectory.resolve(KEY_FILE));
         reload();
     }
 
@@ -75,7 +82,8 @@ public final class QuestionBank {
     }
 
     /**
-     * Reads the file again (or creates the default bank if there is none yet).
+     * Reads the database again (or creates the default bank if there is none yet). A bank kept in the encrypted file
+     * is moved into the database; that file stays as it was.
      */
     public synchronized void reload() {
         questions.clear();
@@ -83,6 +91,11 @@ public final class QuestionBank {
         try {
             if (fileExists()) {
                 questions.addAll(bankFiles.load(bankFile).questions());
+                addMissingWhyWrong();
+                addMissingTranslations();
+            } else if (Files.exists(oldBankFile)) {
+                questions.addAll(oldBankFiles.load(oldBankFile).questions());
+                writeFile(questions);
                 addMissingWhyWrong();
                 addMissingTranslations();
             } else {
@@ -250,7 +263,7 @@ public final class QuestionBank {
     }
 
     /**
-     * Changes are refused while the bank file cannot be read, so it is not overwritten.
+     * Changes are refused while the bank's database cannot be read, so it is not overwritten.
      */
     private void requireAvailable() {
         if (loadProblem != null) {
@@ -259,14 +272,14 @@ public final class QuestionBank {
     }
 
     /**
-     * @return {@code true} if a bank file exists (on the very first start it does not)
+     * @return {@code true} if the bank's database exists (on the very first start it does not)
      */
     private boolean fileExists() {
-        return Files.exists(bankFile);
+        return DatabaseQuestionFile.exists(bankFile);
     }
 
     /**
-     * Encrypts and writes all questions through the bank's file creator (NFR-34).
+     * Writes all questions to the encrypted database through the bank's creator (NFR-34).
      *
      * @param questions the whole bank
      * @throws IOException if the file cannot be written
@@ -441,7 +454,7 @@ public final class QuestionBank {
     }
 
     /**
-     * The bank file exists but cannot be used: missing key, changed or damaged file (NFR-27, NFR-34).
+     * The bank's database exists but cannot be used: missing key, changed or damaged database (NFR-27, NFR-34).
      */
     public static final class UnreadableException extends IOException {
 
@@ -470,9 +483,9 @@ public final class QuestionBank {
         public enum Reason {
             /** The key file is missing or damaged, so the bank cannot be decrypted. */
             KEY_MISSING,
-            /** The bank was changed outside the program: the AES-GCM check failed (NFR-34). */
+            /** The bank was changed outside the program: its seal does not match (NFR-34). */
             CHANGED,
-            /** The file is not a question bank or its content is broken. */
+            /** The database is not a question bank or its content is broken. */
             DAMAGED
         }
     }
@@ -496,7 +509,7 @@ public final class QuestionBank {
      * maintenance. All 81 are also in questions_Panther.xlsx. They are data, not code: the
      * file {@code default_questions.csv} next to this class holds them with their Hebrew, Arabic and Russian texts, in
      * the same table as a question file the admin exports ({@link CsvQuestionFile}). After that first run the questions
-     * live only in the encrypted bank file and the admin can change them.
+     * live only in the encrypted database and the admin can change them.
      */
     static final class DefaultQuestions {
 
