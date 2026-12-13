@@ -485,9 +485,10 @@ public final class QuestionBank {
     }
 
     /**
-     * The questions the bank starts with on the very first run (FR-59): 63 questions. 36 of them, 12 per difficulty,
-     * are about Agile, MVC, design patterns, quality assurance and software design; the other 27 are the questions of
-     * questions_Panther.xlsx (5 easy, 10 medium, 12 hard) about architectural patterns. They are data, not code: the
+     * The questions the bank starts with on the very first run (FR-59): 81 questions. 36 of them, 12 per difficulty,
+     * are about Agile, MVC, design patterns, quality assurance and software design; 27 are about architectural patterns
+     * (5 easy, 10 medium, 12 hard); and 18, two of each difficulty per topic, are about requirements, reviews and
+     * maintenance. All 81 are also in questions_Panther.xlsx. They are data, not code: the
      * file {@code default_questions.csv} next to this class holds them with their Hebrew, Arabic and Russian texts, in
      * the same table as a question file the admin exports ({@link CsvQuestionFile}). After that first run the questions
      * live only in the encrypted bank file and the admin can change them.
