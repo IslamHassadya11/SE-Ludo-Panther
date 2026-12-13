@@ -33,13 +33,13 @@ class QuestionFileTest {
     }
 
     /**
-     * The starting questions are read from their data file: 63 valid questions numbered from 1, enough of every
+     * The starting questions are read from their data file: 81 valid questions numbered from 1, enough of every
      * level, each with its Hebrew, Arabic and Russian texts.
      */
     @Test
     void startingQuestionsComeFromTheirDataFile() {
         List<Question> questions = QuestionBank.DefaultQuestions.all();
-        assertEquals(63, questions.size());
+        assertEquals(81, questions.size());
         for (int i = 0; i < questions.size(); i++) {
             Question q = questions.get(i);
             assertEquals(i + 1, q.id());
