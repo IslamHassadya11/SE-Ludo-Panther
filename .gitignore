@@ -18,3 +18,6 @@ old_files/
 /SDP.md
 /*.docx
 /*.pdf
+# The data folder that the game creates next to its JAR, in every iteration folder: history, settings,
+# the question bank and its key, the admin account. It belongs to each computer, never to the repository.
+**/data/
