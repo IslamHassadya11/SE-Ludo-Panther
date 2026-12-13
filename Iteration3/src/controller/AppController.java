@@ -56,7 +56,9 @@ public final class AppController implements WelcomePanel.Listener, MenuPanel.Lis
         /** Edit Profile of the admin. */
         PROFILE,
         /** The settings. */
-        SETTINGS
+        SETTINGS,
+        /** Play Online: create or join a room and wait for the start. */
+        ONLINE
     }
 
     private static AppController uniqueInstance;
@@ -66,6 +68,7 @@ public final class AppController implements WelcomePanel.Listener, MenuPanel.Lis
     private GameController gameController;
     private SetupController setupController;
     private TestModeController testModeController;
+    private OnlineController onlineController;
 
     /** Finished games and the next game ID (FR-56, FR-69). */
     private final GameHistory history = new GameHistory(Settings.dataDirectory());
@@ -87,6 +90,7 @@ public final class AppController implements WelcomePanel.Listener, MenuPanel.Lis
     private AdminLoginPanel adminLogin;
     private AdminHomePanel adminHome;
     private ProfilePanel profile;
+    private OnlinePanel onlinePanel;
 
     /** The screen on display. */
     private Screen currentScreen;
@@ -125,6 +129,8 @@ public final class AppController implements WelcomePanel.Listener, MenuPanel.Lis
         gameController.connect(this, testModeController);
         setupController.connect(this, adminController);
         testModeController.connect(this, adminController, gameController);
+        onlineController = OnlineController.instance();
+        onlineController.connect(this, gameController);
     }
 
     /**
@@ -186,6 +192,8 @@ public final class AppController implements WelcomePanel.Listener, MenuPanel.Lis
         adminLogin = new AdminLoginPanel();
         adminHome = new AdminHomePanel();
         profile = new ProfilePanel();
+        onlinePanel = new OnlinePanel();
+        frame.addScreen(Screen.ONLINE.name(), Widgets.scrollWhenSmall(onlinePanel));
         frame.addScreen(Screen.SETTINGS.name(), Widgets.scrollWhenSmall(settings));
         frame.addScreen(Screen.WELCOME.name(), Widgets.scrollWhenSmall(welcome));
         frame.addScreen(Screen.MENU.name(), menu);
@@ -204,6 +212,7 @@ public final class AppController implements WelcomePanel.Listener, MenuPanel.Lis
         setupController.setScreen(setup);
         gamePanel.setListener(gameController);
         adminController.setScreens(adminLogin, adminHome, profile);
+        onlineController.setScreen(onlinePanel);
         applyAppearance();
         frame.setOnCloseRequested(this::exitRequested);
         frame.setOnSettings(this::settingsChosen);
@@ -456,6 +465,7 @@ public final class AppController implements WelcomePanel.Listener, MenuPanel.Lis
         frame.setVisible(true);
         Theme.Motion.unsubscribeWithin(old);
         old.dispose();
+        gameController.oldScreenClosed();
     }
 
     // ------------------------------------------------------------------ welcome screen
@@ -540,6 +550,16 @@ public final class AppController implements WelcomePanel.Listener, MenuPanel.Lis
     @Override
     public void newGameChosen() {
         openNormalSetup();
+    }
+
+    /**
+     * Play Online on the main menu: the screen where friends on different computers meet in a room. A match at one
+     * computer (New Game) does not need it and works without internet.
+     */
+    @Override
+    public void onlineChosen() {
+        onlineController.open();
+        showScreen(Screen.ONLINE);
     }
 
     /**
@@ -770,6 +790,27 @@ public final class AppController implements WelcomePanel.Listener, MenuPanel.Lis
     }
 
     /**
+     * Starts the online match the host of the room started, and opens the game screen. On this computer it gets the
+     * next game ID of this computer's own history, like every match played here.
+     *
+     * @param play the online side of the match
+     * @return {@code false} if the match could not get its ID because the game history cannot be read; a window
+     *         then explains what to do (NFR-07)
+     */
+    boolean startOnlineMatch(OnlinePlay play) {
+        try {
+            int gameId = history.nextGameId();
+            gameController.startOnline(play, gameId, gamePanel);
+            showScreen(Screen.GAME);
+            return true;
+        } catch (UncheckedIOException ex) {
+            Popups.Message.error(frame, Assets.Texts.get("game.historyUnreadable"),
+                    Assets.Texts.get("game.historyUnreadableFix"));
+            return false;
+        }
+    }
+
+    /**
      * Saves the finished game to the history (FR-56, FR-69), then shows the final ranking and game time (FR-55). If
      * saving fails, the ranking is still shown and a window explains the problem (NFR-07). A match that was quit is not
      * saved; the game-over screen then says that nobody won, or shows only the players who had finished. A test game
@@ -780,6 +821,8 @@ public final class AppController implements WelcomePanel.Listener, MenuPanel.Lis
      */
     void matchFinished(Game game, int gameId) {
         gameController.stop();
+        // An online match is over for its room too; it is saved here like every match played at this computer.
+        onlineController.matchEnded();
         finishedMatch = game;
         if (game.isTestGame()) {
             gameOverPanel.showTestGame();
@@ -811,6 +854,15 @@ public final class AppController implements WelcomePanel.Listener, MenuPanel.Lis
      * rules, and the unfinished match is not saved to the history (FR-56).
      */
     void quitGameRequested() {
+        if (gameController.isRunning() && gameController.isOnline()) {
+            // An online match goes on for the others; only this player leaves, and the computer plays for them.
+            if (Popups.Message.confirm(frame, Assets.Texts.get("online.quitConfirm"))
+                    && gameController.isRunning() && gameController.isOnline()) {
+                onlineController.leaveMatch();
+                showScreen(Screen.MENU);
+            }
+            return;
+        }
         if (gameController.isRunning() && confirmWhilePaused(Assets.Texts.get("game.quitConfirm"))) {
             gameController.quitConfirmed();
         }
@@ -837,8 +889,11 @@ public final class AppController implements WelcomePanel.Listener, MenuPanel.Lis
      * Asks for confirmation while a game is running (FR-03), then closes the program.
      */
     private void exitRequested() {
-        if (!gameController.isRunning() || confirmWhilePaused(Assets.Texts.get("game.exitRunning"))) {
+        String question = Assets.Texts.get(gameController.isOnline() ? "online.exitRunning" : "game.exitRunning");
+        if (!gameController.isRunning() || confirmWhilePaused(question)) {
             gameController.stop();
+            // A room this computer is in is told that this player leaves.
+            onlineController.leaveBeforeExit();
             frame.dispose();
             System.exit(0);
         }

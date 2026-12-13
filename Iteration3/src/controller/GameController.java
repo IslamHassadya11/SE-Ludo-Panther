@@ -27,7 +27,9 @@ import java.util.random.RandomGenerator;
  *     <li>pauses the timer while the Rules, question or surprise window is open (FR-30, FR-42);</li>
  *     <li>opens the game-over screen once the last move has finished animating (FR-55);</li>
  *     <li>plays the theme of the level and makes it more intense as panthers reach home;</li>
- *     <li>shows the admin's test panel next to a test game ({@link TestModeController}, NFR-30).</li>
+ *     <li>shows the admin's test panel next to a test game ({@link TestModeController}, NFR-30);</li>
+ *     <li>in an online match, sends the players' actions to the room instead of to the model, and lets
+ *         {@link OnlinePlay} perform them when the room hands them back, so every computer shows the same game.</li>
  * </ul>
  * The controller listens to the model ({@link Game.Listener}) to know when to start or stop these timers. Windows are
  * opened only after the model call that asked for them has returned, so a window never runs inside a model method.
@@ -77,6 +79,8 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
     private Timer autoMoveTimer;
     /** {@code true} while the admin paused the countdown on the test panel (NFR-30). */
     private boolean testPaused;
+    /** The online side of the match on screen, or {@code null} for a match at one computer. */
+    private OnlinePlay online;
 
     /**
      * Use {@link #instance()}.
@@ -116,11 +120,121 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
      */
     void start(Game game, int gameId, GamePanel panel, boolean timerEnabled) {
         stop();
+        endOnline();
         this.game = game;
         this.gameId = gameId;
         this.panel = panel;
         this.timerEnabled = timerEnabled;
         showMatch();
+    }
+
+    /**
+     * Shows an online match on the game screen. It always uses the turn timer, because a player who does not act
+     * would otherwise keep the players at the other computers waiting.
+     *
+     * @param play   the online side of the match
+     * @param gameId the ID this match will have in the game history of this computer
+     * @param panel  the game screen that shows it
+     */
+    void startOnline(OnlinePlay play, int gameId, GamePanel panel) {
+        stop();
+        endOnline();
+        this.game = play.game();
+        this.gameId = gameId;
+        this.panel = panel;
+        this.timerEnabled = true;
+        this.online = play;
+        showMatch();
+        play.start();
+    }
+
+    /**
+     * Ends the online side of the match on screen (the match is over or was left).
+     */
+    void endOnline() {
+        if (online != null) {
+            online.stop();
+            online = null;
+        }
+    }
+
+    /**
+     * @return {@code true} if the match on screen is an online match
+     */
+    boolean isOnline() {
+        return online != null;
+    }
+
+    /**
+     * @return the game screen of the match on screen
+     */
+    GamePanel panel() {
+        return panel;
+    }
+
+    /**
+     * Shows or hides the red bar that says the connection of the online match is lost.
+     *
+     * @param connected {@code true} if the room server can be reached
+     */
+    void connectionChanged(boolean connected) {
+        if (matchRunning && online != null) {
+            panel.setConnectionLost(!connected);
+        }
+    }
+
+    /**
+     * A player of the online match left, lost the connection or is back: the screen shows who plays now.
+     */
+    void onlineChanged() {
+        if (matchRunning) {
+            showWhoPlays();
+            panel.onlineChanged();
+            restartTimer();
+        }
+    }
+
+    /**
+     * The room of the online match says that the computer starts or stops playing for the player who must act
+     * (TD-15): that player's time ran out, or the player pressed "Play Myself".
+     *
+     * @param player the player
+     * @param plays  {@code true} if the computer plays for that player now
+     */
+    void computerPlays(Player player, boolean plays) {
+        if (!matchRunning || player == null) {
+            return;
+        }
+        if (plays) {
+            computerPlaysFor.add(player);
+            turnTimer.reset();
+            panel.setComputerPlaying(computerActs());
+            updateTimerDisplay();
+            panel.showAutoPlay(player);
+        } else {
+            computerPlaysFor.remove(player);
+            panel.setComputerPlaying(computerActs());
+            panel.showBackInControl(player);
+            restartTimer();
+        }
+    }
+
+    /**
+     * An action of the online match was performed: the idle count starts again (FR-30).
+     */
+    void playerActed() {
+        if (matchRunning) {
+            restartTimer();
+        }
+    }
+
+    /**
+     * The window was rebuilt and the old one is closed: an online match opens again the window its game waits in.
+     */
+    void oldScreenClosed() {
+        if (matchRunning && online != null) {
+            online.screenRebuilt();
+        }
     }
 
     /**
@@ -134,6 +248,10 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
         matchRunning = true;
         panel.setTimerEnabled(timerEnabled);
         panel.bind(game.state(), gameId);
+        if (online != null) {
+            OnlinePlay play = online;
+            panel.setOnline(play.roomCode(), () -> play.isMine(game.playerToAct()), play::waitingText);
+        }
         game.addListener(this);
         turnTimer.reset();
         updateTimerDisplay();
@@ -238,6 +356,10 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
             if (!matchRunning || game.isOver()) {
                 return;
             }
+            if (online != null) {
+                online.rollPressed();
+                return;
+            }
             if (computerActs()) {
                 takeBackControl();
                 return;
@@ -270,6 +392,10 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
     public void pieceClicked(Piece piece) {
         runSafely(() -> {
             if (!matchRunning || panel.isBusy()) {
+                return;
+            }
+            if (online != null) {
+                online.piecePressed(piece);
                 return;
             }
             if (computerActs() && (game.movablePieces().contains(piece) || game.victimChoices().contains(piece))) {
@@ -315,13 +441,16 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
     /**
      * Runs every {@value #TICK_MILLIS} ms. Time only counts while the player really has to act: not during
      * animations, notices, automatic moves, questions, surprises or while the match is paused (the Rules window,
-     * Settings, or the question whether to quit or exit).
+     * Settings, or the question whether to quit or exit). An online match is never paused, because the players at
+     * the other computers go on; when the time is out there, the room is told, and the computer starts to play when
+     * the room hands that back.
      */
     private void tick() {
         long now = System.nanoTime();
         long elapsed = (now - lastTickMillis) / 1_000_000;
         lastTickMillis = now;
-        if (!matchRunning || !timerEnabled || game.isOver() || paused || testPaused || computerActs()) {
+        if (!matchRunning || !timerEnabled || game.isOver() || paused && online == null || testPaused
+                || computerActs()) {
             return;
         }
         if (!playerMustAct()) {
@@ -334,7 +463,11 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
         }
         updateTimerDisplay();
         if (turnTimer.isExpired()) {
-            timeRunOut();
+            if (online != null) {
+                online.timeRanOut();
+            } else {
+                timeRunOut();
+            }
         }
     }
 
@@ -365,10 +498,12 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
 
     /**
      * @return {@code true} if the computer plays for the player who must act now (TD-15). An opponent who must
-     *         answer or choose in another player's turn acts themselves, even while the computer plays that turn.
+     *         answer or choose in another player's turn acts themselves, even while the computer plays that turn. In
+     *         an online match the computer also plays for a player who left or lost the connection.
      */
-    private boolean computerActs() {
-        return computerPlaysFor.contains(game.playerToAct());
+    boolean computerActs() {
+        Player actor = game.playerToAct();
+        return computerPlaysFor.contains(actor) || online != null && online.isAbsent(actor);
     }
 
     /**
@@ -516,6 +651,10 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
      * Plays the only possible move after a short pause, so players can see which panther moves (TD-05).
      */
     private void scheduleAutoMove() {
+        if (online != null) {
+            // In an online match one computer sends the move for all (see OnlinePlay).
+            return;
+        }
         stopTimer(autoMoveTimer);
         autoMoveTimer = new Timer(AUTO_MOVE_DELAY_MILLIS, e -> runSafely(() -> {
             if (waitWhilePaused(e)) {
@@ -539,8 +678,12 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
             if (game.phase() != Game.Phase.AWAITING_ANSWER) {
                 return;
             }
-            int autoChoice = computerActs() ? Question.computerAnswer(question, rng) : -1;
             showWhoPlays();
+            if (online != null) {
+                online.showQuestion(player, question);
+                return;
+            }
+            int autoChoice = computerActs() ? Question.computerAnswer(question, rng) : -1;
             panel.showQuestion(player, question, autoChoice, this);
         });
     }
@@ -556,6 +699,10 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
                 return;
             }
             showWhoPlays();
+            if (online != null) {
+                online.showSurprise(event);
+                return;
+            }
             panel.showSurprise(event, computerActs(), this);
         });
     }
@@ -573,6 +720,11 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
      */
     @Override
     public void questionClosed() {
+        if (online != null || !matchRunning) {
+            // In an online match the room already let the game continue.
+            playerActed();
+            return;
+        }
         restartTimer();
         runSafely(() -> {
             if (matchRunning && game.phase() == Game.Phase.SHOWING_ANSWER) {
@@ -586,6 +738,11 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
      */
     @Override
     public void surpriseClosed() {
+        if (online != null || !matchRunning) {
+            // In an online match the room already applied the event.
+            playerActed();
+            return;
+        }
         restartTimer();
         runSafely(() -> {
             if (matchRunning && game.phase() == Game.Phase.SHOWING_SURPRISE) {
@@ -610,7 +767,8 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
      * answered inside their windows.
      */
     private void scheduleAutoPlay() {
-        if (!computerActs()) {
+        if (online != null || !computerActs()) {
+            // In an online match one computer sends the computer's play for all (see OnlinePlay).
             return;
         }
         panel.runWhenIdle(() -> {
@@ -658,6 +816,12 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
     @Override
     public void noticeClosed() {
         runSafely(() -> {
+            if (online != null) {
+                if (matchRunning) {
+                    online.noticePressed();
+                }
+                return;
+            }
             stopTimer(noticeTimer);
             if (matchRunning && game.phase() == Game.Phase.SHOWING_NOTICE) {
                 game.acknowledgeNotice();
@@ -670,6 +834,10 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
      */
     @Override
     public void noticeRaised(Game.TurnNotice notice) {
+        if (online != null) {
+            // In an online match one computer closes the notice for all (see OnlinePlay).
+            return;
+        }
         panel.runWhenIdle(() -> {
             stopTimer(noticeTimer);
             noticeTimer = new Timer(GamePanel.NOTICE_DISPLAY_MILLIS, e -> runSafely(() -> {
