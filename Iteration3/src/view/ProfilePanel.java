@@ -6,6 +6,7 @@ import javax.swing.*;
 import java.awt.*;
 import java.util.Arrays;
 import java.util.List; // java.util.List, not java.awt.List
+import java.util.Locale;
 
 /**
  * Edit Profile (FR-62), opened from MANAGE on the main menu by the logged-in admin: the admin can change the username,
@@ -44,7 +45,8 @@ public final class ProfilePanel extends Widgets.Background {
     private final Widgets.PasswordField current = new Widgets.PasswordField(20, Assets.Texts.get("profile.current"));
     private final Widgets.PasswordField newPassword = new Widgets.PasswordField(20, Assets.Texts.get("profile.new"));
     private final Widgets.PasswordField repeat = new Widgets.PasswordField(20, Assets.Texts.get("profile.repeat"));
-    private final Widgets.Button showPasswordButton = new Widgets.Button(Assets.Texts.get("login.show"), BLUE, false);
+    private final AbstractButton showPasswordButton = new Keys.Chip(Assets.Texts.get("login.show"),
+            new Color(0x7DD3FC), new Color(0x0284C7));
     private final Widgets.Paragraph message = new Widgets.Paragraph(" ", Theme.Fonts.BASE, Theme.text(), 440);
     private final Widgets.Button save = new Widgets.Button(Assets.Texts.get("profile.save"), PINK, true);
     private final Widgets.Button back = Widgets.PageLayout.backButton();
@@ -63,17 +65,15 @@ public final class ProfilePanel extends Widgets.Background {
         c.insets = new Insets(4, 0, 4, 0);
         card.add(new Widgets.Logo(86), c);
         c.gridy++;
-        card.add(new Widgets.Title(Assets.Texts.get("profile.title"), 32), c);
+        card.add(new Decor.ComicTitle(Assets.Texts.get("profile.title").toUpperCase(Locale.ROOT), 36f), c);
         c.gridy++;
-        card.add(new Widgets.Paragraph(Assets.Texts.get("profile.intro"), Theme.Fonts.BASE, Theme.textMuted(), 440), c);
-
         c.fill = GridBagConstraints.HORIZONTAL;
+        card.add(new Decor.InfoBox(Assets.Texts.get("profile.intro"), PINK), c);
+
         addField(card, c, Assets.Texts.get("profile.usernameCaption"), BLUE, username, 8);
         JPanel currentRow = new JPanel(new BorderLayout(6, 0));
         currentRow.setOpaque(false);
-        currentRow.add(current, BorderLayout.CENTER);
-        showPasswordButton.setFont(Theme.Fonts.BOLD);
-        showPasswordButton.setBorder(BorderFactory.createEmptyBorder(8, 18, 8, 18));
+        currentRow.add(Keys.raised(current, Theme.Brand.LIGHT_PINK), BorderLayout.CENTER);
         showPasswordButton.setFocusable(false);
         showPasswordButton.setToolTipText(Assets.Texts.get("login.showTip"));
         showPasswordButton.addActionListener(e -> setRevealed(!revealed));
@@ -82,7 +82,7 @@ public final class ProfilePanel extends Widgets.Background {
         addField(card, c, Assets.Texts.get("profile.newCaption"), PINK, newPassword, 6);
         addField(card, c, Assets.Texts.get("profile.repeatCaption"), PINK, repeat, 4);
         Widgets.Paragraph rules = new Widgets.Paragraph(Assets.Texts.get("profile.rules", Security.PASSWORD_MIN,
-                Security.USERNAME_MIN, Security.USERNAME_MAX), Theme.Fonts.SMALL, Theme.textMuted(), 440);
+                Security.USERNAME_MIN, Security.USERNAME_MAX), Theme.Fonts.baseFont(13, true), Theme.textMuted(), 440);
         c.gridy++;
         c.insets = new Insets(4, 0, 2, 0);
         card.add(rules, c);
@@ -94,7 +94,6 @@ public final class ProfilePanel extends Widgets.Background {
 
         JPanel buttons = new JPanel(new FlowLayout(FlowLayout.TRAILING, 6, 0));
         buttons.setOpaque(false);
-        save.setIconName("tile_block");
         buttons.add(save);
         c.gridy++;
         card.add(buttons, c);
@@ -180,16 +179,18 @@ public final class ProfilePanel extends Widgets.Background {
     }
 
     /**
-     * Adds a colored caption and its field to the card.
+     * Adds a caption and its field to the card. A text field sits on a raised key in light blue for the username, or
+     * in light pink for the passwords.
      */
     private static void addField(JPanel card, GridBagConstraints c, String caption, Color color, JComponent field,
                                  int gap) {
         c.insets = new Insets(gap, 0, 2, 0);
         c.gridy++;
-        card.add(createLabel(caption, Theme.mix(color, Theme.text(), 0.75), Theme.Fonts.BOLD), c);
+        card.add(Decor.fieldLabel(createLabel(caption, Theme.text(), Theme.Fonts.BOLD)), c);
         c.insets = new Insets(2, 0, 2, 0);
         c.gridy++;
-        card.add(field, c);
+        Color key = color == PINK ? Theme.Brand.LIGHT_PINK : new Color(0x60A5FA);
+        card.add(field instanceof javax.swing.text.JTextComponent ? Keys.raised(field, key) : field, c);
     }
 
     /**

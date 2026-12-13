@@ -876,7 +876,8 @@ public final class GameOverPanel extends Widgets.Background {
         }
 
         /**
-         * Paints the column headings, in the middle of their columns (the player column from the reading side).
+         * Paints the column headings in comic letters, in the middle of their columns (the player column from the
+         * reading side).
          *
          * @param g2    where to paint
          * @param inner the width all columns share
@@ -885,7 +886,7 @@ public final class GameOverPanel extends Widgets.Background {
             double x = 24;
             for (int i = 0; i < COLUMNS.length; i++) {
                 String heading = Assets.Texts.get("over.col." + COLUMNS[i]).toUpperCase(Locale.ROOT);
-                g2.setFont(Theme.Fonts.techFont(11.5f, heading));
+                g2.setFont(Theme.Fonts.comicFont(17f, heading));
                 g2.setColor(Theme.textMuted());
                 FontMetrics hm = g2.getFontMetrics();
                 double colWidth = WIDTHS[i] * inner;

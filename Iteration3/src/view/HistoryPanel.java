@@ -7,7 +7,6 @@ import javax.swing.table.*;
 import java.awt.*;
 import java.time.Duration;
 import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.List; // java.util.List, not java.awt.List
 
@@ -46,7 +45,6 @@ public final class HistoryPanel extends Widgets.Background {
         void historyNewGameRequested();
     }
 
-    private static final DateTimeFormatter DATE_FORMAT = DateTimeFormatter.ofPattern("dd/MM/yyyy; HH:mm:ss");
 
     /** The orders of the Sort-by drop-down: column and direction. */
     private enum Sort {
@@ -84,7 +82,10 @@ public final class HistoryPanel extends Widgets.Background {
     private final List<GameHistory.GameRecord> rows = new ArrayList<>();
     private final JComboBox<Object> levelFilter = new JComboBox<>();
     private final JComboBox<Sort> sortBy = new JComboBox<>(Sort.values());
-    private final JLabel shown = new JLabel(" ");
+    /** A soft blue for the Sort-by drop-down. */
+    private static final Color SORT_BLUE = new Color(0x7EB6F2);
+    /** How many games are shown, and how many of each level. */
+    private final Decor.Counter counter = new Decor.Counter(table);
     private final JLabel summary = new JLabel(" ");
     private final Widgets.Button back = Widgets.PageLayout.backButton();
     private final Widgets.Button importFile = fileButton(Assets.Texts.get("history.import"), "icon_history",
@@ -118,47 +119,110 @@ public final class HistoryPanel extends Widgets.Background {
         importFile.setToolTipText(Assets.Texts.get("history.importTip"));
         exportFile.setToolTipText(Assets.Texts.get("history.exportTip"));
         importFile.setVisible(false);
-        heading.add(Widgets.PageLayout.header(Assets.Texts.get("history.title"), Assets.Texts.get("history.subtitle"),
-                importFile, exportFile), BorderLayout.CENTER);
-        north.add(heading, BorderLayout.NORTH);
 
-        JPanel tools = new JPanel(new FlowLayout(FlowLayout.LEADING, 10, 0));
-        tools.setOpaque(false);
-        tools.add(Widgets.PageLayout.createCaption(Assets.Texts.get("history.filter")));
-        levelFilter.addItem(Assets.Texts.get("history.allLevels"));
-        for (Game.Level level : Game.Level.values()) {
-            levelFilter.addItem(level);
-        }
-        levelFilter.setRenderer(new DefaultListCellRenderer() {
-            @Override
-            public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean selected,
-                                                          boolean focus) {
-                Object text = value instanceof Game.Level level ? Assets.Texts.level(level) : value;
-                return super.getListCellRendererComponent(list, text, index, selected, focus);
-            }
-        });
-        Widgets.PageLayout.styleComboBox(levelFilter);
-        levelFilter.addActionListener(e -> applyFilter());
-        tools.add(levelFilter);
-        tools.add(Box.createHorizontalStrut(24));
-        tools.add(Widgets.PageLayout.createCaption(Assets.Texts.get("history.sort")));
-        Widgets.PageLayout.styleComboBox(sortBy);
-        sortBy.addActionListener(e -> applySort((Sort) sortBy.getSelectedItem()));
-        tools.add(sortBy);
-        tools.add(Box.createHorizontalStrut(30));
-        shown.setFont(Theme.Fonts.baseFont(18, false));
-        shown.setForeground(Theme.textMuted());
-        tools.add(shown);
-        north.add(tools, BorderLayout.SOUTH);
+        // The title and, under a stripe line, the filter, the sorting and the count, in one card as in Question
+        // Management.
+        JPanel card = new AdminHomePanel.PageCard();
+        card.add(buildTitleRow(), BorderLayout.NORTH);
+        card.add(buildTools(), BorderLayout.CENTER);
+        // Room for the Settings gear that floats in the corner.
+        JPanel room = new JPanel(new BorderLayout());
+        room.setOpaque(false);
+        room.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, Widgets.CORNER_ROOM));
+        room.add(card);
+        heading.add(room, BorderLayout.CENTER);
+        north.add(heading, BorderLayout.NORTH);
         add(north, BorderLayout.NORTH);
 
         styleTable();
-        add(new TableArea(Widgets.PageLayout.scrollPane(table), emptyCard), BorderLayout.CENTER);
+        // The table on a card of the game with the stripe along its top.
+        JPanel frame = new Keys.StripedCard(new BorderLayout(), true, false, new Insets(4, 4, 4, 4));
+        frame.add(new TableArea(Widgets.PageLayout.scrollPane(table), emptyCard));
+        add(frame, BorderLayout.CENTER);
 
         summary.setFont(Theme.Fonts.SMALL);
         summary.setForeground(Theme.textMuted());
         add(summary, BorderLayout.SOUTH);
         Assets.Texts.applyOrientation(this);
+    }
+
+    /**
+     * The title row: the history icon, the title in white comic letters with a pink and blue shadow, the line under
+     * it, and Import and Export at the other end.
+     */
+    private JPanel buildTitleRow() {
+        JPanel row = new JPanel(new BorderLayout(14, 0));
+        row.setOpaque(false);
+        row.setBorder(BorderFactory.createEmptyBorder(6, 8, 16, 8));
+        row.add(new JLabel(Theme.iconOf("icon_history", 60)), BorderLayout.LINE_START);
+        JPanel texts = new JPanel();
+        texts.setOpaque(false);
+        texts.setLayout(new BoxLayout(texts, BoxLayout.Y_AXIS));
+        float start = Assets.Texts.language().isRightToLeft() ? Component.RIGHT_ALIGNMENT : Component.LEFT_ALIGNMENT;
+        JComponent title = new Decor.ComicTitle(Assets.Texts.get("history.title").toUpperCase(Locale.ROOT), 36f);
+        title.setAlignmentX(start);
+        JLabel line = new JLabel(Assets.Texts.get("history.subtitle"));
+        line.setFont(Theme.Fonts.baseFont(16, true));
+        line.setForeground(Theme.text());
+        line.setBorder(BorderFactory.createEmptyBorder(8, 6, 0, 0));
+        line.setAlignmentX(start);
+        texts.add(title);
+        texts.add(line);
+        row.add(texts, BorderLayout.CENTER);
+        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.TRAILING, 8, 6));
+        buttons.setOpaque(false);
+        buttons.add(importFile);
+        buttons.add(exportFile);
+        JPanel buttonsBox = new JPanel(new GridBagLayout());
+        buttonsBox.setOpaque(false);
+        buttonsBox.add(buttons);
+        row.add(buttonsBox, BorderLayout.LINE_END);
+        return row;
+    }
+
+    /**
+     * The tools under the title: a key for all levels and one for each level (FR-58), the Sort-by drop-down, and how
+     * many games are shown.
+     */
+    private JPanel buildTools() {
+        JPanel tools = new JPanel(new FlowLayout(FlowLayout.LEADING, 10, 0));
+        tools.setOpaque(false);
+        tools.setBorder(BorderFactory.createEmptyBorder(26, 8, 4, 8));
+        tools.add(Widgets.PageLayout.createCaption(Assets.Texts.get("history.filter")));
+        levelFilter.addItem(Assets.Texts.get("history.allLevels"));
+        for (Game.Level level : Game.Level.values()) {
+            levelFilter.addItem(level);
+        }
+        // The levels are keys; the hidden drop-down behind them keeps the choice.
+        ButtonGroup group = new ButtonGroup();
+        List<Keys.Chip> keys = new ArrayList<>();
+        for (int i = 0; i < levelFilter.getItemCount(); i++) {
+            Object item = levelFilter.getItemAt(i);
+            Keys.Chip key = item instanceof Game.Level level
+                    ? new Keys.Chip(Assets.Texts.level(level), Theme.levelKey(level), Theme.levelKeySide(level))
+                    : new Keys.Chip(String.valueOf(item), new Color(0xB98BFF), new Color(0x7C3AED));
+            int index = i;
+            key.addActionListener(e -> levelFilter.setSelectedIndex(index));
+            group.add(key);
+            keys.add(key);
+            tools.add(key);
+        }
+        keys.get(0).setSelected(true);
+        levelFilter.addActionListener(e -> {
+            keys.get(Math.max(0, levelFilter.getSelectedIndex())).setSelected(true);
+            applyFilter();
+        });
+        tools.add(Box.createHorizontalStrut(24));
+        tools.add(Widgets.PageLayout.createCaption(Assets.Texts.get("history.sort")));
+        AdminHomePanel.styleFilter(sortBy, SORT_BLUE);
+        sortBy.addActionListener(e -> applySort((Sort) sortBy.getSelectedItem()));
+        tools.add(AdminHomePanel.raised(sortBy, SORT_BLUE));
+        if (sortBy.getAccessibleContext().getAccessibleChild(0) instanceof javax.swing.plaf.basic.BasicComboPopup popup) {
+            popup.setBorder(BorderFactory.createLineBorder(Theme.Comic.inkColor(), 2));
+        }
+        tools.add(Box.createHorizontalStrut(30));
+        tools.add(counter);
+        return tools;
     }
 
     /**
@@ -203,7 +267,7 @@ public final class HistoryPanel extends Widgets.Background {
         rows.clear();
         model.setRowCount(0);
         emptyCard.setVisible(false);
-        shown.setText(" ");
+        counter.repaint();
         summary.setForeground(Theme.error());
         summary.setText(Assets.Texts.get("game.historyUnreadable") + " " + Assets.Texts.get("game.historyUnreadableFix"));
     }
@@ -332,24 +396,18 @@ public final class HistoryPanel extends Widgets.Background {
         sorter.setSortsOnUpdates(true);
         Widgets.PageLayout.styleTable(table);
         table.getTableHeader().setToolTipText(Assets.Texts.get("admin.sortHint"));
-        DefaultTableCellRenderer cells = new DefaultTableCellRenderer() {
-            @Override
-            protected void setValue(Object value) {
-                if (value instanceof LocalDateTime when) {
-                    super.setValue(DATE_FORMAT.format(when));
-                } else if (value instanceof Duration duration) {
-                    super.setValue(Assets.Texts.formatDuration(duration));
-                } else if (value instanceof Game.Level level) {
-                    super.setValue(Assets.Texts.level(level).toLowerCase(Locale.ROOT));
-                } else {
-                    super.setValue(value);
-                }
-            }
-        };
-        cells.setBorder(BorderFactory.createEmptyBorder(0, 6, 0, 6));
+        // Light striped rows: the game number in comic letters, the level on a pill, a medal before each name.
+        Decor.HistoryCell cells = new Decor.HistoryCell();
         for (int i = 0; i < model.getColumnCount(); i++) {
             table.getColumnModel().getColumn(i).setCellRenderer(cells);
         }
+        table.getTableHeader().setDefaultRenderer(
+                new AdminHomePanel.HeaderCell(table.getTableHeader().getDefaultRenderer()));
+        table.setShowGrid(false);
+        table.setIntercellSpacing(new Dimension(0, 0));
+        table.setRowHeight(44);
+        table.setFillsViewportHeight(true);
+        table.setBackground(Decor.face());
         int[] widths = {90, 110, 200, 140, 140, 140, 140, 110};
         for (int i = 0; i < widths.length; i++) {
             table.getColumnModel().getColumn(i).setPreferredWidth(widths[i]);
@@ -366,7 +424,7 @@ public final class HistoryPanel extends Widgets.Background {
     }
 
     /**
-     * Shows only the games of the chosen level (FR-58) and says how many are shown.
+     * Shows only the games of the chosen level (FR-58); the counter shows how many are left.
      */
     private void applyFilter() {
         Object level = levelFilter.getSelectedItem();
@@ -376,6 +434,6 @@ public final class HistoryPanel extends Widgets.Background {
                 return !(level instanceof Game.Level l) || rows.get(entry.getIdentifier()).level() == l;
             }
         });
-        shown.setText(Assets.Texts.get("history.shown", table.getRowCount(), rows.size()));
+        counter.repaint();
     }
 }
