@@ -82,23 +82,6 @@ public final class MenuPanel extends Widgets.Background {
     private final Widgets.Button questions = new Widgets.Button(Assets.Texts.get("menu.questions"), Theme.neonCyan(), false);
     private final Widgets.Button profile = new Widgets.Button(Assets.Texts.get("menu.profile"), Theme.neonCyan(), false);
     private final Widgets.Button testGame = new Widgets.Button(Assets.Texts.get("menu.testGame"), Theme.error(), false);
-    /** A black line that sets Exit apart from the other buttons. */
-    private final JComponent exitLine = new JComponent() {
-        @Override
-        public Dimension getPreferredSize() {
-            return new Dimension(10, 4);
-        }
-
-        @Override
-        protected void paintComponent(Graphics g) {
-            Graphics2D g2 = (Graphics2D) g.create();
-            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            g2.setColor(Theme.Comic.inkColor());
-            g2.setStroke(new BasicStroke(2.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-            g2.drawLine(4, 2, getWidth() - 4, 2);
-            g2.dispose();
-        }
-    };
     private final Widgets.Button exit = new Widgets.Button(Assets.Texts.get("common.exit"), Theme.error(), false);
     private final Widgets.PillLabel userPill = new Widgets.PillLabel(Assets.Texts.get("menu.guest"), Theme.neonCyan());
     private final Widgets.Button leave = new Widgets.Button(Assets.Texts.get("common.back"), Theme.neonCyan(), false);
@@ -106,8 +89,8 @@ public final class MenuPanel extends Widgets.Background {
     private final NewsSlideshow news = new NewsSlideshow();
     /** The logo, title and subtitle above the menu; they become smaller in a low window. */
     private final Widgets.Logo logo = new Widgets.Logo(LOGO_SIZE);
-    private final Widgets.Title title = new Widgets.Title(Assets.Texts.get("app.title"), TITLE_SIZE);
-    private final JLabel subtitle = mutedLabel(Assets.Texts.get("app.subtitle"));
+    private final Decor.ComicTitle title = new Decor.ComicTitle(Assets.Texts.get("app.title"), TITLE_SIZE);
+    private final JPanel subtitle = buildSubtitle();
     /**
      * The column with the logo, the title and the menu card. It never asks for less than its full width: in a low
      * window it is made smaller by {@link #fitToWindow()}, not squeezed.
@@ -129,7 +112,7 @@ public final class MenuPanel extends Widgets.Background {
     /** Size of the logo in a window high enough for everything. */
     private static final int LOGO_SIZE = 128;
     /** Size of the title in a window high enough for everything. */
-    private static final float TITLE_SIZE = 44;
+    private static final float TITLE_SIZE = 46;
     /** Height of New Game, and of the other menu buttons, in a window high enough for everything. */
     private static final int MAIN_BUTTON = 58;
     private static final int BUTTON = 48;
@@ -200,6 +183,29 @@ public final class MenuPanel extends Widgets.Background {
                 fitToWindow();
             }
         });
+    }
+
+    /**
+     * The subtitle under the title: its first part ("Race your panthers home") on a pink and blue ribbon, and the rest
+     * in a small line under it.
+     */
+    private static JPanel buildSubtitle() {
+        JPanel box = new JPanel();
+        box.setOpaque(false);
+        box.setLayout(new BoxLayout(box, BoxLayout.Y_AXIS));
+        String[] parts = Assets.Texts.get("app.subtitle").split(" - ", 2);
+        Decor.Ribbon ribbon = new Decor.Ribbon(parts[0].toUpperCase(Locale.ROOT) + "!", 19f);
+        box.add(ribbon);
+        if (parts.length > 1) {
+            JLabel more = new JLabel(Character.toUpperCase(parts[1].charAt(0)) + parts[1].substring(1));
+            more.setFont(Theme.Fonts.baseFont(14, true));
+            more.setForeground(Theme.textMuted());
+            more.setAlignmentX(Component.CENTER_ALIGNMENT);
+            more.setBorder(BorderFactory.createEmptyBorder(6, 0, 0, 0));
+            box.add(more);
+        }
+        box.setAlignmentX(Component.CENTER_ALIGNMENT);
+        return box;
     }
 
     /**
@@ -349,7 +355,11 @@ public final class MenuPanel extends Widgets.Background {
         // Exit stands on its own under a black line.
         c.gridy++;
         c.insets = new Insets(14, 0, 4, 0);
-        card.add(exitLine, c);
+        // A short stripe line sets Exit apart from the other buttons.
+        JPanel line = new JPanel(new FlowLayout(FlowLayout.CENTER, 0, 0));
+        line.setOpaque(false);
+        line.add(new Keys.Underline(220));
+        card.add(line, c);
         c.gridy++;
         c.insets = new Insets(8, 0, 0, 0);
         setButtonHeight(exit, 48);
