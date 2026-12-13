@@ -6,7 +6,7 @@ import java.util.List;
 
 /**
  * Factory Method pattern (NFR-21), the Product: one file of questions, whatever its format. The question bank keeps its
- * questions in an encrypted file ({@link EncryptedQuestionFile}); the admin imports and exports questions as a CSV file
+ * questions in an encrypted database ({@link DatabaseQuestionFile}); the admin imports and exports questions as a CSV file
  * that Excel can open ({@link CsvQuestionFile}) or as an Excel workbook ({@link ExcelQuestionFile}). Code that reads or writes questions works only with this interface;
  * which kind of file it gets is decided by a {@link QuestionFileCreator}.
  */

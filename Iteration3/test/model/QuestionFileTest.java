@@ -212,6 +212,67 @@ class QuestionFileTest {
     }
 
     /**
+     * The question database keeps every question with its translations and the explanations of the wrong answers.
+     */
+    @Test
+    void databaseKeepsEveryQuestion() throws IOException {
+        Path key = dir.resolve("questions.key");
+        Path db = dir.resolve("questions-db");
+        List<Question> all = QuestionBank.DefaultQuestions.all();
+        new QuestionFileCreator.Database(key).save(db, all);
+        assertEquals(all, new QuestionFileCreator.Database(key).load(db).questions());
+        List<Question> fewer = all.subList(0, 40);
+        new QuestionFileCreator.Database(key).save(db, fewer);
+        assertEquals(fewer, new QuestionFileCreator.Database(key).load(db).questions(), "a save replaces every row");
+    }
+
+    /**
+     * The question database detects a question changed outside the game, a wrong key and a missing key.
+     */
+    @Test
+    void databaseDetectsChangesAndAWrongOrMissingKey() throws IOException, java.sql.SQLException {
+        Path key = dir.resolve("questions.key");
+        Path db = dir.resolve("questions-db");
+        new QuestionFileCreator.Database(key).save(db, QuestionBank.DefaultQuestions.all());
+        Path otherKey = dir.resolve("other.key");
+        FileProtection.createKey(otherKey, new java.security.SecureRandom());
+        QuestionBank.UnreadableException wrong = assertThrows(QuestionBank.UnreadableException.class,
+                () -> new QuestionFileCreator.Database(otherKey).load(db));
+        assertEquals(QuestionBank.UnreadableException.Reason.KEY_MISSING, wrong.reason());
+        Files.delete(key);
+        QuestionBank.UnreadableException missing = assertThrows(QuestionBank.UnreadableException.class,
+                () -> new QuestionFileCreator.Database(key).load(db));
+        assertEquals(QuestionBank.UnreadableException.Reason.KEY_MISSING, missing.reason());
+    }
+
+    /**
+     * A question changed in the database with another tool is detected by the seal.
+     */
+    @Test
+    void databaseDetectsAQuestionChangedOutsideTheGame() throws Exception {
+        Path key = dir.resolve("questions.key");
+        Path db = dir.resolve("questions-db");
+        new QuestionFileCreator.Database(key).save(db, QuestionBank.DefaultQuestions.all());
+        java.lang.reflect.Method password = DatabaseQuestionFile.class.getDeclaredMethod("bootPassword",
+                javax.crypto.SecretKey.class);
+        password.setAccessible(true);
+        String boot = (String) password.invoke(null, FileProtection.readKey(key).orElseThrow());
+        String url = "jdbc:derby:" + db.toAbsolutePath();
+        try (java.sql.Connection c = java.sql.DriverManager.getConnection(url + ";bootPassword=" + boot);
+             java.sql.Statement s = c.createStatement()) {
+            s.executeUpdate("UPDATE QUESTIONS SET CORRECT = 1 WHERE ID = 2");
+        }
+        try {
+            java.sql.DriverManager.getConnection(url + ";shutdown=true");
+        } catch (java.sql.SQLException closed) {
+            // Derby answers a shutdown with an exception.
+        }
+        QuestionBank.UnreadableException changed = assertThrows(QuestionBank.UnreadableException.class,
+                () -> new QuestionFileCreator.Database(key).load(db));
+        assertEquals(QuestionBank.UnreadableException.Reason.CHANGED, changed.reason());
+    }
+
+    /**
      * Levels and topics are read in any letter case, with spaces or underscores.
      */
     @Test
