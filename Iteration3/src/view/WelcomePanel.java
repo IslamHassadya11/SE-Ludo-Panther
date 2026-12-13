@@ -9,10 +9,11 @@ import java.awt.event.MouseEvent;
 import java.awt.geom.RoundRectangle2D;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
- * First screen (TD-09): the Panther Ludo logo, "Who's playing today?", two big bubble cards — "I'm a Guest" and
- * "I'm the Admin" — and a red Exit card under them. The guest card goes straight to the main menu; the admin card opens
+ * First screen (TD-09): the Panther Ludo logo, "Who's playing today?" in comic letters over a pink and blue ribbon,
+ * two big bubble cards — "I'm a Guest" and "I'm the Admin" — and a smaller red Exit card in the middle under them. The guest card goes straight to the main menu; the admin card opens
  * the admin login. The Settings gear of the window is there too, so the appearance and language can be changed before
  * logging in. Guests never see admin features.
  */
@@ -60,35 +61,52 @@ public final class WelcomePanel extends Widgets.Background {
         column.setOpaque(false);
         column.setLayout(new BoxLayout(column, BoxLayout.Y_AXIS));
 
-        Widgets.Title title = new Widgets.Title(Assets.Texts.get("welcome.who"), 46);
-        JLabel subtitle = new JLabel(Assets.Texts.get("welcome.pick"));
-        subtitle.setFont(Theme.Fonts.baseFont(18, false));
-        subtitle.setForeground(Theme.textMuted());
+        guest.setGradient(new Color(0x2563EB), new Color(0x38BDF8));
+        admin.setGradient(new Color(0xE83E8C), new Color(0xFF8FC8));
+        exit.setGradient(Theme.Brand.RED, new Color(0xFF7AA8));
+        JComponent title = new Decor.ComicTitle(Assets.Texts.get("welcome.who"), 50f);
+        // The line under the title on a pink and blue ribbon, without its full stop.
+        JComponent ribbon = new Decor.Ribbon(Assets.Texts.get("welcome.pick").replace(".", "")
+                .toUpperCase(Locale.ROOT), 18f);
 
-        JPanel cards = new JPanel(new GridLayout(1, 2, 40, 0));
-        cards.setOpaque(false);
-        cards.add(new EntryCard(Theme.neonCyan(), null, Assets.Texts.get("welcome.guestTitle"),
-                Assets.Texts.get("welcome.guestText"), guest, onGuest));
-        cards.add(new EntryCard(Theme.Brand.PINK, "feature_quiz_master", Assets.Texts.get("welcome.adminTitle"),
-                Assets.Texts.get("welcome.adminText"), admin, onAdmin));
+        EntryCard guestCard = new EntryCard(new Color(0x3B82F6), new PantherGroup(96),
+                Assets.Texts.get("welcome.guestTitle"), new Color(0x2563EB), new Color(0x38BDF8),
+                Assets.Texts.get("welcome.guestText"), guest, 230, onGuest);
+        EntryCard adminCard = new EntryCard(Theme.Brand.PINK, new JLabel(Theme.iconOf("feature_quiz_master", 100)),
+                Assets.Texts.get("welcome.adminTitle"), new Color(0xE83E8C), new Color(0xFF8FC8),
+                Assets.Texts.get("welcome.adminText"), admin, 230, onAdmin);
+        EntryCard exitCard = new EntryCard(Theme.error(), new ExitSign(58), Assets.Texts.get("welcome.exitTitle"),
+                Theme.Brand.RED, new Color(0xFF7AA8), Assets.Texts.get("welcome.exitText"), exit, 200, onExit);
         guest.addActionListener(e -> runAction(onGuest));
         admin.addActionListener(e -> runAction(onAdmin));
-        exit.setGradient(Theme.Brand.RED, new Color(0xFF7AA8));
-        EntryCard exitCard = new EntryCard(Theme.error(), "", Assets.Texts.get("welcome.exitTitle"),
-                Assets.Texts.get("welcome.exitText"), exit, onExit);
-        exitCard.minWidth = 600;
-        exitCard.setMaximumSize(new Dimension(600, 400));
         exit.addActionListener(e -> runAction(onExit));
-        for (JComponent component : new JComponent[]{logo, title, subtitle, cards, exitCard}) {
-            component.setAlignmentX(Component.CENTER_ALIGNMENT);
+
+        // The two choices side by side, and the smaller Exit card in the middle under them.
+        JPanel cards = new JPanel(new GridBagLayout());
+        cards.setOpaque(false);
+        JPanel two = new JPanel(new GridLayout(1, 2, 34, 0));
+        two.setOpaque(false);
+        two.add(guestCard);
+        two.add(adminCard);
+        GridBagConstraints c = new GridBagConstraints();
+        c.gridx = 0;
+        c.fill = GridBagConstraints.HORIZONTAL;
+        cards.add(two, c);
+        c.gridy = 1;
+        c.insets = new Insets(20, 0, 0, 0);
+        c.fill = GridBagConstraints.NONE;
+        cards.add(exitCard, c);
+
+        for (JComponent part : new JComponent[]{logo, title, ribbon, cards}) {
+            part.setAlignmentX(Component.CENTER_ALIGNMENT);
         }
+        cards.setMaximumSize(cards.getPreferredSize());
         column.add(logo);
         column.add(title);
-        column.add(subtitle);
-        column.add(Box.createVerticalStrut(18));
+        column.add(Box.createVerticalStrut(4));
+        column.add(ribbon);
+        column.add(Box.createVerticalStrut(26));
         column.add(cards);
-        column.add(Box.createVerticalStrut(14));
-        column.add(exitCard);
         center.add(column);
         add(center, BorderLayout.CENTER);
         Assets.Texts.applyOrientation(this);
@@ -150,69 +168,65 @@ public final class WelcomePanel extends Widgets.Background {
     }
 
     /**
-     * One choice: a big white bubble card with a colored hard shadow, the icon, a comic title, what it allows and
-     * the button. The whole card can be clicked; it lifts a little under the mouse.
+     * One choice: a white bubble card with an ink frame and a hard shadow in its color. The picture is at the start;
+     * the comic title, what the choice allows and the button are in the middle. The whole card can be clicked; it
+     * lifts a little under the mouse.
      */
     private static final class EntryCard extends JPanel {
 
-        /** The card is at least this wide; its height follows its texts, so nothing is cut in any language. */
-        private int minWidth = 460;
-
-        @Override
-        public Dimension getPreferredSize() {
-            Dimension size = super.getPreferredSize();
-            return new Dimension(Math.max(minWidth, size.width), size.height);
-        }
-
-
-        private final Color accent;
+        private final Color shadow;
         private double hover;
         private double hoverTarget;
         private final Timer animation = new Timer(16, e -> step());
 
         /**
-         * @param accent    color of the shadow and the title
-         * @param icon      icon name; {@code null} for the three player panthers, empty for the exit sign
+         * @param shadow    color of the hard shadow
+         * @param picture   the picture at the start of the card
          * @param title     comic title
+         * @param from      first color of the title
+         * @param to        second color of the title
          * @param text      what the choice does
          * @param button    the card's button
+         * @param textWidth width of the text in pixels; a narrow card gets a smaller title and picture room
          * @param listeners told when the card is clicked
          */
-        EntryCard(Color accent, String icon, String title, String text, Widgets.Button button,
-                  List<ActionListener> listeners) {
-            super(new BorderLayout(20, 0));
-            this.accent = accent;
+        EntryCard(Color shadow, JComponent picture, String title, Color from, Color to, String text,
+                  Widgets.Button button, int textWidth, List<ActionListener> listeners) {
+            super(new BorderLayout(26, 0));
+            this.shadow = shadow;
             setOpaque(false);
-            setBorder(BorderFactory.createEmptyBorder(26, 30, 32, 34));
             setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-            // The guest card shows three player panthers (sharp at any screen scale); the admin card its icon.
-            add(icon == null ? new PantherGroup(112) : icon.isEmpty() ? new ExitSign(86)
-                    : new JLabel(Theme.iconOf(icon, 112)), BorderLayout.LINE_START);
+            setBorder(BorderFactory.createEmptyBorder(26, 36, 40, 48));
+            boolean narrow = textWidth < 210;
+            button.setFont(Theme.Fonts.baseFont(17, true));
+            button.setBorder(BorderFactory.createEmptyBorder(9, 36, 9, 36));
+            JComponent heading = new Decor.GradientText(title, narrow ? 30f : 40f, from, to);
+            JLabel body = new JLabel("<html><div style='text-align:center;width:" + textWidth + "px'>" + text
+                    + "</div></html>");
+            body.setFont(Theme.Fonts.baseFont(16, false));
+            body.setForeground(Theme.text());
+            body.setHorizontalAlignment(SwingConstants.CENTER);
+            // The picture keeps a fixed room, so it never reaches past the card in any language.
+            JPanel pictureBox = new JPanel(new GridBagLayout());
+            pictureBox.setOpaque(false);
+            pictureBox.add(picture);
+            pictureBox.setPreferredSize(new Dimension(narrow ? 84 : 132, 110));
             JPanel texts = new JPanel();
             texts.setOpaque(false);
             texts.setLayout(new BoxLayout(texts, BoxLayout.Y_AXIS));
-            JLabel heading = new JLabel(title);
-            heading.setFont(Theme.Fonts.comicFont(44f, title));
-            // The comic letters lean to the right; the extra room keeps the last letter from being cut off.
-            heading.setBorder(BorderFactory.createEmptyBorder(0, 2, 0, 12));
-            heading.setForeground(Theme.Comic.candyColor(accent));
-            // The wide Exit card keeps its line in one piece.
-            Widgets.Paragraph body = new Widgets.Paragraph(text, Theme.Fonts.baseFont(17, false), Theme.text(),
-                    icon != null && icon.isEmpty() ? 380 : 220);
-            button.setFont(Theme.Fonts.baseFont(17, true));
-            button.setBorder(BorderFactory.createEmptyBorder(8, 26, 8, 26));
-            // The texts start at the reading side: the left, or the right in Hebrew and Arabic.
-            float start = Assets.Texts.language().isRightToLeft() ? Component.RIGHT_ALIGNMENT : Component.LEFT_ALIGNMENT;
-            for (JComponent c : new JComponent[]{heading, body, button}) {
-                c.setAlignmentX(start);
+            for (JComponent part : new JComponent[]{heading, body, button}) {
+                part.setAlignmentX(Component.CENTER_ALIGNMENT);
             }
             texts.add(heading);
-            texts.add(Box.createVerticalStrut(4));
+            texts.add(Box.createVerticalStrut(10));
             texts.add(body);
-            texts.add(Box.createVerticalStrut(12));
+            texts.add(Box.createVerticalStrut(20));
             texts.add(button);
-            add(texts, BorderLayout.CENTER);
-            minWidth = 460;
+            add(pictureBox, BorderLayout.LINE_START);
+            JPanel middle = new JPanel(new GridBagLayout());
+            middle.setOpaque(false);
+            middle.add(texts);
+            add(middle, BorderLayout.CENTER);
             addMouseListener(new MouseAdapter() {
                 @Override
                 public void mouseEntered(MouseEvent e) {
@@ -252,12 +266,14 @@ public final class WelcomePanel extends Widgets.Background {
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             double lift = 4 * hover;
             RoundRectangle2D card = new RoundRectangle2D.Double(4, 4 - lift, getWidth() - 16, getHeight() - 18, 34, 34);
-            g2.setColor(Theme.Comic.candyColor(accent));
-            g2.fill(new RoundRectangle2D.Double(card.getX() + 8, card.getY() + 10 + lift, card.getWidth(),
-                    card.getHeight(), 34, 34));
-            g2.setColor(Theme.mode() == Theme.Mode.LIGHT ? Color.WHITE : Theme.surface());
-            g2.fill(card);
+            RoundRectangle2D under = new RoundRectangle2D.Double(12, 14, card.getWidth(), card.getHeight(), 34, 34);
+            g2.setColor(Theme.Comic.candyColor(shadow));
+            g2.fill(under);
             g2.setColor(Theme.Comic.inkColor());
+            g2.setStroke(new BasicStroke(3f));
+            g2.draw(under);
+            g2.setColor(Decor.face());
+            g2.fill(card);
             g2.setStroke(new BasicStroke(4f));
             g2.draw(card);
             g2.dispose();
