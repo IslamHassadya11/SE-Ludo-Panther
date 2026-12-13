@@ -178,7 +178,8 @@ public final class AwardsPage extends JDialog {
                 g2.setFont(getFont());
                 FontMetrics fm = g2.getFontMetrics();
                 String label = getText();
-                g2.drawString(label, (w - fm.stringWidth(label)) / 2, (h - fm.getHeight()) / 2 + fm.getAscent());
+                Theme.Comic.outlinedText(g2, label, getFont(), w / 2.0, (h - fm.getHeight()) / 2.0 + fm.getAscent(), Color.WHITE, 4f);
+                g2.setColor(INK);
                 if (isFocusOwner()) {
                     g2.setStroke(new BasicStroke(2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 1f,
                             new float[]{4f, 4f}, 0f));

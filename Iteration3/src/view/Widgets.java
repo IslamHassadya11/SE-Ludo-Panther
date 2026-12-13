@@ -1695,6 +1695,7 @@ public final class Widgets {
             setForeground(Theme.text());
             setOpaque(false);
             setBorder(BorderFactory.createEmptyBorder(6, 14, 6, 14));
+            setHorizontalAlignment(SwingConstants.CENTER);
         }
 
         @Override
@@ -1775,7 +1776,8 @@ public final class Widgets {
     }
 
     /**
-     * Round icon button with the classic settings gear. The gear turns and glows while hovered.
+     * Round button with the settings gear: a white key raised on a purple side, with a purple to pink gear. It glows
+     * while hovered.
      */
     public static final class GearButton extends JButton {
 
@@ -1831,12 +1833,55 @@ public final class Widgets {
             double s = Math.min(getWidth(), getHeight()) - 6;
             double cx = getWidth() / 2.0;
             double cy = getHeight() / 2.0;
-            Ellipse2D disc = new Ellipse2D.Double(cx - s / 2, cy - s / 2, s, s);
-            g2.setColor(Theme.alpha(Theme.surface(), 0.9));
-            g2.fill(disc);
-            Theme.Glow.paintGlowStroke(g2, disc, Theme.neonCyan(), 1.4f, 0.35 + 0.65 * hover);
-            Theme.Glow.paintHalo(g2, cx, cy, s * 0.5, Theme.neonCyan(), 0.25 + 0.5 * hover);
-            Theme.drawIcon(g2, "icon_settings", cx, cy, s * 0.72);
+            Color ink = Theme.Comic.inkColor();
+            double d = s - 6;
+            double x = cx - d / 2 - 1.5;
+            double y = cy - d / 2 - 2;
+            // A white key raised on a purple side, with an ink outline; it glows a little while hovered.
+            if (hover > 0) {
+                Theme.Glow.paintHalo(g2, cx, cy, s * 0.55, Theme.Brand.PINK, 0.45 * hover);
+            }
+            Ellipse2D face = new Ellipse2D.Double(x, y, d, d);
+            Ellipse2D side = new Ellipse2D.Double(x, y + 4.5, d, d);
+            g2.setColor(new Color(0x6D28D9));
+            g2.fill(side);
+            g2.setColor(ink);
+            g2.setStroke(new BasicStroke(2.4f));
+            g2.draw(side);
+            g2.setColor(Color.WHITE);
+            g2.fill(face);
+            g2.setStroke(new BasicStroke(2.6f));
+            g2.draw(face);
+            // The gear: eight teeth around a hole, filled from purple to pink.
+            double gx = x + d / 2;
+            double gy = y + d / 2;
+            double outer = d * 0.31;
+            double inner = outer * 0.72;
+            int teeth = 8;
+            java.awt.geom.Path2D gear = new java.awt.geom.Path2D.Double(java.awt.geom.Path2D.WIND_EVEN_ODD);
+            double step = 2 * Math.PI / teeth;
+            for (int i = 0; i < teeth; i++) {
+                double a0 = i * step;
+                double[][] points = {{inner, a0 - 0.30 * step}, {outer, a0 - 0.17 * step}, {outer, a0 + 0.17 * step},
+                        {inner, a0 + 0.30 * step}};
+                for (int k = 0; k < points.length; k++) {
+                    double px = gx + points[k][0] * Math.cos(points[k][1]);
+                    double py = gy + points[k][0] * Math.sin(points[k][1]);
+                    if (i == 0 && k == 0) {
+                        gear.moveTo(px, py);
+                    } else {
+                        gear.lineTo(px, py);
+                    }
+                }
+            }
+            gear.closePath();
+            double hole = outer * 0.36;
+            gear.append(new Ellipse2D.Double(gx - hole, gy - hole, 2 * hole, 2 * hole), false);
+            g2.setColor(ink);
+            g2.setStroke(new BasicStroke(3.4f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            g2.draw(gear);
+            g2.setPaint(new GradientPaint((float) x, 0, Theme.Brand.PURPLE, (float) (x + d), 0, Theme.Brand.PINK));
+            g2.fill(gear);
             g2.dispose();
         }
     }

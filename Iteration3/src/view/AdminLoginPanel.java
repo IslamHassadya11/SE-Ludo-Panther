@@ -5,6 +5,7 @@ import model.Security;
 import javax.swing.*;
 import java.awt.*;
 import java.util.List; // java.util.List, not java.awt.List
+import java.util.Locale;
 import java.util.function.BiConsumer;
 
 /**
@@ -44,13 +45,12 @@ public final class AdminLoginPanel extends Widgets.Background {
         void loginCancelled();
     }
 
-    private final Widgets.Title title = new Widgets.Title(Assets.Texts.get("login.title"), 32);
-    private final Widgets.Paragraph intro = new Widgets.Paragraph(Assets.Texts.get("login.intro"), Theme.Fonts.BASE,
-            Theme.textMuted(), 420);
+    private final Decor.ComicTitle title = new Decor.ComicTitle(upper(Assets.Texts.get("login.title")), 36f);
+    private final Decor.InfoBox intro = new Decor.InfoBox(Assets.Texts.get("login.intro"), Theme.Brand.BLUE);
     private final Widgets.TextField username = new Widgets.TextField(18, Assets.Texts.get("login.username"));
     private final Widgets.PasswordField password = new Widgets.PasswordField(18, Assets.Texts.get("login.password"));
-    private final Widgets.Button showPasswordButton = new Widgets.Button(Assets.Texts.get("login.show"),
-            Theme.Brand.BLUE, false);
+    private final AbstractButton showPasswordButton = new Keys.Chip(Assets.Texts.get("login.show"),
+            new Color(0x7DD3FC), new Color(0x0284C7));
     private final Widgets.Paragraph message = new Widgets.Paragraph(" ", Theme.Fonts.BASE, Theme.text(), 420);
     private final Widgets.Button login = new Widgets.Button(Assets.Texts.get("login.logIn"), Theme.Brand.PINK, true);
     private final Widgets.Button back = Widgets.PageLayout.backButton();
@@ -79,32 +79,31 @@ public final class AdminLoginPanel extends Widgets.Background {
         c.gridy++;
         card.add(title, c);
         c.gridy++;
+        c.fill = GridBagConstraints.HORIZONTAL;
         card.add(intro, c);
 
-        c.fill = GridBagConstraints.HORIZONTAL;
+
         c.insets = new Insets(14, 0, 2, 0);
         c.gridy++;
-        card.add(createLabel(Assets.Texts.get("login.username"), Theme.mix(Theme.Brand.BLUE, Theme.text(), 0.75)), c);
+        card.add(Decor.fieldLabel(createLabel(Assets.Texts.get("login.username"), Theme.text())), c);
         c.insets = new Insets(2, 0, 2, 0);
         c.gridy++;
-        card.add(username, c);
+        card.add(Keys.raised(username, new Color(0x60A5FA)), c);
         c.insets = new Insets(10, 0, 2, 0);
         c.gridy++;
-        card.add(createLabel(Assets.Texts.get("login.password"), Theme.mix(Theme.Brand.PINK, Theme.text(), 0.75)), c);
+        card.add(Decor.fieldLabel(createLabel(Assets.Texts.get("login.password"), Theme.text())), c);
         c.insets = new Insets(2, 0, 2, 0);
         c.gridy++;
         JPanel passwordRow = new JPanel(new BorderLayout(6, 0));
         passwordRow.setOpaque(false);
-        passwordRow.add(password, BorderLayout.CENTER);
-        showPasswordButton.setFont(Theme.Fonts.BOLD);
-        showPasswordButton.setBorder(BorderFactory.createEmptyBorder(8, 18, 8, 18));
+        passwordRow.add(Keys.raised(password, Theme.Brand.LIGHT_PINK), BorderLayout.CENTER);
         showPasswordButton.setFocusable(false);
         showPasswordButton.setToolTipText(Assets.Texts.get("login.showTip"));
         showPasswordButton.addActionListener(e -> setRevealed(!revealed));
         passwordRow.add(showPasswordButton, BorderLayout.LINE_END);
         card.add(passwordRow, c);
         JLabel secure = createLabel(Assets.Texts.get("login.secure"), Theme.textMuted());
-        secure.setFont(Theme.Fonts.SMALL);
+        secure.setFont(Theme.Fonts.baseFont(13, true));
         c.gridy++;
         card.add(secure, c);
 
@@ -182,13 +181,21 @@ public final class AdminLoginPanel extends Widgets.Background {
     }
 
     /**
+     * @param text a title
+     * @return the title in capital letters, as the comic titles of the game are written
+     */
+    private static String upper(String text) {
+        return text.toUpperCase(Locale.ROOT);
+    }
+
+    /**
      * Switches between logging in and creating the first admin account (TD-20).
      *
      * @param create {@code true} when no admin account exists yet
      */
     public void setCreating(boolean create) {
         creating = create;
-        title.setText(Assets.Texts.get(create ? "login.createTitle" : "login.title"));
+        title.setText(upper(Assets.Texts.get(create ? "login.createTitle" : "login.title")));
         intro.setText(Assets.Texts.get(create ? "login.createIntro" : "login.intro"));
         login.setText(Assets.Texts.get(create ? "login.create" : "login.logIn"));
         revalidate();
