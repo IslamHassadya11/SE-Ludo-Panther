@@ -19,7 +19,7 @@ class TestDiceTest {
     @Test
     void chosenRollComesFirstThenTheWrappedDice() {
         Deque<Dice.Roll> chosen = new ArrayDeque<>();
-        Dice dice = new TestDice(new ScriptedDice().steps(2, 3), chosen);
+        Dice dice = new TestDice(new ScriptedTestDice().steps(2, 3), chosen);
         chosen.add(Dice.Roll.stepOnly(6));
 
         assertEquals(6, dice.roll().step());
@@ -62,8 +62,8 @@ class TestDiceTest {
     @Test
     void theChosenRollGoesToWhicheverDiceRollsNext() {
         Deque<Dice.Roll> chosen = new ArrayDeque<>();
-        Dice normal = new TestDice(new ScriptedDice().steps(1), chosen);
-        Dice extra = new TestDice(new ScriptedDice().add(new Dice.Roll(2, 2)), chosen);
+        Dice normal = new TestDice(new ScriptedTestDice().steps(1), chosen);
+        Dice extra = new TestDice(new ScriptedTestDice().add(new Dice.Roll(2, 2)), chosen);
         chosen.add(new Dice.Roll(5, 6));
 
         assertEquals(new Dice.Roll(5, 6), extra.roll());

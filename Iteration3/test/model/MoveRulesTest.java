@@ -21,7 +21,7 @@ class MoveRulesTest {
      */
     @BeforeEach
     void setUp() {
-        game = TestGames.game(new ScriptedDice(), Board.Seat.TOP_LEFT, Board.Seat.BOTTOM_RIGHT);
+        game = TestGames.game(new ScriptedTestDice(), Board.Seat.TOP_LEFT, Board.Seat.BOTTOM_RIGHT);
         green = TestGames.player(game, Board.Seat.TOP_LEFT);
         blue = TestGames.player(game, Board.Seat.BOTTOM_RIGHT);
     }

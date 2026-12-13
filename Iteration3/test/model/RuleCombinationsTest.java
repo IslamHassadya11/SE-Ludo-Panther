@@ -781,7 +781,7 @@ class RuleCombinationsTest {
      * @param bonus     the dice of the extra-roll surprise
      * @param surprises the surprises, in the order they are drawn
      */
-    private record Table(Game game, int at, ScriptedDice dice, ScriptedDice bonus, Deque<Surprise> surprises) {
+    private record Table(Game game, int at, ScriptedTestDice dice, ScriptedTestDice bonus, Deque<Surprise> surprises) {
 
         /**
          * @return the player who plays first
@@ -861,8 +861,8 @@ class RuleCombinationsTest {
     }
 
     private static Table newTable(Game.Level level, Board board, int players, int at, boolean testMode) {
-        ScriptedDice dice = new ScriptedDice();
-        ScriptedDice bonus = new ScriptedDice();
+        ScriptedTestDice dice = new ScriptedTestDice();
+        ScriptedTestDice bonus = new ScriptedTestDice();
         Deque<Surprise> surprises = new ArrayDeque<>();
         Game game = testMode
                 ? Game.testGame(level, board, setups(players), dice, bonus, QUESTIONS, surprises::remove,

@@ -36,14 +36,14 @@ final class TestGames {
      * Builds a game whose players sit in exactly the given seats. Seats are assigned automatically from the player
      * count, so the requested seats must match {@link Board.Seat#forPlayers(int)}.
      */
-    static Game game(ScriptedDice dice, Board.Seat... seats) {
+    static Game game(ScriptedTestDice dice, Board.Seat... seats) {
         return game(dice, new MutableClock(), seats);
     }
 
     /**
-     * Like {@link #game(ScriptedDice, Board.Seat...)} but with a chosen clock.
+     * Like {@link #game(ScriptedTestDice, Board.Seat...)} but with a chosen clock.
      */
-    static Game game(ScriptedDice dice, Clock clock, Board.Seat... seats) {
+    static Game game(ScriptedTestDice dice, Clock clock, Board.Seat... seats) {
         if (!List.of(seats).equals(Board.Seat.forPlayers(seats.length))) {
             throw new IllegalArgumentException("Seats " + List.of(seats) + " are not used for " + seats.length
                     + " players; expected " + Board.Seat.forPlayers(seats.length));

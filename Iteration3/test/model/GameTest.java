@@ -16,7 +16,7 @@ class GameTest {
     /**
      * A two-player game (top-left and bottom-right) with scripted dice.
      */
-    private static Game twoPlayers(ScriptedDice dice) {
+    private static Game twoPlayers(ScriptedTestDice dice) {
         return TestGames.game(dice, Board.Seat.TOP_LEFT, Board.Seat.BOTTOM_RIGHT);
     }
 
@@ -27,7 +27,7 @@ class GameTest {
     void seatsAreAssignedClockwiseAndTwoPlayersSitOpposite() {
         assertEquals(List.of(Board.Seat.TOP_LEFT, Board.Seat.BOTTOM_RIGHT), Board.Seat.forPlayers(2));
         assertEquals(Board.Seat.TOP_LEFT.opposite(), Board.Seat.BOTTOM_RIGHT);
-        Game three = TestGames.game(new ScriptedDice(), Board.Seat.TOP_LEFT, Board.Seat.TOP_RIGHT, Board.Seat.BOTTOM_RIGHT);
+        Game three = TestGames.game(new ScriptedTestDice(), Board.Seat.TOP_LEFT, Board.Seat.TOP_RIGHT, Board.Seat.BOTTOM_RIGHT);
         assertEquals(List.of(Board.Seat.TOP_LEFT, Board.Seat.TOP_RIGHT, Board.Seat.BOTTOM_RIGHT),
                 three.players().stream().map(Player::seat).toList());
         assertThrows(IllegalArgumentException.class, () -> Board.Seat.forPlayers(5));
@@ -41,7 +41,7 @@ class GameTest {
         Player.Color custom = Player.Color.of(0x123456);
         List<Player.Setup> setups = List.of(new Player.Setup("Ann", custom),
                 new Player.Setup("Bob", TestGames.colorFor(Board.Seat.TOP_RIGHT)));
-        Game game = new Game(Game.Level.EASY, TestGames.easyBoard(), setups, new ScriptedDice(),
+        Game game = new Game(Game.Level.EASY, TestGames.easyBoard(), setups, new ScriptedTestDice(),
                 TestGames.FIRST_IN_ORDER, new TestGames.MutableClock());
         Player ann = game.players().get(0);
         assertEquals(custom, ann.color());
@@ -57,7 +57,7 @@ class GameTest {
         List<Player.Setup> setups = List.of(new Player.Setup("Ann", TestGames.colorFor(Board.Seat.BOTTOM_LEFT)),
                 new Player.Setup("ann", TestGames.colorFor(Board.Seat.TOP_RIGHT)));
         assertThrows(IllegalArgumentException.class, () -> new Game(Game.Level.EASY,
-                TestGames.easyBoard(), setups, new ScriptedDice(), TestGames.FIRST_IN_ORDER,
+                TestGames.easyBoard(), setups, new ScriptedTestDice(), TestGames.FIRST_IN_ORDER,
                 new TestGames.MutableClock()));
     }
 
@@ -66,7 +66,7 @@ class GameTest {
      */
     @Test
     void sixReleasesPieceAndGrantsExtraRoll() {
-        Game game = twoPlayers(new ScriptedDice().steps(6));
+        Game game = twoPlayers(new ScriptedTestDice().steps(6));
         Player green = game.currentPlayer();
         game.roll();
         assertEquals(Game.Phase.AWAITING_MOVE, game.phase());
@@ -81,7 +81,7 @@ class GameTest {
      */
     @Test
     void noLegalMovePassesTurnAfterNotice() {
-        Game game = twoPlayers(new ScriptedDice().steps(3));
+        Game game = twoPlayers(new ScriptedTestDice().steps(3));
         game.roll();
         assertEquals(Game.Phase.SHOWING_NOTICE, game.phase());
         Game.TurnNotice notice = game.notice().orElseThrow();
@@ -96,7 +96,7 @@ class GameTest {
      */
     @Test
     void unusableSixStillGivesAnotherRoll() {
-        Game game = twoPlayers(new ScriptedDice().steps(6));
+        Game game = twoPlayers(new ScriptedTestDice().steps(6));
         Player green = game.currentPlayer();
         Player blue = TestGames.player(game, Board.Seat.BOTTOM_RIGHT);
         Square greenStart = green.pieces().get(0).path().get(0);
@@ -114,7 +114,7 @@ class GameTest {
      */
     @Test
     void thirdConsecutiveSixIsCancelledAndEndsTurn() {
-        Game game = twoPlayers(new ScriptedDice().steps(6, 6, 6));
+        Game game = twoPlayers(new ScriptedTestDice().steps(6, 6, 6));
         Player green = game.currentPlayer();
         game.roll();
         game.move(green.pieces().get(0));
@@ -133,7 +133,7 @@ class GameTest {
      */
     @Test
     void sixStreakResetsForNextPlayer() {
-        Game game = twoPlayers(new ScriptedDice().steps(6, 6, 2, 6));
+        Game game = twoPlayers(new ScriptedTestDice().steps(6, 6, 2, 6));
         Player green = game.currentPlayer();
         game.roll();
         game.move(green.pieces().get(0));
@@ -152,7 +152,7 @@ class GameTest {
      */
     @Test
     void releaseOntoStartWithLoneOpponentDoesNotCapture() {
-        Game game = twoPlayers(new ScriptedDice().steps(6));
+        Game game = twoPlayers(new ScriptedTestDice().steps(6));
         Player green = game.currentPlayer();
         Piece bluePiece = TestGames.player(game, Board.Seat.BOTTOM_RIGHT).pieces().get(0);
         TestGames.place(bluePiece, green.pieces().get(0).path().get(0));
@@ -167,7 +167,7 @@ class GameTest {
      */
     @Test
     void captureSendsOpponentToCastleWithoutExtraRoll() {
-        Game game = twoPlayers(new ScriptedDice().steps(3));
+        Game game = twoPlayers(new ScriptedTestDice().steps(3));
         Piece mover = game.currentPlayer().pieces().get(0);
         Piece victim = TestGames.player(game, Board.Seat.BOTTOM_RIGHT).pieces().get(0);
         int landing = TestGames.regularIndexFrom(mover, 20);
@@ -185,7 +185,7 @@ class GameTest {
      */
     @Test
     void noCaptureOnProtectedStartSquare() {
-        Game game = twoPlayers(new ScriptedDice().steps(3));
+        Game game = twoPlayers(new ScriptedTestDice().steps(3));
         Piece mover = game.currentPlayer().pieces().get(0);
         Piece bluePiece = TestGames.player(game, Board.Seat.BOTTOM_RIGHT).pieces().get(0);
         bluePiece.setProgress(0);
@@ -202,7 +202,7 @@ class GameTest {
      */
     @Test
     void illegalActionsAreRejected() {
-        Game game = twoPlayers(new ScriptedDice().steps(3));
+        Game game = twoPlayers(new ScriptedTestDice().steps(3));
         Player green = game.currentPlayer();
         green.pieces().get(0).setProgress(5);
         assertThrows(IllegalStateException.class, () -> game.move(green.pieces().get(0)));
@@ -216,7 +216,7 @@ class GameTest {
      */
     @Test
     void finishedPlayerIsRankedAndSkipped() {
-        Game game = TestGames.game(new ScriptedDice().steps(2, 3, 1), Board.Seat.TOP_LEFT, Board.Seat.TOP_RIGHT,
+        Game game = TestGames.game(new ScriptedTestDice().steps(2, 3, 1), Board.Seat.TOP_LEFT, Board.Seat.TOP_RIGHT,
                 Board.Seat.BOTTOM_RIGHT);
         Player green = game.currentPlayer();
         finishAllBut(green, 2);
@@ -239,7 +239,7 @@ class GameTest {
      */
     @Test
     void sixThatFinishesLastPieceGivesNoExtraRoll() {
-        Game game = TestGames.game(new ScriptedDice().steps(6), Board.Seat.TOP_LEFT, Board.Seat.TOP_RIGHT,
+        Game game = TestGames.game(new ScriptedTestDice().steps(6), Board.Seat.TOP_LEFT, Board.Seat.TOP_RIGHT,
                 Board.Seat.BOTTOM_RIGHT);
         Player green = game.currentPlayer();
         finishAllBut(green, 6);
@@ -254,7 +254,7 @@ class GameTest {
     @Test
     void gameEndsWhenOnePlayerRemainsAndRanksThemLast() {
         TestGames.MutableClock clock = new TestGames.MutableClock();
-        Game game = TestGames.game(new ScriptedDice().steps(1), clock, Board.Seat.TOP_LEFT, Board.Seat.BOTTOM_RIGHT);
+        Game game = TestGames.game(new ScriptedTestDice().steps(1), clock, Board.Seat.TOP_LEFT, Board.Seat.BOTTOM_RIGHT);
         Player green = game.currentPlayer();
         Player blue = TestGames.player(game, Board.Seat.BOTTOM_RIGHT);
         finishAllBut(green, 1);
@@ -275,7 +275,7 @@ class GameTest {
     @Test
     void finishedGameBecomesAHistoryRecord() {
         TestGames.MutableClock clock = new TestGames.MutableClock();
-        Game game = TestGames.game(new ScriptedDice().steps(1), clock, Board.Seat.TOP_LEFT, Board.Seat.BOTTOM_RIGHT);
+        Game game = TestGames.game(new ScriptedTestDice().steps(1), clock, Board.Seat.TOP_LEFT, Board.Seat.BOTTOM_RIGHT);
         LocalDateTime end = LocalDateTime.of(2026, 11, 2, 10, 1, 5);
         assertThrows(IllegalStateException.class, () -> GameHistory.GameRecord.of(1, game, end), "not finished yet");
         Player green = game.currentPlayer();
@@ -295,7 +295,7 @@ class GameTest {
      */
     @Test
     void listenersAreNotified() {
-        Game game = twoPlayers(new ScriptedDice().steps(6, 4));
+        Game game = twoPlayers(new ScriptedTestDice().steps(6, 4));
         StringBuilder events = new StringBuilder();
         game.addListener(new Game.Listener() {
             @Override
@@ -328,7 +328,7 @@ class GameTest {
      */
     @Test
     void roundAdvancesWhenPlayReturnsToStartingPlayer() {
-        Game game = twoPlayers(new ScriptedDice().steps(3, 3, 3));
+        Game game = twoPlayers(new ScriptedTestDice().steps(3, 3, 3));
         assertEquals(1, game.round());
         passTurn(game);
         assertEquals(Board.Seat.BOTTOM_RIGHT, game.currentPlayer().seat());
@@ -347,7 +347,7 @@ class GameTest {
         Game game = new Game(Game.Level.EASY, TestGames.easyBoard(),
                 List.of(new Player.Setup("Gil", TestGames.colorFor(Board.Seat.TOP_LEFT)),
                         new Player.Setup("Bea", TestGames.colorFor(Board.Seat.BOTTOM_RIGHT))),
-                new ScriptedDice().steps(3, 3), secondSeat, new TestGames.MutableClock());
+                new ScriptedTestDice().steps(3, 3), secondSeat, new TestGames.MutableClock());
         assertEquals(Board.Seat.BOTTOM_RIGHT, game.currentPlayer().seat());
         passTurn(game);
         assertEquals(1, game.round(), "Green still plays in round 1");
@@ -360,7 +360,7 @@ class GameTest {
      */
     @Test
     void extraRollDoesNotStartNewRound() {
-        Game game = twoPlayers(new ScriptedDice().steps(6));
+        Game game = twoPlayers(new ScriptedTestDice().steps(6));
         game.roll();
         game.move(game.currentPlayer().pieces().get(0));
         assertEquals(1, game.round());
@@ -373,7 +373,7 @@ class GameTest {
      */
     @Test
     void singleMovablePieceIsForced() {
-        Game game = twoPlayers(new ScriptedDice().steps(3));
+        Game game = twoPlayers(new ScriptedTestDice().steps(3));
         Piece piece = game.currentPlayer().pieces().get(0);
         piece.setProgress(5);
         game.roll();
@@ -385,7 +385,7 @@ class GameTest {
      */
     @Test
     void releasingAnyCastlePieceIsOneChoice() {
-        Game game = twoPlayers(new ScriptedDice().steps(6));
+        Game game = twoPlayers(new ScriptedTestDice().steps(6));
         game.roll();
         assertEquals(4, game.legalMoves().size());
         assertTrue(game.onlyMove().isPresent());
@@ -396,7 +396,7 @@ class GameTest {
      */
     @Test
     void stackedPiecesMakingTheSameMoveAreOneChoice() {
-        Game game = twoPlayers(new ScriptedDice().steps(3));
+        Game game = twoPlayers(new ScriptedTestDice().steps(3));
         Player green = game.currentPlayer();
         green.pieces().get(0).setProgress(5);
         green.pieces().get(1).setProgress(5);
@@ -409,7 +409,7 @@ class GameTest {
      */
     @Test
     void realChoiceIsNotForced() {
-        Game game = twoPlayers(new ScriptedDice().steps(6, 3));
+        Game game = twoPlayers(new ScriptedTestDice().steps(6, 3));
         Player green = game.currentPlayer();
         green.pieces().get(0).setProgress(5);
         game.roll();
@@ -418,7 +418,7 @@ class GameTest {
         green.pieces().get(1).setProgress(20);
         game.roll();
         assertTrue(game.onlyMove().isEmpty(), "two pieces on different squares");
-        assertTrue(twoPlayers(new ScriptedDice()).onlyMove().isEmpty(), "nothing rolled yet");
+        assertTrue(twoPlayers(new ScriptedTestDice()).onlyMove().isEmpty(), "nothing rolled yet");
     }
 
     // ------------------------------------------------------------------ helpers

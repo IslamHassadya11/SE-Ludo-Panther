@@ -39,7 +39,7 @@ class TestModeTest {
      */
     @Test
     void normalGameHasNoTestControls() {
-        Game game = TestGames.game(new ScriptedDice(), Board.Seat.TOP_LEFT, Board.Seat.BOTTOM_RIGHT);
+        Game game = TestGames.game(new ScriptedTestDice(), Board.Seat.TOP_LEFT, Board.Seat.BOTTOM_RIGHT);
         assertFalse(game.isTestGame());
         assertFalse(game.state().isTestGame());
         assertThrows(IllegalStateException.class, game::testControls);
@@ -219,7 +219,7 @@ class TestModeTest {
      */
     @Test
     void tensionGrowsAsPanthersReachHome() {
-        Game game = TestGames.game(new ScriptedDice(), Board.Seat.TOP_LEFT, Board.Seat.BOTTOM_RIGHT);
+        Game game = TestGames.game(new ScriptedTestDice(), Board.Seat.TOP_LEFT, Board.Seat.BOTTOM_RIGHT);
         Player player = game.players().get(0);
         assertEquals(0, game.tension());
         player.pieces().get(0).setProgress(player.pieces().get(0).lastIndex());

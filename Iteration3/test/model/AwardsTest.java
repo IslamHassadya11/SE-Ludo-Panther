@@ -24,7 +24,7 @@ class AwardsTest {
          */
         static Match of(int count) {
             Board.Seat[] seats = Board.Seat.forPlayers(count).toArray(new Board.Seat[0]);
-            Game game = TestGames.game(new ScriptedDice(), seats);
+            Game game = TestGames.game(new ScriptedTestDice(), seats);
             return new Match(game.players(), new GameStats(game.players()));
         }
 
@@ -122,7 +122,7 @@ class AwardsTest {
      */
     @Test
     void awardsOfARealGame() {
-        Game game = TestGames.game(new ScriptedDice().steps(3), Board.Seat.TOP_LEFT, Board.Seat.BOTTOM_RIGHT);
+        Game game = TestGames.game(new ScriptedTestDice().steps(3), Board.Seat.TOP_LEFT, Board.Seat.BOTTOM_RIGHT);
         Player green = game.currentPlayer();
         Piece mover = green.pieces().get(0);
         Piece victim = TestGames.player(game, Board.Seat.BOTTOM_RIGHT).pieces().get(0);

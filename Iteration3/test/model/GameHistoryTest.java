@@ -98,7 +98,7 @@ class GameHistoryTest {
      */
     @Test
     void quitGameIsNotSaved() {
-        Game game = TestGames.game(new ScriptedDice(), Board.Seat.TOP_LEFT, Board.Seat.BOTTOM_RIGHT);
+        Game game = TestGames.game(new ScriptedTestDice(), Board.Seat.TOP_LEFT, Board.Seat.BOTTOM_RIGHT);
         TestGames.player(game, Board.Seat.BOTTOM_RIGHT).pieces().get(0).setProgress(10);
         game.quit();
         assertThrows(IllegalStateException.class, () -> GameHistory.GameRecord.of(7, game, LocalDateTime.now()));
