@@ -597,6 +597,9 @@ public final class Theme {
             case DESIGN_PATTERNS -> new Color(0xF9A8D4);
             case QUALITY_ASSURANCE -> new Color(0xA5B4FC);
             case SOFTWARE_DESIGN -> new Color(0xD8B4FE);
+            case REQUIREMENTS -> new Color(0x86EFAC);
+            case REVIEWS -> new Color(0xFDE68A);
+            case MAINTENANCE -> new Color(0xFDBA74);
         };
     }
 

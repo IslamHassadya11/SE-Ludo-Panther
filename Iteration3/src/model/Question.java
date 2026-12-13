@@ -338,14 +338,18 @@ public record Question(int id, String text, List<String> answers, int correctInd
     }
 
     /**
-     * The curriculum topics of the course (FR-59).
+     * The curriculum topics of the course (FR-59). Requirements, reviews and maintenance were added in iteration 3, so
+     * the questions cover every topic of the course.
      */
     public enum Topic {
         AGILE,
         MVC,
         DESIGN_PATTERNS,
         QUALITY_ASSURANCE,
-        SOFTWARE_DESIGN
+        SOFTWARE_DESIGN,
+        REQUIREMENTS,
+        REVIEWS,
+        MAINTENANCE
     }
 
     /**
