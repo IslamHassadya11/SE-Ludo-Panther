@@ -1,0 +1,11 @@
+# The songs of the soundtrack, in this order: file | title | artist | cover (a picture in the covers folder)
+Kol El Kasayed.mp3 | Kol El Kasayed | Marwan Khoury | kol_el_kasayed.jpg
+One That Got Away.mp3 | The One That Got Away | Katy Perry | one_that_got_away.jpg
+Somewhere We Know.mp3 | Somewhere Only We Know | Rhianne | somewhere.jpg
+Fire and Thunder.mp3 | Fire and Thunder | Cjbeards | fire_and_thunder.jpg
+Justice - Flower In A Hurricane (ft Tame Impala, SZA, King Gizzard & the Lizard Wizard).mp3 | Flower In A Hurricane | Justice ft. Tame Impala, SZA | flower.jpg
+Jannat … Aiza Araab  جنات  … عايزة اقرب.mp3 | Aiza Araab | Jannat | aiza_araab.jpg
+Do This in My Sleep.mp3 | Do This in My Sleep | Wren Sinclair | do_this_in_my_sleep.jpg
+Guile Theme.mp3 | Guile Theme | Super Street Fighter | guile.jpg
+Fireplace.mp3 | Fireplace | EMIN & JONY | fireplace.jpg
+Medley.mp3 | Fadel Chaker Medley | Nadine Tayseer | medley.jpg
