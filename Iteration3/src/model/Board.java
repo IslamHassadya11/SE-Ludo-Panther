@@ -23,6 +23,12 @@ public final class Board {
     private final List<Square> sharedTrack;
     private final List<Square> squares;
     private final Map<Seat, List<Square>> paths = new EnumMap<>(Seat.class);
+    /** Read-only views of the lists above, handed out to the rest of the game. */
+    private final List<Square> sharedTrackView;
+    private final List<Square> squaresView;
+    private final Map<Seat, List<Square>> pathViews = new EnumMap<>(Seat.class);
+    /** How many squares a test game has changed on this board. */
+    private int changes;
     private final Map<Seat, GridArea> castles;
     private final GridArea center;
 
@@ -60,9 +66,42 @@ public final class Board {
                 plain.put(square, Square.create(square.id(), Square.Type.REGULAR, square.position(), null, null));
             }
         }
-        this.sharedTrack = replaceSquares(sharedTrack, plain);
-        this.squares = replaceSquares(squares, plain);
-        routes.forEach((seat, route) -> paths.put(seat, replaceSquares(route, plain)));
+        this.sharedTrack = new ArrayList<>(replaceSquares(sharedTrack, plain));
+        this.squares = new ArrayList<>(replaceSquares(squares, plain));
+        routes.forEach((seat, route) -> paths.put(seat, new ArrayList<>(replaceSquares(route, plain))));
+        this.sharedTrackView = Collections.unmodifiableList(this.sharedTrack);
+        this.squaresView = Collections.unmodifiableList(this.squares);
+        paths.forEach((seat, route) -> pathViews.put(seat, Collections.unmodifiableList(route)));
+    }
+
+    /**
+     * Puts another square in the place of a square of the shared track, for a test game (NFR-30): the new square has
+     * the same number and cell, and takes the old one's place in every list of the board and in every seat's path.
+     *
+     * @param old   a square of the shared track
+     * @param fresh the square to put in its place
+     */
+    void replaceSquare(Square old, Square fresh) {
+        for (List<Square> list : List.of(sharedTrack, squares)) {
+            replaceIn(list, old, fresh);
+        }
+        paths.values().forEach(route -> replaceIn(route, old, fresh));
+        changes++;
+    }
+
+    private static void replaceIn(List<Square> list, Square old, Square fresh) {
+        for (int i = 0; i < list.size(); i++) {
+            if (list.get(i) == old) {
+                list.set(i, fresh);
+            }
+        }
+    }
+
+    /**
+     * @return how many squares a test game has changed on this board; the board is drawn again when it grows
+     */
+    public int changes() {
+        return changes;
     }
 
     /**
@@ -122,14 +161,14 @@ public final class Board {
      * @return shared-track squares (excluding home lanes)
      */
     public List<Square> sharedTrack() {
-        return sharedTrack;
+        return sharedTrackView;
     }
 
     /**
      * @return every square on the board
      */
     public List<Square> squares() {
-        return squares;
+        return squaresView;
     }
 
     /**
@@ -137,7 +176,7 @@ public final class Board {
      * @return that seat's ordered path from its start square (index 0) to its final home square (last index)
      */
     public List<Square> pathFor(Seat seat) {
-        return paths.get(seat);
+        return pathViews.get(seat);
     }
 
     /**

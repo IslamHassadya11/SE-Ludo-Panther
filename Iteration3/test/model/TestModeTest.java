@@ -38,6 +38,54 @@ class TestModeTest {
      * A normal game has no test controls; nobody can change it by hand.
      */
     @Test
+    void aSquareOfTheTrackCanBecomeAnotherKind() {
+        Game game = testGame(Game.Level.MEDIUM);
+        Square plain = game.board().sharedTrack().stream().filter(s -> s.type() == Square.Type.REGULAR)
+                .findFirst().orElseThrow();
+        Board.Seat seat = game.players().get(0).seat();
+        int onPath = game.board().pathFor(seat).indexOf(plain);
+        assertEquals(Game.TestControls.Outcome.DONE,
+                game.testControls().changeSquare(plain, Square.Type.QUESTION, Game.Level.HARD));
+        Square changed = game.board().sharedTrack().stream()
+                .filter(s -> s.position().equals(plain.position())).findFirst().orElseThrow();
+        assertEquals(Square.Type.QUESTION, changed.type());
+        assertEquals(Game.Level.HARD, changed.questionLevel());
+        assertEquals(plain.id(), changed.id());
+        // The panthers walk the changed square, and the board view knows it must be drawn again.
+        assertSame(changed, game.players().get(0).pieces().get(0).path().get(onPath));
+        assertTrue(game.board().squares().contains(changed));
+        assertEquals(1, game.board().changes());
+    }
+
+    @Test
+    void startSquaresAndArrowsKeepTheirKind() {
+        Game game = testGame(Game.Level.MEDIUM);
+        for (Square fixed : game.board().sharedTrack()) {
+            if (fixed.type() == Square.Type.START || fixed.type() == Square.Type.ARROW) {
+                assertEquals(Game.TestControls.Outcome.DOES_NOT_FIT,
+                        game.testControls().changeSquare(fixed, Square.Type.STAR, null));
+            }
+        }
+        Square plain = game.board().sharedTrack().stream().filter(s -> s.type() == Square.Type.REGULAR)
+                .findFirst().orElseThrow();
+        assertEquals(Game.TestControls.Outcome.DOES_NOT_FIT,
+                game.testControls().changeSquare(plain, Square.Type.START, null));
+        assertEquals(Game.TestControls.Outcome.DOES_NOT_FIT,
+                game.testControls().changeSquare(plain, Square.Type.QUESTION, null));
+        assertEquals(0, game.board().changes());
+    }
+
+    @Test
+    void anEasyBoardTakesNoQuestionOrSurpriseSquares() {
+        Game game = testGame(Game.Level.EASY);
+        Square plain = game.board().sharedTrack().stream().filter(s -> s.type() == Square.Type.REGULAR)
+                .findFirst().orElseThrow();
+        assertEquals(Game.TestControls.Outcome.DOES_NOT_FIT,
+                game.testControls().changeSquare(plain, Square.Type.SURPRISE, null));
+        assertEquals(Game.TestControls.Outcome.DONE, game.testControls().changeSquare(plain, Square.Type.STAR, null));
+    }
+
+    @Test
     void normalGameHasNoTestControls() {
         Game game = TestGames.game(new ScriptedTestDice(), Board.Seat.TOP_LEFT, Board.Seat.BOTTOM_RIGHT);
         assertFalse(game.isTestGame());

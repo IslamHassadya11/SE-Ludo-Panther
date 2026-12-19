@@ -28,7 +28,7 @@ import java.util.List;
  * of the game (Observer pattern): its log lists everything that happens in the test game, with the time and a comic tag
  * like the game's own action log.
  */
-public final class TestPanel extends JPanel implements Game.Listener {
+public final class TestPanel extends JPanel implements Game.Listener, BoardPanel.TestEdits {
 
     /**
      * Receives the admin's choices on the test panel.
@@ -110,6 +110,59 @@ public final class TestPanel extends JPanel implements Game.Listener {
          * @return {@code true} if the game accepted the choice
          */
         boolean timeOutChosen();
+
+        /**
+         * The admin puts a panther at home, by dropping it on the home in the middle of the board.
+         *
+         * @param piece the panther
+         * @return {@code true} if the game did it
+         */
+        boolean homeChosen(Piece piece);
+
+        /**
+         * The admin changes a square of the board to another kind.
+         *
+         * @param square        the square clicked on the board
+         * @param type          its new kind
+         * @param questionLevel the difficulty of a question square, or {@code null}
+         * @return {@code true} if the game changed it
+         */
+        boolean squareChosen(Square square, Square.Type type, Game.Level questionLevel);
+    }
+
+    /**
+     * A kind of square the admin can put on the board: a question square of a difficulty, a surprise, a star or a
+     * plain square.
+     *
+     * @param type  the kind
+     * @param level the difficulty of a question square, or {@code null}
+     */
+    private record SquareKind(Square.Type type, Game.Level level) {
+
+        /**
+         * @param level the level of the game
+         * @return the kinds the admin can put on that level's board: no questions or surprises on a level without them
+         */
+        static List<SquareKind> of(Game.Level level) {
+            List<SquareKind> kinds = new ArrayList<>();
+            if (level.questionSquares() > 0) {
+                for (Game.Level difficulty : Game.Level.values()) {
+                    kinds.add(new SquareKind(Square.Type.QUESTION, difficulty));
+                }
+                kinds.add(new SquareKind(Square.Type.SURPRISE, null));
+            }
+            kinds.add(new SquareKind(Square.Type.STAR, null));
+            kinds.add(new SquareKind(Square.Type.REGULAR, null));
+            return kinds;
+        }
+
+        /**
+         * @return the kind in words
+         */
+        String text() {
+            return type == Square.Type.QUESTION ? Assets.Texts.get("test.kind.QUESTION", Assets.Texts.level(level))
+                    : Assets.Texts.get("test.kind." + type.name());
+        }
     }
 
     /** The turn lengths the admin can choose, in seconds. */
@@ -139,6 +192,72 @@ public final class TestPanel extends JPanel implements Game.Listener {
     private static final Color TINT = new Color(0xEDE4FF);
     /** The side under the drop-downs and number fields. */
     private static final Color SIDE = Theme.Brand.PURPLE;
+
+    // The colors of the panel in the appearance in use: light on the light look, the dark panel colors of the game,
+    // with neon edges, on the dark look.
+
+    /**
+     * @return the face of the panel
+     */
+    private static Color panelFace() {
+        return Keys.dark() ? Theme.surface() : Color.WHITE;
+    }
+
+    /**
+     * @return the face of the boxes, the drop-downs and the number fields
+     */
+    private static Color face() {
+        return Keys.dark() ? Theme.surfaceHighlight() : Color.WHITE;
+    }
+
+    /**
+     * @return the frames of the panel and its boxes
+     */
+    private static Color frame() {
+        return Keys.dark() ? new Color(0x3A3A5E) : INK;
+    }
+
+    /**
+     * @return the hard shadow under a box
+     */
+    private static Color shadow() {
+        return Keys.dark() ? Color.BLACK : INK;
+    }
+
+    /**
+     * @return the letters of the labels and the values
+     */
+    private static Color letters() {
+        return Keys.dark() ? Theme.text() : INK;
+    }
+
+    /**
+     * @return the grey of the units, the times and the hints
+     */
+    private static Color muted() {
+        return Keys.dark() ? Theme.textMuted() : MUTED;
+    }
+
+    /**
+     * @return the border of the drop-downs and the number fields
+     */
+    private static Color fieldBorder() {
+        return Keys.dark() ? new Color(0x55557A) : FIELD_BORDER;
+    }
+
+    /**
+     * @return the light purple of the arrow boxes, the chosen item and the small boxes inside a box
+     */
+    private static Color tint() {
+        return Keys.dark() ? new Color(0x2A2350) : TINT;
+    }
+
+    /**
+     * @return the back of the log
+     */
+    private static Color logBack() {
+        return Keys.dark() ? new Color(0x11111D) : LOG_BACK;
+    }
     /** Width of the labels at the start of a row. */
     private static final int LABEL_WIDTH = 66;
     /** Pixels the log moves for one notch of the mouse wheel. */
@@ -160,6 +279,13 @@ public final class TestPanel extends JPanel implements Game.Listener {
     /** The topic of the question to ask: "any topic" first, then every topic of the course. */
     private final JComboBox<Object> questionTopic = new JComboBox<>();
     private final JComboBox<Surprise> surprise = new JComboBox<>(Surprise.values());
+    /** The kind of square a click on the board puts there. */
+    private final JComboBox<SquareKind> squareKind = new JComboBox<>();
+    /** On: a click on a square of the board changes it to the chosen kind. */
+    private final OnOffSwitch editSwitch = new OnOffSwitch();
+    private boolean editing;
+    /** Receives the admin's choices. */
+    private final Listener choices;
     private final LogView log = new LogView();
     /** Why a choice was refused; long reasons wrap over several lines instead of being cut. */
     private final Widgets.Paragraph problem = new Widgets.Paragraph(" ", Theme.Fonts.SMALL, Theme.error(), WIDTH - 60)
@@ -186,9 +312,108 @@ public final class TestPanel extends JPanel implements Game.Listener {
      * @param game     the test game
      * @param listener receives the admin's choices
      */
+    /** The title of the panel; on a phone the sheet has its own title. */
+    private final JComponent heading = new Title(Assets.Texts.get("test.title").toUpperCase(java.util.Locale.ROOT));
+    /** The short neon line under the title. */
+    private final JComponent underline = new Keys.Underline(130);
+    /** {@code true} while the panel is in the sheet of a phone held upright. */
+    private boolean phone;
+
+    /**
+     * Fits the panel into the sheet of a phone held upright, or gives it back its column of the computer: on the phone
+     * it has no title (the sheet has one), and the parts of a row that do not fit go on to a second line.
+     *
+     * @param on {@code true} for a phone held upright
+     */
+    public void setPhone(boolean on) {
+        if (phone == on) {
+            return;
+        }
+        phone = on;
+        heading.setVisible(!on);
+        underline.setVisible(!on);
+        setBorder(on ? BorderFactory.createEmptyBorder(4, 2, 10, 2) : BorderFactory.createEmptyBorder(24, 18, 16, 18));
+        arrangeRows(this, on);
+        revalidate();
+        repaint();
+    }
+
+    /**
+     * Gives every row of the boxes the layout of the phone (the parts go on to a second line when they do not fit),
+     * or gives it back the layout it had.
+     */
+    private static void arrangeRows(Container box, boolean phone) {
+        for (Component part : box.getComponents()) {
+            if (part instanceof Box panelBox) {
+                panelBox.setPhone(phone);
+            }
+            if (part instanceof JPanel row && row.getClientProperty(ROW) instanceof LayoutManager grid) {
+                row.setLayout(phone ? new Widgets.WrapLayout(FlowLayout.LEADING, 6, 4) : grid);
+                for (Component inRow : row.getComponents()) {
+                    if (inRow instanceof JComponent control) {
+                        compact(control, phone);
+                    }
+                }
+            } else if (part instanceof Container inner) {
+                arrangeRows(inner, phone);
+            }
+        }
+    }
+
+    /** Keeps the size and letters a part of a row has on a computer, while it is smaller on a phone. */
+    private static final String COMPUTER_SIZE = "testPanel.computerSize";
+    /** The height of a row on a phone, as in the approved phone screen. */
+    private static final int PHONE_ROW = 30;
+
+    /**
+     * Makes a part of a row smaller on a phone, as in the approved phone screen (drop-downs, number fields, keys and
+     * words in a row of their own size), or gives it back the size and letters it has on a computer.
+     *
+     * @param part  the part of the row
+     * @param phone {@code true} for a phone held upright
+     */
+    private static void compact(JComponent part, boolean phone) {
+        if (phone && part.getClientProperty(COMPUTER_SIZE) == null) {
+            part.putClientProperty(COMPUTER_SIZE, new Object[]{part.isPreferredSizeSet() ? part.getPreferredSize()
+                    : null, part.isMinimumSizeSet() ? part.getMinimumSize() : null, part.isMaximumSizeSet()
+                    ? part.getMaximumSize() : null, part.getFont()});
+        }
+        if (!phone) {
+            if (part.getClientProperty(COMPUTER_SIZE) instanceof Object[] kept) {
+                part.setPreferredSize((Dimension) kept[0]);
+                part.setMinimumSize((Dimension) kept[1]);
+                part.setMaximumSize((Dimension) kept[2]);
+                part.setFont((Font) kept[3]);
+            }
+            return;
+        }
+        boolean stretch = Boolean.TRUE.equals(part.getClientProperty(STRETCH));
+        Dimension size;
+        if (part instanceof JComboBox<?> || part instanceof JSpinner) {
+            part.setFont(Theme.Fonts.baseFont(13, true));
+            size = new Dimension(stretch ? 150 : 58, PHONE_ROW);
+        } else if (part instanceof AbstractButton key) {
+            key.setFont(Theme.Fonts.baseFont(14, true));
+            key.setPreferredSize(null);
+            FontMetrics fm = key.getFontMetrics(key.getFont());
+            size = new Dimension(Math.max(62, fm.stringWidth(key.getText()) + 28), PHONE_ROW + 2);
+        } else if (part instanceof JLabel label) {
+            boolean rowLabel = Boolean.TRUE.equals(label.getClientProperty(ROW_LABEL));
+            label.setFont(Theme.Fonts.baseFont(rowLabel ? 13 : 12, rowLabel));
+            label.setPreferredSize(null);
+            size = new Dimension(label.getPreferredSize().width, PHONE_ROW);
+        } else {
+            return;
+        }
+        part.setPreferredSize(size);
+        part.setMinimumSize(size);
+        part.setMaximumSize(size);
+    }
+
     public TestPanel(Game.State game, Listener listener) {
         super(new GridBagLayout());
         this.game = game;
+        this.choices = listener;
         setOpaque(false);
         setBorder(BorderFactory.createEmptyBorder(24, 18, 16, 18));
         GridBagConstraints c = new GridBagConstraints();
@@ -199,21 +424,21 @@ public final class TestPanel extends JPanel implements Game.Listener {
         c.insets = new Insets(0, 0, 6, 0);
 
         // Title in the middle, with the short neon line under it.
-        add(new Title(Assets.Texts.get("test.title").toUpperCase(java.util.Locale.ROOT)), c);
+        add(heading, c);
         c.gridy++;
         c.insets = new Insets(0, 0, 10, 0);
-        add(new Keys.Underline(130), c);
-        c.insets = new Insets(0, 0, 6, 0);
+        add(underline, c);
+        c.insets = new Insets(0, 0, 14, 0);
 
-        for (Box box : List.of(rollBox(listener), moveBox(listener), questionBox(listener), surpriseBox(listener),
-                timerBox(listener))) {
+        for (Box box : List.of(rollBox(listener), moveBox(listener), boardBox(), questionBox(listener),
+                surpriseBox(listener), timerBox(listener))) {
             c.gridy++;
             add(box, c);
         }
 
         // End the game, in the middle, and under it why a choice was refused.
         c.gridy++;
-        c.insets = new Insets(0, 0, 4, 0);
+        c.insets = new Insets(2, 0, 12, 0);
         add(finishRow(listener), c);
         c.gridy++;
         c.insets = new Insets(0, 0, 6, 0);
@@ -261,7 +486,7 @@ public final class TestPanel extends JPanel implements Game.Listener {
     private Box moveBox(Listener listener) {
         panther.addActionListener(e -> updateSquareRange());
         player.onChange(this::updateSquareRange);
-        Widgets.Button move = button(Assets.Texts.get("test.move"), Theme.Brand.LIGHT_PURPLE, Theme.Brand.DEEP_PURPLE);
+        Widgets.Button move = button(Assets.Texts.get("test.move"), new Color(0x2CC8FF), new Color(0x2E8BFF));
         // The move itself is written in the log when the game reports it.
         move.addActionListener(e -> run(() -> listener.moveChosen(selectedPiece(), (Integer) steps.getValue())));
         Widgets.Button put = button(Assets.Texts.get("test.put"), new Color(0xFF7AB6), PINK);
@@ -284,6 +509,70 @@ public final class TestPanel extends JPanel implements Game.Listener {
                 put);
         moving.line(tip);
         return moving;
+    }
+
+    /**
+     * @return the box that changes the board: the kind of square and a switch; while it is on, a click on a square of
+     *         the board changes it to that kind. Under them, how to take a panther across the board.
+     */
+    private Box boardBox() {
+        for (SquareKind kind : SquareKind.of(game.level())) {
+            squareKind.addItem(kind);
+        }
+        squareKind.setRenderer(renderer(v -> v instanceof SquareKind k ? k.text() : v));
+        editSwitch.setOn(false);
+        editSwitch.setToolTipText(Assets.Texts.get("test.boardEdit"));
+        editSwitch.onChange(on -> {
+            editing = on;
+            editSwitch.setOn(on);
+        });
+        Box board = new Box(Assets.Texts.get("test.board"));
+        board.row(label(Assets.Texts.get("test.boardKind")), stretch(squareKind), editSwitch);
+        board.line(hint(Assets.Texts.get("test.boardHint")));
+        return board;
+    }
+
+    @Override
+    public void squareClicked(Square square) {
+        if (!editing || !(squareKind.getSelectedItem() instanceof SquareKind kind)) {
+            return;
+        }
+        run(() -> {
+            if (choices.squareChosen(square, kind.type(), kind.level())) {
+                log.add("BOARD", Theme.Brand.GOLD, Assets.Texts.get("test.log.square", kind.text()));
+            }
+        });
+    }
+
+    @Override
+    public void pantherDropped(Piece piece, Square square, boolean inCastle) {
+        run(() -> {
+            if (inCastle) {
+                if (choices.placeChosen(piece, Piece.IN_CASTLE)) {
+                    log.add("PUT", PINK, Assets.Texts.get("test.log.placed", piece.owner().name(), piece.number(),
+                            squareText(Piece.IN_CASTLE)));
+                }
+                return;
+            }
+            int progress = square == null ? -2 : piece.path().indexOf(square);
+            if (progress == piece.lastIndex()) {
+                if (choices.homeChosen(piece)) {
+                    log.add("PUT", PINK, Assets.Texts.get("test.log.home", piece.owner().name(), piece.number()));
+                }
+            } else if (progress < 0) {
+                showProblem(Assets.Texts.get("test.notOnPath", piece.owner().name(), piece.number()));
+            } else if (choices.placeChosen(piece, progress)) {
+                log.add("PUT", PINK, Assets.Texts.get("test.log.placed", piece.owner().name(), piece.number(),
+                        squareText(progress)));
+            }
+        });
+    }
+
+    /**
+     * Tells the admin that this square keeps its kind.
+     */
+    public void showSquareFixed() {
+        showProblem(Assets.Texts.get("test.squareFixed"));
     }
 
     /**
@@ -322,7 +611,7 @@ public final class TestPanel extends JPanel implements Game.Listener {
      */
     private Box surpriseBox(Listener listener) {
         surprise.setRenderer(renderer(v -> v instanceof Surprise s ? Assets.Texts.surpriseTitle(s) : v));
-        Widgets.Button draw = button(Assets.Texts.get("test.draw"), new Color(0x2CC8FF), new Color(0x2E8BFF));
+        Widgets.Button draw = button(Assets.Texts.get("test.draw"), new Color(0xFF7AB6), PINK);
         draw.addActionListener(e -> run(() -> listener.surpriseChosen((Surprise) surprise.getSelectedItem())));
         Box surprises = new Box(Assets.Texts.get("test.surprise"));
         surprises.row(stretch(surprise), draw);
@@ -407,7 +696,7 @@ public final class TestPanel extends JPanel implements Game.Listener {
         JScrollPane logScroll = new JScrollPane(log, ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,
                 ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
         logScroll.setBorder(BorderFactory.createLineBorder(new Color(0xE4DCFA), 2, true));
-        logScroll.getViewport().setBackground(LOG_BACK);
+        logScroll.getViewport().setBackground(logBack());
         logScroll.setPreferredSize(new Dimension(WIDTH - 60, 210));
         logScroll.setMinimumSize(new Dimension(WIDTH - 60, 170));
         logScroll.getVerticalScrollBar().setUnitIncrement(LOG_SCROLL_STEP);
@@ -423,7 +712,8 @@ public final class TestPanel extends JPanel implements Game.Listener {
      * direction and lines up the labels of each box.
      */
     private void styleFields() {
-        for (JComboBox<?> combo : List.of(step, multiplier, panther, questionLevel, questionTopic, surprise)) {
+        for (JComboBox<?> combo : List.of(step, multiplier, panther, questionLevel, questionTopic, surprise,
+                squareKind)) {
             styleCombo(combo);
         }
         styleSpinner(steps);
@@ -445,7 +735,7 @@ public final class TestPanel extends JPanel implements Game.Listener {
 
     @Override
     public Dimension getPreferredSize() {
-        return new Dimension(WIDTH, super.getPreferredSize().height);
+        return new Dimension(phone ? 100 : WIDTH, super.getPreferredSize().height);
     }
 
     /**
@@ -518,7 +808,8 @@ public final class TestPanel extends JPanel implements Game.Listener {
     }
 
     /**
-     * The white card with a dark frame and the neon stripe of the game along its top.
+     * The card with a frame and the neon stripe of the game along its top: white with a dark frame on the light look,
+     * the dark panel color with a soft frame on the dark look.
      */
     @Override
     protected void paintComponent(Graphics g) {
@@ -527,17 +818,17 @@ public final class TestPanel extends JPanel implements Game.Listener {
         int w = getWidth();
         int h = getHeight();
         RoundRectangle2D card = new RoundRectangle2D.Double(3, 3, w - 6, h - 6, 24, 24);
-        g2.setColor(Color.WHITE);
+        g2.setColor(panelFace());
         g2.fill(card);
         // The neon stripe along the top, raised by a dark edge under it.
         Shape clip = g2.getClip();
         g2.clip(card);
         g2.setPaint(new LinearGradientPaint(3, 0, w - 3, 0, new float[]{0f, 0.5f, 1f}, Keys.STRIPE));
         g2.fillRect(3, 3, w - 6, 9);
-        g2.setColor(INK);
+        g2.setColor(shadow());
         g2.fillRect(3, 12, w - 6, 2);
         g2.setClip(clip);
-        g2.setColor(INK);
+        g2.setColor(frame());
         g2.setStroke(new BasicStroke(2.5f));
         g2.draw(card);
         g2.dispose();
@@ -801,6 +1092,8 @@ public final class TestPanel extends JPanel implements Game.Listener {
 
     /** Marks the label at the start of a row. */
     private static final String ROW_LABEL = "testPanel.rowLabel";
+    /** Marks a row of a box; it holds the layout of the row on a computer. */
+    private static final String ROW = "testPanel.row";
 
     /**
      * Lets a control take the width that is left in its row.
@@ -819,7 +1112,7 @@ public final class TestPanel extends JPanel implements Game.Listener {
     private static JLabel label(String text) {
         JLabel label = new JLabel(text);
         label.setFont(Theme.Fonts.BOLD);
-        label.setForeground(INK);
+        label.setForeground(letters());
         return label;
     }
 
@@ -829,7 +1122,7 @@ public final class TestPanel extends JPanel implements Game.Listener {
     private static JLabel unit(String text) {
         JLabel unit = new JLabel(text);
         unit.setFont(Theme.Fonts.baseFont(15, false));
-        unit.setForeground(MUTED);
+        unit.setForeground(muted());
         return unit;
     }
 
@@ -846,7 +1139,7 @@ public final class TestPanel extends JPanel implements Game.Listener {
      * A small hint, wrapped to the width of a box.
      */
     private static JComponent hint(String text) {
-        return new Widgets.Paragraph(text, Theme.Fonts.SMALL, MUTED, WIDTH - 90);
+        return new Widgets.Paragraph(text, Theme.Fonts.SMALL, muted(), WIDTH - 90);
     }
 
     /**
@@ -874,9 +1167,9 @@ public final class TestPanel extends JPanel implements Game.Listener {
                 JLabel c = (JLabel) super.getListCellRendererComponent(list, shown.apply(value), index, selected, focus);
                 c.setHorizontalAlignment(SwingConstants.CENTER);
                 c.setFont(Theme.Fonts.baseFont(15, true));
-                c.setBackground(selected ? TINT : Color.WHITE);
+                c.setBackground(selected ? tint() : face());
                 c.setOpaque(index >= 0);
-                c.setForeground(list.isEnabled() ? INK : MUTED);
+                c.setForeground(list.isEnabled() ? letters() : muted());
                 // The value in the closed key sits in the middle of the face next to the arrow box, which leaves room
                 // for two digits in the small fields.
                 c.setBorder(index < 0 ? BorderFactory.createEmptyBorder()
@@ -906,8 +1199,8 @@ public final class TestPanel extends JPanel implements Game.Listener {
         combo.setUI(new Keys.DropDownLook(() -> arrowButton(true), null) {
             @Override
             protected void paintFace(Graphics2D g2, JComponent c, Rectangle arrowBox) {
-                Keys.paintKey(g2, c, c.isEnabled() ? SIDE : FIELD_BORDER, TINT, arrowBox, true, Color.WHITE,
-                        c.isEnabled() ? INK : FIELD_BORDER);
+                Keys.paintKey(g2, c, c.isEnabled() ? SIDE : fieldBorder(), tint(), arrowBox, true, face(),
+                        c.isEnabled() ? frame() : fieldBorder());
             }
 
             @Override
@@ -931,8 +1224,8 @@ public final class TestPanel extends JPanel implements Game.Listener {
             }
         });
         // The look-and-feel sets its own colors when the new look is installed, so these come after it.
-        combo.setBackground(Color.WHITE);
-        combo.setForeground(INK);
+        combo.setBackground(face());
+        combo.setForeground(letters());
         // Room for the side under the key.
         combo.setBorder(BorderFactory.createEmptyBorder(1, 4, 1 + Keys.DEPTH, 2));
     }
@@ -971,7 +1264,7 @@ public final class TestPanel extends JPanel implements Game.Listener {
                 }
                 p.closePath();
                 // The arrow lies in the light purple box the key paints behind it.
-                g2.setColor(isEnabled() ? INK : FIELD_BORDER);
+                g2.setColor(isEnabled() ? letters() : fieldBorder());
                 g2.fill(p);
                 g2.dispose();
             }
@@ -998,7 +1291,7 @@ public final class TestPanel extends JPanel implements Game.Listener {
                     }
                 }
                 Graphics2D g2 = (Graphics2D) g.create();
-                Keys.paintKey(g2, c, SIDE, TINT, arrows, false, Color.WHITE, INK);
+                Keys.paintKey(g2, c, SIDE, tint(), arrows, false, face(), frame());
                 g2.dispose();
                 super.paint(g, c);
             }
@@ -1021,7 +1314,7 @@ public final class TestPanel extends JPanel implements Game.Listener {
         });
         spinner.setFont(Theme.Fonts.baseFont(15, true));
         spinner.setOpaque(false);
-        spinner.setBackground(Color.WHITE);
+        spinner.setBackground(face());
         // Room for the side under the key; the arrows touch the end of the key.
         spinner.setBorder(BorderFactory.createEmptyBorder(2, 4, 2 + Keys.DEPTH, 2));
         // Plain digits and a plain minus in every language: a Hebrew or Arabic number format would add an invisible
@@ -1042,9 +1335,9 @@ public final class TestPanel extends JPanel implements Game.Listener {
             JFormattedTextField field = editor.getTextField();
             editor.setOpaque(false);
             field.setOpaque(false);
-            field.setBackground(Color.WHITE);
-            field.setForeground(INK);
-            field.setCaretColor(INK);
+            field.setBackground(face());
+            field.setForeground(letters());
+            field.setCaretColor(letters());
             field.setFont(Theme.Fonts.baseFont(15, true));
             field.setHorizontalAlignment(SwingConstants.CENTER);
             field.setBorder(BorderFactory.createEmptyBorder());
@@ -1097,16 +1390,31 @@ public final class TestPanel extends JPanel implements Game.Listener {
          * @param action  a small button at the end of the heading, or {@code null}
          * @param inner   {@code true} for a light lavender box with a dashed frame inside another box
          */
+        /** The heading of the box. */
+        private final JLabel title;
+
+        /**
+         * Makes the box smaller on a phone, as in the approved phone screen: less room inside and a smaller heading.
+         *
+         * @param phone {@code true} for a phone held upright
+         */
+        void setPhone(boolean phone) {
+            setBorder(inner ? BorderFactory.createEmptyBorder(phone ? 4 : 8, 6, 4, 6)
+                    : phone ? BorderFactory.createEmptyBorder(10, 12, 10 + 4, 12 + 4)
+                    : BorderFactory.createEmptyBorder(12, 14, 14 + 4, 14 + 4));
+            title.setFont(Theme.Fonts.comicFont(inner ? (phone ? 14f : 15f) : (phone ? 19f : 21f), title.getText()));
+        }
+
         Box(String heading, JComponent action, boolean inner) {
             super(new GridBagLayout());
             this.inner = inner;
             setOpaque(false);
             setBorder(inner ? BorderFactory.createEmptyBorder(8, 6, 4, 6)
-                    : BorderFactory.createEmptyBorder(10, 14, 12 + 4, 14 + 4));
-            JLabel title = new JLabel(heading.toUpperCase(java.util.Locale.ROOT));
-            title.setFont(Theme.Fonts.techFont(inner ? 12f : 14f, title.getText()));
+                    : BorderFactory.createEmptyBorder(12, 14, 14 + 4, 14 + 4));
+            title = new JLabel(heading.toUpperCase(java.util.Locale.ROOT));
+            title.setFont(Theme.Fonts.comicFont(inner ? 15f : 21f, title.getText()));
             // Dark headings; a box of the panel has a small pink-purple mark before its heading.
-            title.setForeground(inner ? PURPLE : INK);
+            title.setForeground(inner ? (Keys.dark() ? Theme.neonPurple() : PURPLE) : letters());
             if (!inner) {
                 title.setIcon(new Icon() {
                     @Override
@@ -1176,6 +1484,7 @@ public final class TestPanel extends JPanel implements Game.Listener {
                 }
                 row.add(part, g);
             }
+            row.putClientProperty(ROW, row.getLayout());
             line(row);
         }
 
@@ -1210,9 +1519,9 @@ public final class TestPanel extends JPanel implements Game.Listener {
             if (inner) {
                 // A light lavender box with a dashed lavender frame.
                 RoundRectangle2D box = new RoundRectangle2D.Double(1, 1, getWidth() - 2, getHeight() - 2, 12, 12);
-                g2.setColor(new Color(0xF4F0FF));
+                g2.setColor(Keys.dark() ? new Color(0x1C1A33) : new Color(0xF4F0FF));
                 g2.fill(box);
-                g2.setColor(FIELD_BORDER);
+                g2.setColor(fieldBorder());
                 g2.setStroke(new BasicStroke(1.8f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 10f,
                         new float[]{6f, 4f}, 0f));
                 g2.draw(box);
@@ -1221,12 +1530,12 @@ public final class TestPanel extends JPanel implements Game.Listener {
                 int s = 4;
                 RoundRectangle2D box = new RoundRectangle2D.Double(1.25, 1.25, getWidth() - s - 2.5,
                         getHeight() - s - 2.5, 16, 16);
-                g2.setColor(INK);
+                g2.setColor(shadow());
                 g2.fill(new RoundRectangle2D.Double(1.25 + s, 1.25 + s, getWidth() - s - 2.5, getHeight() - s - 2.5,
                         16, 16));
-                g2.setColor(Color.WHITE);
+                g2.setColor(face());
                 g2.fill(box);
-                g2.setColor(INK);
+                g2.setColor(frame());
                 g2.setStroke(new BasicStroke(2.5f));
                 g2.draw(box);
             }
@@ -1270,10 +1579,10 @@ public final class TestPanel extends JPanel implements Game.Listener {
             String shown = Assets.Texts.directional(text);
             int x = (getWidth() - fm.stringWidth(shown)) / 2;
             float y = (getHeight() + fm.getAscent() - fm.getDescent()) / 2f;
-            // A soft blue shadow, then the dark letters.
-            g2.setColor(new Color(0xA5D8FF));
+            // A soft blue shadow, then the letters: dark on the light look, white on the dark look.
+            g2.setColor(Keys.dark() ? new Color(0x2563EB) : new Color(0xA5D8FF));
             g2.drawString(shown, x + 2, y + 2);
-            g2.setColor(new Color(0x2A2560));
+            g2.setColor(Keys.dark() ? Color.WHITE : new Color(0x2A2560));
             g2.drawString(shown, x, y);
             g2.dispose();
         }
@@ -1347,13 +1656,13 @@ public final class TestPanel extends JPanel implements Game.Listener {
          */
         private void openList() {
             JPopupMenu menu = new JPopupMenu();
-            menu.setBorder(BorderFactory.createLineBorder(FIELD_BORDER, 2));
-            menu.setBackground(Color.WHITE);
+            menu.setBorder(BorderFactory.createLineBorder(fieldBorder(), 2));
+            menu.setBackground(face());
             for (Player p : players) {
                 JMenuItem item = new JMenuItem(Assets.Texts.nameAndColor(p));
                 item.setFont(font);
                 item.setForeground(new Color(p.color().rgb()).darker());
-                item.setBackground(p == selected ? new Color(0xEDE4FF) : Color.WHITE);
+                item.setBackground(p == selected ? tint() : face());
                 item.setHorizontalAlignment(SwingConstants.CENTER);
                 item.setPreferredSize(new Dimension(getWidth(), ROW_HEIGHT));
                 item.addActionListener(e -> {
@@ -1400,7 +1709,7 @@ public final class TestPanel extends JPanel implements Game.Listener {
             int h = getHeight();
             // A round key on a purple side, the arrow in a light purple box at the end.
             Rectangle box = new Rectangle(rtl ? 2 : w - ARROW_WIDTH - 4, 0, ARROW_WIDTH + 2, h);
-            Keys.paintKey(g2, this, SIDE, TINT, box, true, Color.WHITE, INK);
+            Keys.paintKey(g2, this, SIDE, tint(), box, true, face(), frame());
             h -= Keys.DEPTH;
             double ax = box.getCenterX();
             double cy = h / 2.0;
@@ -1409,7 +1718,7 @@ public final class TestPanel extends JPanel implements Game.Listener {
             arrow.lineTo(ax + 5, cy - 2);
             arrow.lineTo(ax, cy + 4);
             arrow.closePath();
-            g2.setColor(INK);
+            g2.setColor(letters());
             g2.fill(arrow);
             if (selected != null) {
                 // The color dot and the name together in the middle of the field.
@@ -1423,7 +1732,7 @@ public final class TestPanel extends JPanel implements Game.Listener {
                 double tx = rtl ? start : start + dot + 8;
                 g2.setColor(new Color(selected.color().rgb()));
                 g2.fill(new java.awt.geom.Ellipse2D.Double(dx, (h - dot) / 2, dot, dot));
-                g2.setColor(INK);
+                g2.setColor(letters());
                 g2.drawString(shown, (float) tx, (h + fm.getAscent() - fm.getDescent()) / 2f);
             }
             g2.dispose();
@@ -1436,7 +1745,7 @@ public final class TestPanel extends JPanel implements Game.Listener {
      */
     private static final class TimerBar extends JComponent {
 
-        private final Font font = Theme.Fonts.techFont(20f, "0:00");
+        private final Font font = Theme.Fonts.comicFont(22f, "0:00");
         private String text = " ";
         private Color from = Theme.Brand.LIGHT_PURPLE;
         private Color to = PURPLE;
@@ -1458,7 +1767,7 @@ public final class TestPanel extends JPanel implements Game.Listener {
             String time = String.format("%d:%02d", remaining / 60, remaining % 60);
             if (!on) {
                 text = Assets.Texts.get("test.timerOffShow");
-                from = new Color(0xECE8F6);
+                from = Keys.dark() ? new Color(0x22223A) : new Color(0xECE8F6);
                 to = from;
             } else {
                 text = Assets.Texts.get(paused ? "test.timerPausedShow" : "test.timerShow", time);
@@ -1508,15 +1817,15 @@ public final class TestPanel extends JPanel implements Game.Listener {
             boolean off = from.equals(to);
             // A round bar with a dark outline on a deeper side, and a small clock before the time.
             RoundRectangle2D under = new RoundRectangle2D.Double(1.5, 1.5 + Keys.DEPTH, w, h, h, h);
-            g2.setColor(off ? FIELD_BORDER : to.darker());
+            g2.setColor(off ? fieldBorder() : to.darker());
             g2.fill(under);
-            g2.setColor(INK);
+            g2.setColor(frame());
             g2.setStroke(new BasicStroke(2f));
             g2.draw(under);
             RoundRectangle2D bar = new RoundRectangle2D.Double(1.5, 1.5, w, h, h, h);
             g2.setPaint(new GradientPaint(0, 0, from, (float) w, 0, to));
             g2.fill(bar);
-            g2.setColor(INK);
+            g2.setColor(frame());
             g2.draw(bar);
             String shown = Assets.Texts.directional(text);
             Font f = font.canDisplayUpTo(shown) == -1 ? font : Theme.Fonts.baseFont(18, true);
@@ -1528,7 +1837,7 @@ public final class TestPanel extends JPanel implements Game.Listener {
             double start = 1.5 + (w - total) / 2;
             double cx = ltr ? start + clock / 2 : start + total - clock / 2;
             double cy = 1.5 + h / 2;
-            Color ink = off ? MUTED : Color.WHITE;
+            Color ink = off ? muted() : Color.WHITE;
             g2.setColor(ink);
             g2.setStroke(new BasicStroke(2f));
             g2.draw(new java.awt.geom.Ellipse2D.Double(cx - clock / 2, cy - clock / 2, clock, clock));
@@ -1621,11 +1930,11 @@ public final class TestPanel extends JPanel implements Game.Listener {
             RoundRectangle2D under = new RoundRectangle2D.Double(1.5, 1.5 + Keys.DEPTH, w - 3, h - 3, h - 3, h - 3);
             g2.setColor(new Color(0x16A34A));
             g2.fill(under);
-            g2.setColor(INK);
+            g2.setColor(frame());
             g2.setStroke(new BasicStroke(2f));
             g2.draw(under);
             RoundRectangle2D frame = new RoundRectangle2D.Double(1.5, 1.5, w - 3, h - 3, h - 3, h - 3);
-            g2.setColor(Color.WHITE);
+            g2.setColor(face());
             g2.fill(frame);
             Shape clip = g2.getClip();
             g2.clip(frame);
@@ -1645,9 +1954,10 @@ public final class TestPanel extends JPanel implements Game.Listener {
             String offText = Assets.Texts.get("settings.off").toUpperCase(java.util.Locale.ROOT);
             float base = (h + fm.getAscent() - fm.getDescent()) / 2f;
             int offX = ltr ? half : 0;
-            g2.setColor(on ? INK : MUTED);
+            // The chosen half is green with dark letters; the other half has the grey of the look.
+            g2.setColor(on ? INK : muted());
             g2.drawString(onText, onX + (half - fm.stringWidth(onText)) / 2f, base);
-            g2.setColor(on ? MUTED : INK);
+            g2.setColor(on ? muted() : INK);
             g2.drawString(offText, offX + (w - half - fm.stringWidth(offText)) / 2f, base);
             g2.dispose();
         }
@@ -1763,7 +2073,7 @@ public final class TestPanel extends JPanel implements Game.Listener {
             point.lineTo(middle, top - 6);
             point.lineTo(middle + 6, top + 1);
             point.closePath();
-            g2.setColor(Color.WHITE);
+            g2.setColor(face());
             g2.fill(bubble);
             g2.fill(point);
             g2.setColor(PINK);
@@ -1771,7 +2081,7 @@ public final class TestPanel extends JPanel implements Game.Listener {
             g2.draw(bubble);
             g2.drawLine(middle - 6, top, middle, top - 6);
             g2.drawLine(middle, top - 6, middle + 6, top);
-            g2.setColor(INK);
+            g2.setColor(letters());
             g2.drawString(shown, x + (w - fm.stringWidth(shown)) / 2f, top + 4 + fm.getAscent());
             g2.dispose();
         }
@@ -1796,7 +2106,7 @@ public final class TestPanel extends JPanel implements Game.Listener {
          */
         LogView() {
             setOpaque(true);
-            setBackground(LOG_BACK);
+            setBackground(logBack());
         }
 
         /**
@@ -1918,7 +2228,7 @@ public final class TestPanel extends JPanel implements Game.Listener {
                 g2.drawString(tag, (float) (tagX + 7), (float) (row + 1 + (18 + tf.getAscent() - tf.getDescent()) / 2.0));
                 // The text.
                 g2.setFont(Theme.Fonts.SMALL);
-                g2.setColor(INK);
+                g2.setColor(letters());
                 double textStart = GAP + PAD + TIME_WIDTH + 6 + pw + 8;
                 double lineY = row + Math.max(0, (20 - fm.getHeight()) / 2.0);
                 for (String line : lines) {
@@ -1937,6 +2247,21 @@ public final class TestPanel extends JPanel implements Game.Listener {
          * @return the fill of its box, its border, the fill of its time chip and the color of the time
          */
         private static Color[] tintOf(String tag) {
+            Color[] light = lightTintOf(tag);
+            if (!Keys.dark()) {
+                return light;
+            }
+            // On the dark look: a dark box with an edge of the color, and the time in a light shade of it.
+            Color edge = light[1];
+            return new Color[]{Theme.mix(edge, Theme.surfaceHighlight(), 0.12), Theme.mix(edge, Theme.surfaceHighlight(),
+                    0.7), Theme.mix(edge, Theme.surfaceHighlight(), 0.24), Theme.mix(edge, Color.WHITE, 0.6)};
+        }
+
+        /**
+         * @param tag the kind of a line
+         * @return the colors of {@link #tintOf} on the light look
+         */
+        private static Color[] lightTintOf(String tag) {
             return switch (tag) {
                 case "SMART" -> new Color[]{new Color(0xECFDF3), new Color(0x86EFAC), new Color(0xDCFCE7),
                         new Color(0x166534)};

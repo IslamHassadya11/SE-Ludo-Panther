@@ -103,6 +103,17 @@ class TestPanelTest {
         public boolean timeOutChosen() {
             return call("time out", () -> { });
         }
+
+        @Override
+        public boolean homeChosen(Piece piece) {
+            return call("home " + piece.number(), () -> game.testControls().placeHome(piece));
+        }
+
+        @Override
+        public boolean squareChosen(Square square, Square.Type type, Game.Level questionLevel) {
+            return call("square " + type + " " + questionLevel,
+                    () -> game.testControls().changeSquare(square, type, questionLevel));
+        }
     }
 
     /**
@@ -118,7 +129,8 @@ class TestPanelTest {
     }
 
     /**
-     * The drop-downs in their order on the panel: step, multiplier, panther, difficulty, topic, surprise.
+     * The drop-downs in their order on the panel: step, multiplier, panther, kind of square, difficulty, topic,
+     * surprise, seconds per turn.
      */
     private static List<JComboBox> combos(TestPanel panel) {
         return find(panel, JComboBox.class);
@@ -131,14 +143,14 @@ class TestPanelTest {
     void panelOffersEveryChoice() {
         TestPanel panel = new TestPanel(testGame(Game.Level.MEDIUM).state(), new Recorder());
         List<JComboBox> combos = combos(panel);
-        assertEquals(7, combos.size());
-        JComboBox<?> topic = combos.get(4);
+        assertEquals(8, combos.size());
+        JComboBox<?> topic = combos.get(5);
         assertEquals(Question.Topic.values().length + 1, topic.getItemCount());
         assertEquals(Assets.Texts.get("test.anyTopic"), topic.getItemAt(0));
         assertEquals(Question.Topic.MVC, topic.getItemAt(1 + Question.Topic.MVC.ordinal()));
-        assertEquals(Surprise.values().length, combos.get(5).getItemCount());
-        assertEquals(Game.Level.values().length, combos.get(3).getItemCount());
-        assertTrue(combos.get(6).getItemCount() > 1, "the seconds per turn of the timer");
+        assertEquals(Surprise.values().length, combos.get(6).getItemCount());
+        assertEquals(Game.Level.values().length, combos.get(4).getItemCount());
+        assertTrue(combos.get(7).getItemCount() > 1, "the seconds per turn of the timer");
     }
 
     /**
@@ -175,9 +187,9 @@ class TestPanelTest {
     void askPassesDifficultyAndTopic() {
         Recorder recorder = new Recorder();
         TestPanel panel = new TestPanel(testGame(Game.Level.MEDIUM).state(), recorder);
-        combos(panel).get(3).setSelectedItem(Game.Level.HARD);
+        combos(panel).get(4).setSelectedItem(Game.Level.HARD);
         button(panel, Assets.Texts.get("test.ask")).doClick();
-        combos(panel).get(4).setSelectedItem(Question.Topic.AGILE);
+        combos(panel).get(5).setSelectedItem(Question.Topic.AGILE);
         button(panel, Assets.Texts.get("test.ask")).doClick();
         assertEquals(List.of("question HARD null", "question HARD AGILE"), recorder.calls);
     }
@@ -189,7 +201,7 @@ class TestPanelTest {
     void showPassesTheChosenSurprise() {
         Recorder recorder = new Recorder();
         TestPanel panel = new TestPanel(testGame(Game.Level.MEDIUM).state(), recorder);
-        combos(panel).get(5).setSelectedItem(Surprise.BACK_TO_CASTLE);
+        combos(panel).get(6).setSelectedItem(Surprise.BACK_TO_CASTLE);
         button(panel, Assets.Texts.get("test.draw")).doClick();
         assertEquals(List.of("surprise BACK_TO_CASTLE"), recorder.calls);
     }
@@ -202,7 +214,65 @@ class TestPanelTest {
         TestPanel panel = new TestPanel(testGame(Game.Level.EASY).state(), new Recorder());
         assertFalse(button(panel, Assets.Texts.get("test.ask")).isEnabled());
         assertFalse(button(panel, Assets.Texts.get("test.draw")).isEnabled());
-        assertFalse(combos(panel).get(4).isEnabled());
+        assertFalse(combos(panel).get(5).isEnabled());
+    }
+
+    /**
+     * The Board part offers the kinds of square of the level: questions of each difficulty and surprises only where
+     * the level has them.
+     */
+    @Test
+    void boardPartOffersTheKindsOfTheLevel() {
+        JComboBox<?> medium = combos(new TestPanel(testGame(Game.Level.MEDIUM).state(), new Recorder())).get(3);
+        assertEquals(Game.Level.values().length + 3, medium.getItemCount());
+        JComboBox<?> easy = combos(new TestPanel(testGame(Game.Level.EASY).state(), new Recorder())).get(3);
+        assertEquals(2, easy.getItemCount());
+    }
+
+    /**
+     * A click on a square of the board changes it only while the Board switch is on, to the chosen kind, and the log
+     * says so.
+     */
+    @Test
+    void aClickChangesASquareOnlyWhileTheSwitchIsOn() {
+        Recorder recorder = new Recorder();
+        Game game = testGame(Game.Level.MEDIUM);
+        recorder.game = game;
+        TestPanel panel = new TestPanel(game.state(), recorder);
+        Square plain = game.board().sharedTrack().stream().filter(s -> s.type() == Square.Type.REGULAR)
+                .findFirst().orElseThrow();
+        panel.squareClicked(plain);
+        assertTrue(recorder.calls.isEmpty(), "the switch starts off");
+        JComponent onOff = find(panel, JComponent.class).stream()
+                .filter(c -> Assets.Texts.get("test.boardEdit").equals(c.getToolTipText())).findFirst().orElseThrow();
+        onOff.setSize(60, 30);
+        onOff.dispatchEvent(new java.awt.event.MouseEvent(onOff, java.awt.event.MouseEvent.MOUSE_PRESSED, 0, 0,
+                onOff.getComponentOrientation().isLeftToRight() ? 5 : 55, 10, 1, false));
+        combos(panel).get(3).setSelectedIndex(Game.Level.values().length);
+        panel.squareClicked(plain);
+        assertEquals(List.of("square SURPRISE null"), recorder.calls);
+        assertTrue(panel.logLines().stream().anyMatch(l -> l.startsWith("BOARD:")), panel.logLines().toString());
+    }
+
+    /**
+     * A panther dropped on its castle goes back there, one dropped on the home goes home, and one dropped on a square
+     * that is not on its path is not moved: the panel says why.
+     */
+    @Test
+    void aDroppedPantherGoesWhereItWasDropped() {
+        Recorder recorder = new Recorder();
+        Game game = testGame(Game.Level.MEDIUM);
+        recorder.game = game;
+        TestPanel panel = new TestPanel(game.state(), recorder);
+        Piece piece = game.currentPlayer().pieces().get(0);
+        List<Square> path = piece.path();
+        panel.pantherDropped(piece, path.get(7), false);
+        panel.pantherDropped(piece, null, true);
+        panel.pantherDropped(piece, path.get(piece.lastIndex()), false);
+        Square elsewhere = game.board().squares().stream().filter(s -> !path.contains(s)).findFirst().orElseThrow();
+        panel.pantherDropped(piece, elsewhere, false);
+        assertEquals(List.of("place 1 7", "place 1 -1", "home 1"), recorder.calls);
+        assertTrue(panel.logLines().stream().anyMatch(l -> l.startsWith("NO:")), panel.logLines().toString());
     }
 
     /**
@@ -261,7 +331,7 @@ class TestPanelTest {
         Player islam = game.currentPlayer();
         Piece piece = islam.pieces().get(0);
         game.testControls().placePiece(piece, 10);
-        combos(panel).get(4).setSelectedItem(Question.Topic.MVC);
+        combos(panel).get(5).setSelectedItem(Question.Topic.MVC);
         button(panel, Assets.Texts.get("test.ask")).doClick();
         game.answer(1);
         game.continueAfterAnswer();
