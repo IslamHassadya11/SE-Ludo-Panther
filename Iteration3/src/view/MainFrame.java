@@ -31,6 +31,7 @@ public final class MainFrame extends JFrame {
                 onCloseRequested.run();
             }
         });
+        showProgramIcon();
         content.setBackground(Theme.background());
         setContentPane(content);
         setGlassPane(transition);
@@ -50,11 +51,34 @@ public final class MainFrame extends JFrame {
     }
 
     /**
+     * Shows the game's own panther icon in the title bar and the taskbar, in place of the plain Java icon. The
+     * dialogs of this window show it too. On a system with a dock (macOS) the dock gets the largest picture.
+     */
+    private void showProgramIcon() {
+        java.util.List<Image> icons = Assets.Images.appIcons();
+        if (icons.isEmpty()) {
+            return;
+        }
+        setIconImages(icons);
+        try {
+            if (Taskbar.isTaskbarSupported() && Taskbar.getTaskbar().isSupported(Taskbar.Feature.ICON_IMAGE)) {
+                Taskbar.getTaskbar().setIconImage(icons.get(icons.size() - 1));
+            }
+        } catch (UnsupportedOperationException | SecurityException e) {
+            // The window still has its icon; only the dock keeps the system's default picture.
+        }
+    }
+
+    /**
      * @param name   screen key
      * @param screen screen component (it may be wrapped, e.g. in a scroll pane)
      */
     public void addScreen(String name, JComponent screen) {
         content.add(screen, name);
+        if (screen instanceof GamePanel) {
+            // The gear of the game screen sits in the row of Rules and Quit Game, so it follows that row.
+            screen.addPropertyChangeListener(GamePanel.KEYS_ROW_MOVED, e -> placeCornerButtons());
+        }
     }
 
     /**
@@ -69,8 +93,20 @@ public final class MainFrame extends JFrame {
         java.awt.image.BufferedImage before = animate ? snapshot() : null;
         cards.show(content, name);
         current = name;
+        placeCornerButtons();
         if (before != null) {
             transition.play(before);
+        }
+    }
+
+    /**
+     * Gives the keyboard focus to the first control of the screen on display, for players who use the keyboard only.
+     */
+    public void focusFirstControl() {
+        for (Component screen : content.getComponents()) {
+            if (screen.isVisible() && screen instanceof Container container) {
+                FocusReader.focusFirst(container);
+            }
         }
     }
 
@@ -152,8 +188,27 @@ public final class MainFrame extends JFrame {
     private void placeCornerButtons() {
         Rectangle area = getContentPane().getBounds();
         boolean ltr = getComponentOrientation().isLeftToRight();
+        // On a phone held upright the gear is the smaller one of the approved phone screens, 14 from the corner.
+        boolean phone = Theme.Phone.upright(this);
+        settingsButton.setPhoneLook(phone);
+        int edge = phone ? Theme.Phone.SIDE : 16;
         Dimension g = settingsButton.getPreferredSize();
-        settingsButton.setBounds(ltr ? area.x + area.width - g.width - 16 : area.x + 16, area.y + 12, g.width, g.height);
+        int top = area.y + (phone ? Theme.Phone.TOP : 12);
+        // The game screen of a phone, upright or sideways, has its menu key where the gear would be; Settings is in
+        // its list. On a computer the gear of the game screen sits down next to Rules and Quit Game.
+        boolean gameShown = false;
+        for (Component screen : content.getComponents()) {
+            if (screen.isVisible() && screen instanceof GamePanel game) {
+                gameShown = true;
+                Rectangle row = game.keysRow();
+                if (!phone && row != null) {
+                    top = SwingUtilities.convertPoint(game, 0, row.y + row.height / 2, getLayeredPane()).y
+                            - g.height / 2;
+                }
+            }
+        }
+        settingsButton.setBounds(ltr ? area.x + area.width - g.width - edge : area.x + edge, top, g.width, g.height);
+        settingsButton.setVisible(cornerVisible && !((phone || Theme.Phone.sideways(this)) && gameShown));
     }
 
     /**
@@ -167,7 +222,18 @@ public final class MainFrame extends JFrame {
      * @param visible {@code false} to hide the gear (on the Settings screen)
      */
     public void setCornerButtonsVisible(boolean visible) {
-        settingsButton.setVisible(visible);
+        cornerVisible = visible;
+        placeCornerButtons();
+    }
+
+    /** {@code false} while the screen on display hides the gear (the Settings screen). */
+    private boolean cornerVisible = true;
+
+    /**
+     * Opens the settings, as the gear does; the game screen of a phone has its menu key in its place.
+     */
+    public void openSettings() {
+        settingsButton.doClick();
     }
 
     @Override
