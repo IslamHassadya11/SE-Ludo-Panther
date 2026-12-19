@@ -120,6 +120,16 @@ public final class TestModeController implements TestPanel.Listener {
     }
 
     @Override
+    public boolean homeChosen(Piece piece) {
+        return new TestChoice.PlaceHome(piece).carryOut(game, panel, admins.admin());
+    }
+
+    @Override
+    public boolean squareChosen(Square square, Square.Type type, Game.Level questionLevel) {
+        return new TestChoice.ChangeSquare(square, type, questionLevel).carryOut(game, panel, admins.admin());
+    }
+
+    @Override
     public boolean moveChosen(Piece piece, int steps) {
         return new TestChoice.MovePanther(piece, steps).carryOut(game, panel, admins.admin());
     }
@@ -322,6 +332,61 @@ public final class TestModeController implements TestPanel.Listener {
          * MOVE: a panther moves by the rules of the game. MOVE plays a turn, so it is allowed only for a panther of the
          * player whose turn it is; for another panther the panel says whose turn it is.
          */
+        /**
+         * Puts a panther at home, as if it had walked all the way.
+         */
+        static final class PlaceHome extends TestChoice {
+
+            private final Piece piece;
+
+            /**
+             * @param piece the panther
+             */
+            PlaceHome(Piece piece) {
+                this.piece = piece;
+            }
+
+            @Override
+            protected Outcome apply(Game game) {
+                return game.testControls().placeHome(piece);
+            }
+        }
+
+        /**
+         * Changes a square of the board to another kind.
+         */
+        static final class ChangeSquare extends TestChoice {
+
+            private final Square square;
+            private final Square.Type type;
+            private final Game.Level questionLevel;
+
+            /**
+             * @param square        the square
+             * @param type          its new kind
+             * @param questionLevel the difficulty of a question square, or {@code null}
+             */
+            ChangeSquare(Square square, Square.Type type, Game.Level questionLevel) {
+                this.square = square;
+                this.type = type;
+                this.questionLevel = questionLevel;
+            }
+
+            @Override
+            protected Outcome apply(Game game) {
+                return game.testControls().changeSquare(square, type, questionLevel);
+            }
+
+            @Override
+            protected void explainRefusal(TestPanel panel, Outcome refusal) {
+                if (refusal == Outcome.DOES_NOT_FIT) {
+                    panel.showSquareFixed();
+                } else {
+                    panel.showRefused();
+                }
+            }
+        }
+
         static final class MovePanther extends TestChoice {
 
             private final Piece piece;

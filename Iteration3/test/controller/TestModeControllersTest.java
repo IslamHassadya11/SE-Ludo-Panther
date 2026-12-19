@@ -41,6 +41,39 @@ class TestModeControllersTest {
     }
 
     /**
+     * Only a game in which every player is a computer opponent counts as a game that the people just watch.
+     */
+    @Test
+    void aGameOfComputersOnlyIsWatched() {
+        Player.Setup person = new Player.Setup("Dana", Player.Color.PRESETS.get(0));
+        Player.Setup first = new Player.Setup("CPU 1", Player.Color.PRESETS.get(0), ComputerPlayer.Skill.EASY);
+        Player.Setup second = new Player.Setup("CPU 2", Player.Color.PRESETS.get(2), ComputerPlayer.Skill.HARD);
+        assertTrue(SetupController.onlyComputers(List.of(first, second)));
+        assertFalse(SetupController.onlyComputers(List.of(person, second)));
+        assertFalse(SetupController.onlyComputers(PLAYERS));
+        assertFalse(SetupController.onlyComputers(List.of()));
+    }
+
+    /**
+     * The match is built for the chosen way to play; two teams are refused without four players.
+     */
+    @Test
+    void theMatchIsBuiltForTheChosenMode() {
+        SetupController setup = SetupController.instance();
+        assertEquals(Game.Mode.CLASSIC, setup.createGame(Game.Level.EASY, PLAYERS).mode());
+        assertEquals(Game.Mode.ELIMINATION, setup.createGame(Game.Level.EASY, Game.Mode.ELIMINATION, PLAYERS).mode());
+        assertThrows(IllegalArgumentException.class,
+                () -> setup.createGame(Game.Level.EASY, Game.Mode.TEAMS, PLAYERS));
+        List<Player.Setup> four = List.of(new Player.Setup("Lea", Player.Color.PRESETS.get(7)),
+                new Player.Setup("Dana", Player.Color.PRESETS.get(2)),
+                new Player.Setup("Omar", Player.Color.PRESETS.get(4)),
+                new Player.Setup("Rami", Player.Color.PRESETS.get(5)));
+        Game teams = setup.createGame(Game.Level.EASY, Game.Mode.TEAMS, four);
+        assertEquals(Game.Mode.TEAMS, teams.mode());
+        assertEquals(teams.team(teams.players().get(0)), teams.team(teams.players().get(2)));
+    }
+
+    /**
      * A guest never gets a test game, even if one is asked for.
      */
     @Test
