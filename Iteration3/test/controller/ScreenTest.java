@@ -134,7 +134,7 @@ public final class ScreenTest {
      */
     private List<ScreenTestScenario> scenarios() {
         return List.of(new WelcomeScreen(), new GuestMenu(), new LongNameRefused(), new EasyGameStarts(),
-                new QuitGameNotSaved(), new HistoryScreen(), new RulesWindow(), new WrongLoginRefused(),
+                new SaveAndContinue(), new QuitGameNotSaved(), new HistoryScreen(), new RulesWindow(), new WrongLoginRefused(),
                 new AdminLogsIn(), new NewGameOffersTestGame(), new QuestionManagement(), new ExportQuestions(folder),
                 new ImportSameFile(folder), new ImportNewQuestion(folder), new TestModeSetup(), new TestGameStarts(),
                 new SettingsKeepGameMusic(), new SixReleasesPanther(), new CaptureSendsHome(),
@@ -355,6 +355,11 @@ public final class ScreenTest {
         protected void act(ScreenTestRobot robot) {
             robot.clickText("welcome.guestGo");
             robot.waitForScreen(Screen.MENU);
+            // The first time the game opens, the menu offers the tutorial once (round 2).
+            robot.settle();
+            if (robot.hasButton(Assets.Texts.get("tutorial.notNow"))) {
+                robot.clickText("tutorial.notNow");
+            }
         }
 
         @Override
@@ -417,6 +422,42 @@ public final class ScreenTest {
         }
     }
 
+    /** Save and quit goes back to the menu; Continue Game then goes on with the same game where it was (F11). */
+    static final class SaveAndContinue extends ScreenTestScenario {
+        private List<String> players;
+        private int round;
+
+        @Override
+        public String name() {
+            return "save-and-continue";
+        }
+
+        @Override
+        protected void setUp(ScreenTestRobot robot) {
+            players = game().players().stream().map(Player::name).toList();
+            round = game().round();
+        }
+
+        @Override
+        protected void act(ScreenTestRobot robot) {
+            robot.later(() -> AppController.instance().quitGameRequested());
+            robot.clickText("save.leave.save");
+            robot.waitForScreen(Screen.MENU);
+            robot.clickText("menu.continue");
+            robot.clickText("save.continue.go");
+            robot.waitForScreen(Screen.GAME);
+        }
+
+        @Override
+        protected String check(ScreenTestRobot robot) {
+            Game game = game();
+            return expect(game != null && game.players().stream().map(Player::name).toList().equals(players)
+                    && game.round() == round
+                    && !SavedGame.exists(Settings.dataDirectory().resolve(SavedGame.FILE_NAME)),
+                    "the same game goes on, and the saved game is gone");
+        }
+    }
+
     /** Scenario 5: Quit Game asks first, and a quit game is not saved (FR-03, FR-56). */
     static final class QuitGameNotSaved extends ScreenTestScenario {
         private int before;
@@ -434,7 +475,7 @@ public final class ScreenTest {
         @Override
         protected void act(ScreenTestRobot robot) {
             robot.later(() -> AppController.instance().quitGameRequested());
-            robot.clickText("common.yes");
+            robot.clickText("save.leave.quit");
             robot.waitForScreen(Screen.GAME_OVER);
         }
 
@@ -457,7 +498,7 @@ public final class ScreenTest {
 
         @Override
         protected void act(ScreenTestRobot robot) {
-            robot.clickText("menu.history");
+            robot.clickText("over.bar.history");
             robot.waitForScreen(Screen.HISTORY);
         }
 
@@ -659,7 +700,7 @@ public final class ScreenTest {
 
         @Override
         protected String check(ScreenTestRobot robot) {
-            return expect(!robot.isEnabled(Assets.Texts.get("import.do"))
+            return expect(!robot.isEnabled(Assets.Texts.get("import.addMany", 0))
                     && robot.showsText(Assets.Texts.get("import.nothingNew")), "Import switched off: nothing new");
         }
     }
@@ -704,13 +745,13 @@ public final class ScreenTest {
             robot.waitUntil("the import window", () -> robot.hasDialog(Assets.Texts.get("import.title")));
             robot.settle();
             robot.waitUntil("the bad row named", () -> robot.showsText(Assets.Texts.get("import.errors", 1)));
-            robot.clickText("import.do");
+            robot.clickText("import.addOne");
             robot.waitUntil("the import done", () -> QuestionBank.instance().questions().size() == before + 1);
         }
 
         @Override
         protected String check(ScreenTestRobot robot) {
-            return expect(robot.showsText(Assets.Texts.get("import.done", 1)), "the message that 1 question was imported");
+            return expect(robot.showsText(Assets.Texts.get("import.doneOne")), "the message that 1 question was imported");
         }
     }
 
