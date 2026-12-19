@@ -78,13 +78,77 @@ class ScreensTest {
      * @return the picture
      */
     static BufferedImage render(JComponent screen) {
-        screen.setSize(1280, 760);
+        return render(screen, 1280, 760);
+    }
+
+    /**
+     * Lays out a screen or a part of one at a given size and draws it into a picture.
+     *
+     * @return the picture
+     */
+    static BufferedImage render(JComponent screen, int width, int height) {
+        screen.setSize(width, height);
         layOut(screen);
-        BufferedImage image = new BufferedImage(1280, 760, BufferedImage.TYPE_INT_ARGB);
+        BufferedImage image = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
         Graphics2D g = image.createGraphics();
         screen.printAll(g);
         g.dispose();
         return image;
+    }
+
+    /**
+     * The top bar of the game-over screen keeps its facts and its five comic buttons on one row: in a narrow window
+     * they become smaller, and Main Menu, Game History and New Game have the comic shape of AWARDS!.
+     */
+    @Test
+    void theGameOverBarStaysOnOneRow() throws Exception {
+        // On the thread of the screens, so the bar is not fitted again by a resize while it is being checked.
+        javax.swing.SwingUtilities.invokeAndWait(ScreensTest::checkTheGameOverBar);
+    }
+
+    /**
+     * The checks of {@link #theGameOverBarStaysOnOneRow()}.
+     */
+    private static void checkTheGameOverBar() {
+        for (Assets.Texts.Language language : Assets.Texts.Language.values()) {
+            Assets.Texts.setLanguage(language);
+            for (int width : new int[]{1280, 1400, 1920}) {
+                GameOverPanel over = new GameOverPanel();
+                over.showSaved(3, true);
+                over.showResult(finishedGameWithAnswers().state());
+                Assets.Texts.applyOrientation(over);
+                over.setSize(width, 800);
+                layOut(over);
+                over.fitTopBar();
+                layOut(over);
+                List<AwardsPage.ComicKey> keys = find(over, AwardsPage.ComicKey.class);
+                assertEquals(5, keys.stream().filter(Component::isVisible).count(), language + " " + width);
+                int middle = keys.get(0).getY() + keys.get(0).getHeight() / 2;
+                int end = 0;
+                for (AwardsPage.ComicKey key : keys) {
+                    assertTrue(Math.abs(middle - key.getY() - key.getHeight() / 2) <= 3,
+                            language + " " + width + ": " + key.getText() + " is on the row of AWARDS!");
+                    end = Math.max(end, key.getParent().getX() + key.getX() + key.getWidth());
+                    assertTrue(key.getParent().getX() + key.getX() >= 0, language + " " + width + ": cut off");
+                }
+                // No fact is pushed to a second row.
+                List<Component> facts = List.of(keys.get(0).getParent().getParent().getComponent(0));
+                for (Component fact : ((Container) facts.get(0)).getComponents()) {
+                    assertTrue(!fact.isVisible() || fact.getY() < 12, language + " " + width + ": a fact wrapped");
+                }
+                assertTrue(end <= width, language + " " + width + ": the buttons end inside the window");
+                assertTrue(over.barSize() <= 1 && over.barSize() > 0.5, language + " " + width);
+                assertTrue(hasDrawing(render(over, width, 800)), language + " " + width);
+            }
+        }
+        Assets.Texts.setLanguage(Assets.Texts.Language.ENGLISH);
+        GameOverPanel wide = new GameOverPanel();
+        wide.showSaved(3, true);
+        wide.showResult(finishedGameWithAnswers().state());
+        wide.setSize(1920, 900);
+        layOut(wide);
+        wide.fitTopBar();
+        assertEquals("1.0", String.valueOf(wide.barSize()), "a wide window shows the bar at full size");
     }
 
     /**
@@ -173,6 +237,37 @@ class ScreensTest {
     }
 
     // ------------------------------------------------------------------ every screen in every language and look
+
+    /**
+     * The program's icon ships in every listed size, each a square picture of exactly that size, from small to large.
+     */
+    @Test
+    void programIconInEverySize() {
+        List<Image> icons = Assets.Images.appIcons();
+        assertEquals(Assets.Images.APP_ICON_SIZES.size(), icons.size(), "one picture per size");
+        for (int i = 0; i < icons.size(); i++) {
+            int size = Assets.Images.APP_ICON_SIZES.get(i);
+            assertEquals(size, icons.get(i).getWidth(null), "width of icon " + size);
+            assertEquals(size, icons.get(i).getHeight(null), "height of icon " + size);
+        }
+    }
+
+    /**
+     * The window shows the program's icon (in every size) in place of the plain Java icon. Skipped where no window
+     * can be made.
+     */
+    @Test
+    void windowShowsTheProgramIcon() {
+        if (GraphicsEnvironment.isHeadless()) {
+            return;
+        }
+        MainFrame frame = new MainFrame();
+        try {
+            assertEquals(Assets.Images.appIcons(), frame.getIconImages());
+        } finally {
+            frame.dispose();
+        }
+    }
 
     /**
      * Every screen is built, laid out and drawn without a problem in all four languages and both appearances, also
@@ -301,6 +396,201 @@ class ScreensTest {
     }
 
     /**
+     * A setup screen that checks its input with the rules of the model and writes down the players it starts with.
+     */
+    private static SetupPanel setupWithRules(List<Player.Setup> started) {
+        SetupPanel setup = new SetupPanel();
+        setup.setListener(new SetupPanel.Listener() {
+            @Override
+            public void startChosen(Game.Level level, List<Player.Setup> setups) {
+                started.addAll(setups);
+            }
+
+            @Override
+            public void setupClosed() {
+                // Not used by these tests.
+            }
+
+            @Override
+            public List<Player.SetupProblem> setupProblems(List<Player.Setup> setups) {
+                return Player.setupProblems(setups);
+            }
+
+            @Override
+            public boolean isValidName(String name) {
+                return Player.isValidName(name);
+            }
+        });
+        return setup;
+    }
+
+    /**
+     * Turns Additional content on and chooses "vs Computer" on a setup screen.
+     */
+    private static void playAgainstTheComputer(SetupPanel setup) {
+        find(setup, Keys.Toggle.class).get(0).doClick();
+        button(setup, Assets.Texts.get("setup.mode.computer")).doClick();
+    }
+
+    /**
+     * @return the Person / CPU switches of the player rows in use, in seat order
+     */
+    private static List<Keys.TwoWay> kindSwitches(SetupPanel setup) {
+        return find(setup, Keys.TwoWay.class).stream().filter(Component::isVisible)
+                .filter(k -> k.getParent().getParent().getParent().getParent().isVisible()).toList();
+    }
+
+    /**
+     * The extra modes are closed until Additional content is switched on, and close again when it is switched off;
+     * the game is then a plain game of people.
+     */
+    @Test
+    void setupOpensTheExtraModesOnlyWithAdditionalContent() {
+        List<Player.Setup> started = new ArrayList<>();
+        SetupPanel setup = setupWithRules(started);
+        AbstractButton mode = button(setup, Assets.Texts.get("setup.mode.computer"));
+        Keys.Toggle additional = find(setup, Keys.Toggle.class).get(0);
+        assertFalse(mode.getParent().getParent().getParent().isVisible(), "closed at first");
+        additional.doClick();
+        assertTrue(mode.getParent().getParent().getParent().isVisible(), "open with Additional content");
+        mode.doClick();
+        assertEquals(2, kindSwitches(setup).size(), "a Person / CPU switch for each of the two players");
+        additional.doClick();
+        assertFalse(mode.getParent().getParent().getParent().isVisible(), "closed again");
+        assertFalse(mode.isSelected(), "vs Computer is dropped");
+        assertTrue(kindSwitches(setup).isEmpty(), "no switches in a plain game");
+        List<JTextField> names = find(setup, JTextField.class);
+        names.get(0).setText("Dana");
+        names.get(1).setText("Omar");
+        button(setup, Assets.Texts.get("setup.start")).doClick();
+        assertEquals(2, started.size());
+        assertTrue(started.stream().allMatch(s -> s.computer() == null), "everybody is a person");
+    }
+
+    /**
+     * "vs Computer" makes the last player a CPU Panther with a name of its own that cannot be changed and the middle
+     * skill, so one person can start a game alone; the skill keys under the name change the skill.
+     */
+    @Test
+    void setupAgainstTheComputer() {
+        List<Player.Setup> started = new ArrayList<>();
+        SetupPanel setup = setupWithRules(started);
+        playAgainstTheComputer(setup);
+        List<JTextField> names = find(setup, JTextField.class);
+        assertEquals(Assets.Texts.get("setup.computerName", 2), names.get(1).getText());
+        assertFalse(names.get(1).isEnabled(), "the name of a CPU Panther is locked");
+        assertTrue(shows(setup, Assets.Texts.get("setup.cpuHint.youOne") + " " + Assets.Texts.get("setup.pickColor")));
+        names.get(0).setText("Dana");
+        button(setup, Assets.Texts.get("setup.start")).doClick();
+        assertEquals(List.of("Dana", "CPU 2"), started.stream().map(Player.Setup::name).toList());
+        assertNull(started.get(0).computer());
+        assertEquals(ComputerPlayer.Skill.MEDIUM, started.get(1).computer());
+
+        started.clear();
+        find(setup, AbstractButton.class).stream()
+                .filter(b -> Assets.Texts.get("setup.skill.HARD").equals(b.getText()) && b.getParent().isVisible())
+                .reduce((first, second) -> second).orElseThrow().doClick();
+        button(setup, Assets.Texts.get("setup.start")).doClick();
+        assertEquals(ComputerPlayer.Skill.HARD, started.get(1).computer());
+    }
+
+    /**
+     * The New Game screen has its title in the letters of the PANTHER LUDO title, and START GAME is a key on the
+     * colors of the game's stripe: pink, purple, cyan.
+     */
+    @Test
+    void setupTitleAndStartKeyHaveTheGameLook() {
+        SetupPanel setup = setupWithRules(new ArrayList<>());
+        assertEquals(1, find(setup, Decor.ComicTitle.class).size());
+        assertTrue(find(setup, Widgets.Title.class).isEmpty());
+        Keys.Push start = (Keys.Push) button(setup, Assets.Texts.get("setup.start"));
+        assertEquals(Theme.Brand.PURPLE, start.middle());
+        assertFalse(setup.onlyWatching());
+        // The key is drawn in its three colors: pink at the start, cyan at the end.
+        start.setEnabled(true);
+        start.setSize(start.getPreferredSize());
+        java.awt.image.BufferedImage picture = new java.awt.image.BufferedImage(start.getWidth(), start.getHeight(),
+                java.awt.image.BufferedImage.TYPE_INT_ARGB);
+        Graphics2D g = picture.createGraphics();
+        start.paint(g);
+        g.dispose();
+        Color left = new Color(picture.getRGB(14, 8));
+        Color right = new Color(picture.getRGB(start.getWidth() - 16, 8));
+        assertTrue(left.getRed() > 200 && left.getGreen() < 140, "pink where reading starts: " + left);
+        assertTrue(right.getBlue() > 200 && right.getGreen() > 170 && right.getRed() < 120, "cyan at the end: " + right);
+    }
+
+    /**
+     * The keys of the number of CPU Panthers and the Person / CPU switches follow each other, every player may be a
+     * CPU Panther, and without any CPU Panther left "vs Computer" is dropped.
+     */
+    @Test
+    void setupCountOfCpuPanthersFollowsTheSwitches() {
+        List<Player.Setup> started = new ArrayList<>();
+        SetupPanel setup = setupWithRules(started);
+        button(setup, Assets.Texts.get("setup.playerCount", 4)).doClick();
+        playAgainstTheComputer(setup);
+        assertTrue(button(setup, "1").isSelected(), "one CPU Panther at first");
+
+        button(setup, "3").doClick();
+        List<Keys.TwoWay> switches = kindSwitches(setup);
+        assertEquals(List.of(false, true, true, true), switches.stream().map(Keys.TwoWay::secondChosen).toList());
+
+        // The last person may become a CPU Panther too: the game is then only watched.
+        switches.get(0).choose(true);
+        assertTrue(button(setup, "4").isSelected());
+        assertTrue(shows(setup, Assets.Texts.get("setup.cpuHint.all", 4)));
+        // The key now reads SPECTATE GAME, and the line above it names that key.
+        assertTrue(setup.onlyWatching());
+        assertTrue(find(setup, AbstractButton.class).stream()
+                .noneMatch(b -> b.isShowing() && Assets.Texts.get("setup.start").equals(b.getText())));
+        assertTrue(shows(setup, Assets.Texts.get("setup.readySpectate")), shownTexts(setup).toString());
+        button(setup, Assets.Texts.get("setup.spectate")).doClick();
+        assertEquals(4, started.size());
+        assertTrue(started.stream().allMatch(s -> s.computer() != null), "everybody is a CPU Panther");
+        switches.get(0).choose(false);
+        assertTrue(button(setup, "3").isSelected());
+        // With a person in the game again it is START GAME.
+        assertFalse(setup.onlyWatching());
+        assertNotNull(button(setup, Assets.Texts.get("setup.start")));
+        assertFalse(shows(setup, Assets.Texts.get("setup.spectate")), shownTexts(setup).toString());
+
+        // A switch changes the number shown, and a number changes the switches.
+        switches.get(1).choose(false);
+        assertTrue(button(setup, "2").isSelected());
+        button(setup, "1").doClick();
+        assertEquals(List.of(false, false, false, true), switches.stream().map(Keys.TwoWay::secondChosen).toList());
+
+        // Fewer players: a game of two has room for one CPU Panther only.
+        button(setup, Assets.Texts.get("setup.playerCount", 2)).doClick();
+        assertTrue(button(setup, "2").isEnabled());
+        assertFalse(button(setup, "3").isEnabled());
+        assertTrue(button(setup, "1").isSelected());
+        assertEquals(List.of(false, true), kindSwitches(setup).stream().map(Keys.TwoWay::secondChosen).toList());
+
+        // The last CPU Panther becomes a person again: the game is a plain game of people.
+        kindSwitches(setup).get(1).choose(false);
+        assertFalse(button(setup, Assets.Texts.get("setup.mode.computer")).isSelected());
+        assertTrue(kindSwitches(setup).isEmpty());
+        assertEquals("", find(setup, JTextField.class).get(1).getText(), "the typed name is back (it was empty)");
+    }
+
+    /**
+     * A person who becomes a CPU Panther and a person again gets the typed name back.
+     */
+    @Test
+    void setupGivesTheTypedNameBack() {
+        SetupPanel setup = setupWithRules(new ArrayList<>());
+        List<JTextField> names = find(setup, JTextField.class);
+        names.get(1).setText("Omar");
+        playAgainstTheComputer(setup);
+        assertEquals("CPU 2", names.get(1).getText());
+        button(setup, Assets.Texts.get("setup.mode.computer")).doClick();
+        assertEquals("Omar", names.get(1).getText());
+        assertTrue(names.get(1).isEnabled());
+    }
+
+    /**
      * Back on the setup screen is passed on.
      */
     @Test
@@ -361,6 +651,318 @@ class ScreensTest {
         assertTrue(hasDrawing(render(over)));
     }
 
+    /**
+     * A finished Medium test game in which one question was answered right and then one wrong.
+     */
+    private static Game finishedGameWithAnswers() {
+        Game game = testGame(Game.Level.MEDIUM);
+        for (boolean right : new boolean[]{true, false}) {
+            // A panther of the player on turn is put on squares further along the track until a question can be
+            // asked there.
+            for (int square = 20; game.question().isEmpty() && square < 40; square++) {
+                game.testControls().placePiece(game.currentPlayer().pieces().get(0), square);
+                game.testControls().askQuestion(Game.Level.MEDIUM);
+            }
+            int correct = game.question().orElseThrow().correctIndex();
+            game.answer(right ? correct : (correct + 1) % Question.ANSWER_COUNT);
+            game.continueAfterAnswer();
+        }
+        game.testControls().finishNow();
+        return game;
+    }
+
+    /**
+     * The game keeps every answer of the match in the order it was given, for the review.
+     */
+    @Test
+    void theMatchKeepsItsAnswersForTheReview() {
+        Game game = finishedGameWithAnswers();
+        List<Game.Answer> answers = game.stats().answers();
+        assertEquals(2, answers.size());
+        assertTrue(answers.get(0).wasCorrect());
+        assertFalse(answers.get(1).wasCorrect());
+        assertTrue(game.players().contains(answers.get(1).player()));
+        assertTrue(finishedGame().stats().answers().isEmpty(), "a match without questions has nothing to review");
+    }
+
+    /**
+     * REVIEW THE QUESTIONS stands on the victory screen only after a match in which a question was answered, and is
+     * passed on.
+     */
+    @Test
+    void victoryScreenOffersTheReview() {
+        List<String> calls = new ArrayList<>();
+        GameOverPanel over = new GameOverPanel();
+        over.setListener(recorder(GameOverPanel.Listener.class, calls));
+        over.showResult(finishedGame().state());
+        AbstractButton review = button(over, Assets.Texts.get("review.button"));
+        assertFalse(review.isVisible(), "no question was answered");
+        over.showResult(finishedGameWithAnswers().state());
+        assertTrue(review.isVisible());
+        review.doClick();
+        assertTrue(calls.contains("reviewChosen"), calls.toString());
+    }
+
+    /**
+     * The review says who got a question right and who missed it, counts the questions, and can be read aloud with
+     * the correct answer and why.
+     */
+    @Test
+    void reviewSaysWhoGotItAndWhoMissedIt() {
+        List<Game.Answer> answers = finishedGameWithAnswers().stats().answers();
+        assertEquals("NAILED IT!", Popups.Question.reviewShout(answers.get(0)));
+        assertEquals(answers.get(0).player().name() + " got this one right. Here is why.",
+                Popups.Question.reviewLine(answers.get(0)));
+        assertEquals("MISSED!", Popups.Question.reviewShout(answers.get(1)));
+        assertEquals(answers.get(1).player().name() + " missed this one. Here is why.",
+                Popups.Question.reviewLine(answers.get(1)));
+        String spoken = Popups.Question.reviewSpoken(answers.get(1), 2, 2);
+        assertTrue(spoken.startsWith("Question 2 of 2 in this game"), spoken);
+        assertTrue(spoken.contains(answers.get(1).question().text()), spoken);
+        assertTrue(spoken.contains(answers.get(1).question().correctAnswer()), spoken);
+    }
+
+    // ------------------------------------------------------------------ 2 vs 2 and elimination
+
+    /**
+     * A Medium test game of four players that is played in the given way and has not started yet.
+     */
+    private static Game fourPlayers(Game.Mode mode) {
+        return fourPlayers(mode, Clock.systemUTC());
+    }
+
+    /**
+     * A Medium test game of four players that is played in the given way and reads the time from the given clock.
+     */
+    private static Game fourPlayers(Game.Mode mode, Clock clock) {
+        List<Player.Setup> four = List.of(new Player.Setup("Lea", Player.Color.PRESETS.get(7)),
+                new Player.Setup("Dana", Player.Color.PRESETS.get(2)),
+                new Player.Setup("Omar", Player.Color.PRESETS.get(4)),
+                new Player.Setup("Rami", Player.Color.PRESETS.get(5)));
+        return Game.testGame(Game.Level.MEDIUM, Board.build(Game.Level.MEDIUM, new SplittableRandom(3)), four,
+                () -> new Dice.Roll(3, 2), () -> new Dice.Roll(3, 2),
+                new Question.Deck(QUESTIONS, new SplittableRandom(4)), () -> Surprise.EXTRA_ROLL, () -> 0L,
+                clock, mode);
+    }
+
+    /**
+     * The team cards are drawn in the colors of the two teams and named after them, and the card of an elimination
+     * match shows how much of the time is left and names the player who goes out next as the last.
+     */
+    @Test
+    void theCardsShowTheTeamColorsAndTheTimeLeft() {
+        Game game = fourPlayers(Game.Mode.TEAMS);
+        assertEquals(game.players().get(0).color(), game.players().get(2).color(), "partners share the team's color");
+        assertEquals(game.players().get(1).color(), game.players().get(3).color(), "partners share the team's color");
+        GamePanel.TeamsCard teams = new GamePanel.TeamsCard();
+        teams.show(game.state());
+        assertEquals(Theme.colorOf(game.teamColor(0)), teams.color(0));
+        assertEquals(Theme.colorOf(game.teamColor(1)), teams.color(1));
+        assertEquals("Team Green", Assets.Texts.team(Player.Color.PRESETS.get(0), 0));
+        assertEquals("Team 2", Assets.Texts.team(Player.Color.of(0x3FA2C8), 1), "a color without a name");
+        assertTrue(hasDrawing(render(teams, 330, 101)));
+
+        assertEquals("1.0", String.valueOf(GamePanel.NextOutCard.share(Game.ELIMINATION_INTERVAL)));
+        assertEquals("0.5", String.valueOf(GamePanel.NextOutCard.share(Game.ELIMINATION_INTERVAL.dividedBy(2))));
+        assertEquals("0.0", String.valueOf(GamePanel.NextOutCard.share(Duration.ZERO)));
+        GamePanel.NextOutCard nextOut = new GamePanel.NextOutCard();
+        nextOut.show(fourPlayers(Game.Mode.ELIMINATION).state());
+        assertTrue(nextOut.spoken().endsWith(Assets.Texts.get("elimination.last")), nextOut.spoken());
+        assertTrue(nextOut.timeLeft() > 0.9, "a new match has nearly all of its time left");
+        assertTrue(nextOut.getMinimumSize().width < nextOut.getPreferredSize().width, "it can become narrower");
+        // The card is drawn at its full width and in a narrow bar.
+        assertTrue(hasDrawing(render(nextOut, nextOut.getPreferredSize().width, 97)));
+        assertTrue(hasDrawing(render(nextOut, 420, 97)));
+    }
+
+    /**
+     * The game screen of a 2 vs 2 match shows the two teams above the turn order, and that of an elimination match
+     * shows who goes out next in place of the score strip; both are drawn in every language and look.
+     */
+    @Test
+    void gameScreenShowsTheTeamsAndWhoGoesOutNext() {
+        for (Theme.Mode look : Theme.Mode.values()) {
+            Theme.apply(look);
+            for (Assets.Texts.Language language : Assets.Texts.Language.values()) {
+                Assets.Texts.setLanguage(language);
+                for (Game.Mode mode : Game.Mode.values()) {
+                    GamePanel screen = new GamePanel();
+                    screen.bind(fourPlayers(mode).state(), 3);
+                    Assets.Texts.applyOrientation(screen);
+                    assertTrue(hasDrawing(render(screen)), mode + " " + language + " " + look);
+                    GamePanel.TeamsCard teams = find(screen, GamePanel.TeamsCard.class).get(0);
+                    GamePanel.NextOutCard nextOut = find(screen, GamePanel.NextOutCard.class).get(0);
+                    assertEquals(mode == Game.Mode.TEAMS, teams.isVisible(), mode.name());
+                    assertEquals(mode == Game.Mode.ELIMINATION, nextOut.isVisible(), mode.name());
+                    screen.unbind();
+                }
+            }
+        }
+    }
+
+    /**
+     * The team cards name the two teams with their players, and the card of an elimination match counts down and
+     * lists the players with the squares they walked.
+     */
+    @Test
+    void theCardsOfTheModesSayWhatTheyShow() {
+        GamePanel.TeamsCard teams = new GamePanel.TeamsCard();
+        teams.show(fourPlayers(Game.Mode.TEAMS).state());
+        assertEquals("Team Pink: Lea, Omar. Team Blue: Dana, Rami.", teams.spoken());
+        assertEquals("3:07", GamePanel.NextOutCard.clock(Duration.ofSeconds(187)));
+        assertEquals("0:01", GamePanel.NextOutCard.clock(Duration.ofMillis(400)));
+        assertEquals("0:00", GamePanel.NextOutCard.clock(Duration.ZERO));
+        GamePanel.NextOutCard nextOut = new GamePanel.NextOutCard();
+        nextOut.show(fourPlayers(Game.Mode.ELIMINATION).state());
+        String spoken = nextOut.spoken();
+        assertTrue(spoken.startsWith("NEXT OUT"), spoken);
+        for (String name : List.of("Lea: 0", "Dana: 0", "Omar: 0", "Rami: 0")) {
+            assertTrue(spoken.contains(name), spoken);
+        }
+    }
+
+    /**
+     * A player who goes out of an elimination match is marked as out in the turn order of the game screen, and the
+     * card of who goes out next no longer lists that player.
+     */
+    @Test
+    void gameScreenMarksWhoWentOut() {
+        java.time.Instant[] now = {java.time.Instant.parse("2026-12-17T10:00:00Z")};
+        Clock clock = new Clock() {
+            @Override
+            public java.time.ZoneId getZone() {
+                return java.time.ZoneOffset.UTC;
+            }
+
+            @Override
+            public Clock withZone(java.time.ZoneId zone) {
+                return this;
+            }
+
+            @Override
+            public java.time.Instant instant() {
+                return now[0];
+            }
+        };
+        Game game = fourPlayers(Game.Mode.ELIMINATION, clock);
+        GamePanel screen = new GamePanel();
+        screen.bind(game.state(), 3);
+        game.addListener(screen);
+        now[0] = now[0].plus(Game.ELIMINATION_INTERVAL);
+        Player out = game.eliminateIfDue().orElseThrow();
+        List<GamePanel.RankingRow> rows = find(screen, GamePanel.RankingRow.class);
+        for (int i = 0; i < rows.size(); i++) {
+            assertEquals(game.players().get(i) == out, rows.get(i).isOut(), game.players().get(i).name());
+        }
+        assertFalse(find(screen, GamePanel.NextOutCard.class).get(0).spoken().contains(out.name()));
+        assertTrue(hasDrawing(render(screen)));
+        screen.unbind();
+    }
+
+    /**
+     * The victory screen of a 2 vs 2 match names the team that won.
+     */
+    @Test
+    void victoryScreenNamesTheWinningTeam() throws Exception {
+        Game game = fourPlayers(Game.Mode.TEAMS);
+        // The first and the third player are put home; the test reaches past the game's own moves to do so.
+        java.lang.reflect.Method put = Piece.class.getDeclaredMethod("setProgress", int.class);
+        put.setAccessible(true);
+        for (int player : new int[]{0, 2}) {
+            for (Piece piece : game.players().get(player).pieces()) {
+                put.invoke(piece, piece.lastIndex());
+            }
+        }
+        game.testControls().finishNow();
+        assertEquals(0, game.winningTeam().orElseThrow());
+        assertEquals("Team Pink wins the MEDIUM game!", GameOverPanel.caption(game.state()));
+        GameOverPanel over = new GameOverPanel();
+        over.showResult(game.state());
+        assertTrue(hasDrawing(render(over)));
+        assertFalse(GameOverPanel.caption(finishedGame().state()).contains("Team"), "a classic match names no team");
+    }
+
+    /**
+     * On the setup screen 2 vs 2 sets four players and the team colors, Elimination takes its place when it is
+     * pressed, and Start Game passes the chosen way to play on.
+     */
+    @Test
+    void setupOffersTheExtraModes() {
+        List<Game.Mode> modes = new ArrayList<>();
+        SetupPanel setup = new SetupPanel();
+        setup.setListener(new SetupPanel.Listener() {
+            @Override
+            public void startChosen(Game.Level level, List<Player.Setup> setups) {
+                modes.add(Game.Mode.CLASSIC);
+            }
+
+            @Override
+            public void startChosen(Game.Level level, Game.Mode mode, List<Player.Setup> setups) {
+                modes.add(mode);
+                assertEquals(mode == Game.Mode.TEAMS ? 4 : 2, setups.size());
+            }
+
+            @Override
+            public void setupClosed() {
+                // Not used by this test.
+            }
+
+            @Override
+            public List<Player.SetupProblem> setupProblems(List<Player.Setup> setups) {
+                return Player.setupProblems(setups);
+            }
+
+            @Override
+            public List<Player.SetupProblem> setupProblems(Game.Mode mode, List<Player.Setup> setups) {
+                return Player.setupProblems(setups, mode == Game.Mode.TEAMS);
+            }
+
+            @Override
+            public boolean isValidName(String name) {
+                return Player.isValidName(name);
+            }
+        });
+        find(setup, Keys.Toggle.class).get(0).doClick();
+        AbstractButton teams = button(setup, Assets.Texts.get("setup.mode.teams"));
+        AbstractButton elimination = button(setup, Assets.Texts.get("setup.mode.elimination"));
+        List<JTextField> names = find(setup, JTextField.class);
+        for (int i = 0; i < names.size(); i++) {
+            names.get(i).setText("Player" + (char) ('A' + i));
+        }
+
+        teams.doClick();
+        assertTrue(button(setup, Assets.Texts.get("setup.playerCount", 4)).isSelected(), "two teams need four players");
+        assertFalse(button(setup, Assets.Texts.get("setup.playerCount", 2)).isEnabled());
+        assertTrue(shows(setup, Assets.Texts.team(Game.defaultTeamColor(0), 0)), shownTexts(setup).toString());
+        // Both partners start in the color of their team, and a color is picked for the whole team.
+        List<SetupPanel.ColorPickerButton> colors = find(setup, SetupPanel.ColorPickerButton.class);
+        assertEquals(Game.defaultTeamColor(0), colors.get(0).color());
+        assertEquals(Game.defaultTeamColor(1), colors.get(1).color());
+        assertEquals(colors.get(0).color(), colors.get(2).color());
+        assertEquals(colors.get(1).color(), colors.get(3).color());
+        Player.Color green = Player.Color.PRESETS.get(0);
+        colors.get(2).pick(green);
+        assertEquals(green, colors.get(0).color(), "the partner gets the team's new color");
+        assertTrue(shows(setup, Assets.Texts.team(green, 0)), shownTexts(setup).toString());
+        // The other team picks the same color: the two teams swap their colors.
+        colors.get(1).pick(green);
+        assertEquals(green, colors.get(3).color());
+        assertEquals(Game.defaultTeamColor(1), colors.get(0).color());
+        assertEquals(Game.defaultTeamColor(1), colors.get(2).color());
+        assertTrue(button(setup, Assets.Texts.get("setup.start")).isEnabled(), "two team colors are enough");
+        button(setup, Assets.Texts.get("setup.start")).doClick();
+
+        elimination.doClick();
+        assertFalse(teams.isSelected(), "only one of the two");
+        assertTrue(button(setup, Assets.Texts.get("setup.playerCount", 2)).isEnabled());
+        button(setup, Assets.Texts.get("setup.playerCount", 2)).doClick();
+        button(setup, Assets.Texts.get("setup.start")).doClick();
+
+        elimination.doClick();
+        button(setup, Assets.Texts.get("setup.start")).doClick();
+        assertEquals(List.of(Game.Mode.TEAMS, Game.Mode.ELIMINATION, Game.Mode.CLASSIC), modes);
+    }
+
     // ------------------------------------------------------------------ admin screens
 
     /**
@@ -391,6 +993,24 @@ class ScreensTest {
             button(admin, Assets.Texts.get(key)).doClick();
         }
         assertEquals(List.of("importRequested", "exportRequested", "addRequested"), calls);
+    }
+
+    /**
+     * Question Management has Restore originals: it passes the press on, and it is off while the bank cannot be read.
+     */
+    @Test
+    void questionManagementHasRestoreOriginals() {
+        List<String> calls = new ArrayList<>();
+        AdminHomePanel admin = new AdminHomePanel();
+        admin.setListener(recorder(AdminHomePanel.Listener.class, calls));
+        admin.showQuestions(QUESTIONS);
+        AbstractButton restore = button(admin, Assets.Texts.get("admin.restore"));
+        assertTrue(restore.isEnabled());
+        assertEquals(Assets.Texts.get("admin.restoreTip"), restore.getToolTipText());
+        restore.doClick();
+        assertEquals(List.of("restoreRequested"), calls);
+        admin.showBankProblem(QuestionBank.UnreadableException.Reason.CHANGED);
+        assertFalse(button(admin, Assets.Texts.get("admin.restore")).isEnabled());
     }
 
     /**
