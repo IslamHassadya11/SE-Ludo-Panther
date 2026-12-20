@@ -70,6 +70,9 @@ public final class Popups {
         dialog.setContentPane(Widgets.ScreenFit.wrapInScroll(content, Theme.surface()));
         Assets.Texts.applyOrientation(dialog);
         Widgets.ScreenFit.packAndPlace(dialog, parent);
+        // Lines that wrap at the width they are given know their height only once they have it: measured again.
+        dialog.validate();
+        Widgets.ScreenFit.packAndPlace(dialog, parent);
         dialog.setVisible(true);
     }
 
@@ -87,10 +90,17 @@ public final class Popups {
     }
 
     /**
-     * Runs an action once after a pause (used when the computer plays).
+     * Runs an action once after a pause (used when the computer plays). While the game is read aloud the pause lasts
+     * until the window was read, so the computer does not close it too early.
      */
     private static void runLater(int millis, Runnable action) {
-        Timer timer = new Timer(millis, e -> action.run());
+        Timer timer = new Timer(millis, e -> {
+            if (Speech.isBusy()) {
+                ((Timer) e.getSource()).restart();
+            } else {
+                action.run();
+            }
+        });
         timer.setRepeats(false);
         timer.start();
     }
@@ -245,6 +255,23 @@ public final class Popups {
      */
     public static final class Question {
 
+        // The colors of the question window in the appearance in use: light on the light look; on the dark look a
+        // dark window and dark raised keys, with the same shapes, sides and frames.
+
+        /**
+         * @return the letters of the question, the answers and the reasons
+         */
+        static Color letters() {
+            return Keys.dark() ? Theme.text() : Theme.Comic.inkColor();
+        }
+
+        /**
+         * @return the face of the speech box, the answer keys and the box of the explanation
+         */
+        static Color face() {
+            return Keys.dark() ? new Color(0x1E1B3A) : Color.WHITE;
+        }
+
         /**
          * Receives what happens in the question window.
          */
@@ -307,20 +334,23 @@ public final class Popups {
             // The question, its answers and explanations in the language of the screen.
             model.Question question = Assets.Texts.question(asked);
             JDialog dialog = dialog(parent, Assets.Texts.get("question.title"));
-            NeonBox content = new NeonBox(new BorderLayout(16, 0));
+            JPanel content = new NeonBox(new BorderLayout(16, 0));
             content.add(quizMaster(parent), BorderLayout.LINE_START);
 
-            SpeechBox box = new SpeechBox();
+            JPanel box = new SpeechBox();
+            box.setOpaque(false);
             box.setLayout(new GridBagLayout());
             GridBagConstraints c = constraints();
+            c.weightx = 0;
             box.add(questionHead(question), c);
             c.gridy++;
             c.insets = new Insets(6, 0, 4, 0);
-            box.add(new Widgets.Paragraph(question.text(), Theme.Fonts.baseFont(19, true),Theme.Comic.inkColor(), BOX_WIDTH), c);
+            box.add(new Widgets.Paragraph(question.text(), Theme.Fonts.baseFont(19, true), letters(), BOX_WIDTH)
+                    .setFlexible(false), c);
             c.gridy++;
             c.insets = new Insets(0, 0, 10, 0);
             box.add(new Widgets.Paragraph(Assets.Texts.get("question.who", player.name(), question.steps()),
-                    Theme.Fonts.baseFont(14,true),Theme.textMuted(), BOX_WIDTH), c);
+                    Theme.Fonts.baseFont(14, true), Theme.textMuted(), BOX_WIDTH).setFlexible(false), c);
 
             // The four answers: raised white keys in a 2 × 2 grid. Why the chosen answer is wrong and why the correct one
             // is right are shown together in the box under the answers (FR-44).
@@ -336,11 +366,16 @@ public final class Popups {
                 String pop = Assets.Texts.get((answer.wasCorrect() ? "pop.right" : "pop.wrong")
                         + (1 + new Random().nextInt(3)));
                 explanation.show(pop, answer);
+                next.putClientProperty(FocusReader.READ_BY_WINDOW, true);
+                Speech.announce(() -> whyWrongText(answer) + "\n" + feedback(answer)
+                        + (remote == null || remote.mayPress ? "\n" + Assets.Texts.get("read.continue") : ""));
                 // In an online match only the player who answers gets Continue.
                 next.setVisible(remote == null || remote.mayPress);
                 dialog.getRootPane().setDefaultButton(next);
                 // The explanation makes the window taller: it grows, then is moved (or made scrollable) so its
                 // bottom with Continue never goes under the taskbar.
+                dialog.pack();
+                dialog.validate();
                 dialog.pack();
                 Widgets.ScreenFit.keepOnScreen(dialog);
                 next.requestFocusInWindow();
@@ -365,8 +400,8 @@ public final class Popups {
             box.add(answersGrid(question, buttons, answered), c);
             if (autoChoice >= 0) {
                 c.gridy++;
-                box.add(new Widgets.Paragraph(Assets.Texts.get("question.computer"), Theme.Fonts.SMALL, Theme.warning(),
-                        BOX_WIDTH), c);
+                box.add(new Widgets.Paragraph(player.isComputer() ? Assets.Texts.get("question.opponent", player.name())
+                        : Assets.Texts.get("question.computer"), Theme.Fonts.SMALL, Theme.warning(), BOX_WIDTH), c);
                 runLater(Popups.AUTO_PLAY_DELAY_MILLIS, () -> buttons.get(autoChoice).doClick());
             }
             Widgets.Paragraph status = statusLine(BOX_WIDTH);
@@ -381,17 +416,493 @@ public final class Popups {
             c.anchor = GridBagConstraints.LINE_END;
             box.add(next, c);
             content.add(box, BorderLayout.CENTER);
+            JPanel shown = content;
+            boolean mayAnswer = autoChoice < 0 && (remote == null || remote.mayPress);
+            Runnable readQuestion = () -> Speech.announce(() -> spoken(player, asked, mayAnswer));
+            readQuestion.run();
+            bindAnswerKeys(content, buttons, mayAnswer);
             // No time limit and no way around the question: the window closes only through Continue (FR-42, FR-44).
             dialog.setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
             if (remote != null) {
                 next.addActionListener(e -> remote.onClose.run());
                 remote.attach(dialog, reveal, text -> showStatus(dialog, status, text), listener::questionClosed);
-                open(dialog, content, parent);
+                open(dialog, shown, parent);
                 return;
             }
             next.addActionListener(e -> dialog.dispose());
-            open(dialog, content, parent);
+            open(dialog, shown, parent);
             listener.questionClosed();
+        }
+
+        /** What the page of one question of the review leads to. */
+        private enum ReviewStep {
+            /** CLOSE: the review ends. */
+            CLOSE,
+            /** ALL QUESTIONS: back to the list. */
+            LIST,
+            /** NEXT QUESTION: the page of the next question. */
+            NEXT
+        }
+
+        /**
+         * The review of the questions of a finished match (Round 11, option B). First every question of the match in
+         * one list, as in the Round 4 review: its topic and level, MISSED! or NAILED IT!, the question, what the player
+         * said and the right answer. A click on a question opens it on its own page, in the look of the question window:
+         * its four answers with CORRECT and YOUR ANSWER, and why. ALL QUESTIONS goes back to the list, NEXT QUESTION to
+         * the next question, and CLOSE ends the review.
+         *
+         * @param parent  a component of the screen the review is opened from
+         * @param answers the answers of the match, in the order they were given
+         */
+        public static void review(Component parent, List<Game.Answer> answers) {
+            if (answers.isEmpty()) {
+                return;
+            }
+            int shown = -1;
+            while (true) {
+                if (shown < 0) {
+                    shown = reviewList(parent, answers);
+                    if (shown < 0) {
+                        return;
+                    }
+                }
+                switch (reviewOne(parent, answers.get(shown), shown + 1, answers.size())) {
+                    case CLOSE -> {
+                        return;
+                    }
+                    case LIST -> shown = -1;
+                    case NEXT -> shown = shown + 1 < answers.size() ? shown + 1 : -1;
+                }
+            }
+        }
+
+        /** How wide a question of the review list is. */
+        private static final int REVIEW_ROW_WIDTH = 580;
+        /** How high the list may get before it scrolls. */
+        private static final int REVIEW_LIST_HEIGHT = 500;
+
+        /**
+         * Shows the list of the questions of the match and waits until a question is chosen or the window is closed.
+         *
+         * @return the place of the chosen question in the list, or -1 when the window was closed
+         */
+        private static int reviewList(Component parent, List<Game.Answer> answers) {
+            int[] chosen = {-1};
+            JDialog dialog = dialog(parent, Assets.Texts.get("review.title"));
+            NeonBox content = new NeonBox(new BorderLayout(16, 0));
+            content.add(quizMaster(parent), BorderLayout.LINE_START);
+            SpeechBox box = new SpeechBox();
+            box.setLayout(new GridBagLayout());
+            GridBagConstraints c = constraints();
+            c.anchor = GridBagConstraints.LINE_START;
+            JPanel head = new JPanel(new FlowLayout(FlowLayout.LEADING, 12, 0));
+            head.setOpaque(false);
+            head.add(new Decor.Ribbon(Assets.Texts.get("review.title").toUpperCase(Locale.ROOT), 20f));
+            long right = answers.stream().filter(Game.Answer::wasCorrect).count();
+            head.add(Keys.pill(Assets.Texts.get("review.rightCount", right), new Color(0xBBF7D0)));
+            head.add(Keys.pill(Assets.Texts.get("review.missedCount", answers.size() - right),
+                    new Color(0xFECDD3)));
+            box.add(head, c);
+            c.gridy++;
+            c.insets = new Insets(6, 2, 8, 0);
+            String line = Assets.Texts.get("review.listLine", answers.size());
+            box.add(new Widgets.Paragraph(line, Theme.Fonts.baseFont(14, true), Theme.textMuted(), REVIEW_ROW_WIDTH), c);
+
+            JPanel list = new JPanel(new GridBagLayout());
+            list.setOpaque(false);
+            GridBagConstraints l = constraints();
+            l.weightx = 1;
+            for (int i = 0; i < answers.size(); i++) {
+                int index = i;
+                l.gridy = i;
+                l.insets = new Insets(i == 0 ? 2 : 10, 2, 2, 8);
+                ReviewRow row = new ReviewRow(answers.get(i), () -> {
+                    chosen[0] = index;
+                    dialog.dispose();
+                });
+                list.add(row, l);
+            }
+            // The list keeps the window's height: a long match scrolls.
+            JScrollPane scroll = new JScrollPane(list, ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,
+                    ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER) {
+                @Override
+                public Dimension getPreferredSize() {
+                    Dimension inside = list.getPreferredSize();
+                    return new Dimension(inside.width + 16, Math.min(inside.height + 4, REVIEW_LIST_HEIGHT));
+                }
+            };
+            scroll.setBorder(BorderFactory.createEmptyBorder());
+            scroll.setOpaque(false);
+            scroll.getViewport().setOpaque(false);
+            scroll.getVerticalScrollBar().setUnitIncrement(24);
+            c.gridy++;
+            c.insets = new Insets(0, 0, 0, 0);
+            box.add(scroll, c);
+
+            Keys.Push close = new Keys.Push(Assets.Texts.get("common.close").toUpperCase(Locale.ROOT),
+                    Theme.Brand.BLUE, Theme.Brand.CYAN, new Color(0x1D6FD1), 21f);
+            close.addActionListener(e -> dialog.dispose());
+            JPanel keys = new JPanel(new FlowLayout(FlowLayout.TRAILING, 12, 0));
+            keys.setOpaque(false);
+            keys.add(close);
+            c.gridy++;
+            c.insets = new Insets(14, 0, 0, 0);
+            box.add(keys, c);
+            content.add(box, BorderLayout.CENTER);
+            dialog.getRootPane().setDefaultButton(close);
+            Speech.announce(() -> Assets.Texts.get("review.title") + ". " + line);
+            open(dialog, content, parent);
+            return chosen[0];
+        }
+
+        /**
+         * Shows one answered question of the review on its own page and waits until its window is closed.
+         *
+         * @param parent a component of the screen the review is opened from
+         * @param answer the answer to show
+         * @param number its number in the match, from 1
+         * @param count  how many questions the match had
+         * @return what was pressed: ALL QUESTIONS, NEXT QUESTION or CLOSE
+         */
+        private static ReviewStep reviewOne(Component parent, Game.Answer answer, int number, int count) {
+            model.Question question = Assets.Texts.question(answer.question());
+            JDialog dialog = dialog(parent, Assets.Texts.get("review.title"));
+            NeonBox content = new NeonBox(new BorderLayout(16, 0));
+            content.add(quizMaster(parent), BorderLayout.LINE_START);
+            SpeechBox box = new SpeechBox();
+            box.setLayout(new GridBagLayout());
+            GridBagConstraints c = constraints();
+            box.add(questionHead(question, Assets.Texts.get("review.title")), c);
+            c.gridy++;
+            c.insets = new Insets(6, 0, 4, 0);
+            box.add(new Widgets.Paragraph(question.text(), Theme.Fonts.baseFont(19, true), letters(), BOX_WIDTH), c);
+            c.gridy++;
+            c.insets = new Insets(0, 0, 10, 0);
+            box.add(new Widgets.Paragraph(Assets.Texts.get("review.count", number, count),
+                    Theme.Fonts.baseFont(14, true), Theme.textMuted(), BOX_WIDTH), c);
+
+            // The four answers as they stood after the answer was given; they cannot be pressed.
+            List<AnswerButton> buttons = new ArrayList<>();
+            c.gridy++;
+            c.insets = new Insets(2, 0, 2, 0);
+            box.add(answersGrid(question, buttons, choice -> { }), c);
+            for (int j = 0; j < buttons.size(); j++) {
+                buttons.get(j).showResult(resultOf(j, answer));
+                buttons.get(j).setFocusable(false);
+            }
+            Explanation explanation = new Explanation();
+            explanation.show(reviewShout(answer), answer, reviewLine(answer));
+            c.gridy++;
+            c.insets = new Insets(12, 0, 0, 0);
+            box.add(explanation, c);
+
+            boolean last = number == count;
+            ReviewStep[] step = {ReviewStep.CLOSE};
+            Keys.Push all = new Keys.Push(Assets.Texts.get("review.allQuestions").toUpperCase(Locale.ROOT),
+                    Theme.Brand.PINK, new Color(0xFF8FC8), new Color(0xC0267E), 21f);
+            Keys.Push close = new Keys.Push(Assets.Texts.get("common.close").toUpperCase(Locale.ROOT),
+                    Theme.Brand.BLUE, Theme.Brand.CYAN, new Color(0x1D6FD1), 21f);
+            Keys.Push next = new Keys.Push(Assets.Texts.get("review.next").toUpperCase(Locale.ROOT),
+                    Theme.Brand.PURPLE, Theme.Brand.PINK, new Color(0x6D28D9), 21f);
+            // ALL QUESTIONS at the start of the line, CLOSE and NEXT QUESTION at its end.
+            JPanel keys = new JPanel(new BorderLayout());
+            keys.setOpaque(false);
+            keys.add(all, BorderLayout.LINE_START);
+            JPanel end = new JPanel(new FlowLayout(FlowLayout.TRAILING, 12, 0));
+            end.setOpaque(false);
+            end.add(close);
+            if (!last) {
+                end.add(next);
+            }
+            keys.add(end, BorderLayout.LINE_END);
+            c.gridy++;
+            c.insets = new Insets(10, 0, 0, 0);
+            box.add(keys, c);
+            content.add(box, BorderLayout.CENTER);
+            all.addActionListener(e -> {
+                step[0] = ReviewStep.LIST;
+                dialog.dispose();
+            });
+            close.addActionListener(e -> dialog.dispose());
+            next.addActionListener(e -> {
+                step[0] = ReviewStep.NEXT;
+                dialog.dispose();
+            });
+            dialog.getRootPane().setDefaultButton(last ? close : next);
+            Speech.announce(() -> reviewSpoken(answer, number, count));
+            open(dialog, content, parent);
+            return step[0];
+        }
+
+        /**
+         * One question of the review list: its topic and level on pills, MISSED! or NAILED IT! and a round key at the
+         * other end, the question, and what the player said with the right answer beside it (one under the other when
+         * they are long). A line in green or red runs down its start. A click, Enter or Space opens the question.
+         */
+        static final class ReviewRow extends JPanel {
+
+            private final boolean right;
+
+            /**
+             * @param answer the answer of the match
+             * @param opens  opens the question on its own page
+             */
+            ReviewRow(Game.Answer answer, Runnable opens) {
+                super(new GridBagLayout());
+                this.right = answer.wasCorrect();
+                setOpaque(false);
+                setBorder(BorderFactory.createEmptyBorder(10, 18, 12, 14));
+                model.Question question = Assets.Texts.question(answer.question());
+                GridBagConstraints c = constraints();
+                c.weightx = 1;
+                c.insets = new Insets(0, 0, 0, 0);
+                JPanel top = new JPanel(new BorderLayout(8, 0));
+                top.setOpaque(false);
+                JPanel pills = new JPanel(new FlowLayout(FlowLayout.LEADING, 6, 0));
+                pills.setOpaque(false);
+                pills.add(Keys.pill(Assets.Texts.topic(question.topic()), Theme.topicColor(question.topic())));
+                pills.add(Keys.pill(Assets.Texts.level(question.level()), switch (question.level()) {
+                    case EASY -> Keys.ComicLook.EASY;
+                    case MEDIUM -> Keys.ComicLook.MEDIUM;
+                    case HARD -> Keys.ComicLook.HARD;
+                }));
+                top.add(pills, BorderLayout.LINE_START);
+                JPanel end = new JPanel(new FlowLayout(FlowLayout.TRAILING, 10, 0));
+                end.setOpaque(false);
+                String shout = reviewShout(answer);
+                JLabel tag = new JLabel(shout);
+                tag.setFont(Theme.Fonts.comicFont(19f, shout));
+                tag.setForeground(right ? new Color(0x16A34A) : new Color(0xE11D48));
+                tag.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 4));
+                end.add(tag);
+                end.add(new OpenKey());
+                top.add(end, BorderLayout.LINE_END);
+                add(top, c);
+                c.gridy++;
+                c.insets = new Insets(6, 2, 8, 0);
+                add(new Widgets.Paragraph(question.text(), Theme.Fonts.baseFont(16, true), letters(),
+                        REVIEW_ROW_WIDTH - 40), c);
+                c.gridy++;
+                c.insets = new Insets(0, 0, 0, 0);
+                String name = answer.player().name();
+                String said = Assets.Texts.get("review.said", name, question.answers().get(answer.chosenIndex()));
+                String correct = Assets.Texts.get("review.rightAnswer", question.correctAnswer());
+                // Side by side when both fit; one under the other for long answers.
+                FontMetrics fm = getFontMetrics(Theme.Fonts.baseFont(14, true));
+                int half = (REVIEW_ROW_WIDTH - 50) / 2 - 30;
+                boolean beside = fm.stringWidth(said) <= half && fm.stringWidth(correct) <= half;
+                JPanel lines = new JPanel(right || beside ? new GridLayout(1, right ? 1 : 2, 10, 0)
+                        : new GridLayout(2, 1, 0, 6));
+                lines.setOpaque(false);
+                lines.add(new ReviewStrip(said, right));
+                if (!right) {
+                    lines.add(new ReviewStrip(correct, true));
+                }
+                add(lines, c);
+                setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+                setFocusable(true);
+                getAccessibleContext().setAccessibleName(shout + " " + question.text() + ". " + said
+                        + (right ? "" : ". " + correct));
+                addMouseListener(new java.awt.event.MouseAdapter() {
+                    @Override
+                    public void mouseClicked(java.awt.event.MouseEvent e) {
+                        opens.run();
+                    }
+                });
+                InputMap keys = getInputMap(JComponent.WHEN_FOCUSED);
+                keys.put(KeyStroke.getKeyStroke("ENTER"), "open");
+                keys.put(KeyStroke.getKeyStroke("SPACE"), "open");
+                getActionMap().put("open", new AbstractAction() {
+                    @Override
+                    public void actionPerformed(ActionEvent e) {
+                        opens.run();
+                    }
+                });
+                addFocusListener(new java.awt.event.FocusAdapter() {
+                    @Override
+                    public void focusGained(java.awt.event.FocusEvent e) {
+                        repaint();
+                    }
+
+                    @Override
+                    public void focusLost(java.awt.event.FocusEvent e) {
+                        repaint();
+                    }
+                });
+            }
+
+            @Override
+            public Dimension getPreferredSize() {
+                Dimension size = super.getPreferredSize();
+                return new Dimension(Math.max(REVIEW_ROW_WIDTH, size.width), size.height);
+            }
+
+            @Override
+            protected void paintComponent(Graphics g) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                int w = getWidth() - 5;
+                int h = getHeight() - 5;
+                g2.setColor(Theme.alpha(new Color(0x7C3AED), 0.12));
+                g2.fill(new java.awt.geom.RoundRectangle2D.Double(3, 4, w, h, 16, 16));
+                java.awt.geom.RoundRectangle2D card = new java.awt.geom.RoundRectangle2D.Double(0.5, 0.5, w, h, 16, 16);
+                g2.setColor(Keys.face());
+                g2.fill(card);
+                Shape clip = g2.getClip();
+                g2.clip(card);
+                g2.setColor(right ? new Color(0x22C55E) : new Color(0xF43F5E));
+                g2.fillRect(getComponentOrientation().isLeftToRight() ? 0 : w - 5, 0, 6, h + 1);
+                g2.setClip(clip);
+                g2.setColor(isFocusOwner() ? Theme.Brand.PURPLE : new Color(0xDDD6FE));
+                g2.setStroke(new BasicStroke(isFocusOwner() ? 2.2f : 1.4f));
+                g2.draw(card);
+                g2.dispose();
+            }
+        }
+
+        /**
+         * What the player said, or the right answer: a soft strip, red or green, with a colored line at its start.
+         */
+        private static final class ReviewStrip extends JComponent {
+
+            private final String text;
+            private final boolean good;
+
+            ReviewStrip(String text, boolean good) {
+                this.text = (good ? "\u2713  " : "\u2717  ") + text;
+                this.good = good;
+                setPreferredSize(new Dimension(200, 32));
+            }
+
+            @Override
+            protected void paintComponent(Graphics g) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+                boolean ltr = getComponentOrientation().isLeftToRight();
+                int w = getWidth();
+                int h = getHeight();
+                java.awt.geom.RoundRectangle2D shape = new java.awt.geom.RoundRectangle2D.Double(0, 0, w, h, 10, 10);
+                g2.setColor(good ? new Color(0xECFDF5) : new Color(0xFFF1F2));
+                g2.fill(shape);
+                g2.setClip(shape);
+                g2.setColor(good ? new Color(0x10B981) : new Color(0xF43F5E));
+                g2.fillRect(ltr ? 0 : w - 4, 0, 4, h);
+                g2.setClip(null);
+                g2.setColor(good ? new Color(0x047857) : new Color(0xBE123C));
+                String shown = Assets.Texts.directional(text);
+                g2.setFont(Theme.Fonts.fit(g2, shown, Theme.Fonts.baseFont(14, true), w - 24, 11f));
+                FontMetrics fm = g2.getFontMetrics();
+                float y = (h + fm.getAscent() - fm.getDescent()) / 2f;
+                int drawn = Theme.Fonts.mixedWidth(g2, shown);
+                Theme.Fonts.drawMixed(g2, shown, ltr ? 14 : w - 14 - drawn, y);
+                g2.dispose();
+            }
+        }
+
+        /** The round key at the end of a question of the review list, that opens it. */
+        private static final class OpenKey extends JComponent {
+
+            OpenKey() {
+                setPreferredSize(new Dimension(30, 30));
+            }
+
+            @Override
+            protected void paintComponent(Graphics g) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                java.awt.geom.Ellipse2D circle = new java.awt.geom.Ellipse2D.Double(1, 1, 27, 27);
+                g2.setColor(new Color(0xEDE9FE));
+                g2.fill(circle);
+                g2.setColor(Theme.Comic.inkColor());
+                g2.setStroke(new BasicStroke(1.6f));
+                g2.draw(circle);
+                java.awt.geom.Path2D arrow = new java.awt.geom.Path2D.Double();
+                arrow.moveTo(9, 12);
+                arrow.lineTo(14.5, 18);
+                arrow.lineTo(20, 12);
+                g2.setColor(Theme.Brand.PURPLE);
+                g2.setStroke(new BasicStroke(2.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                g2.draw(arrow);
+                g2.dispose();
+            }
+        }
+
+        /**
+         * @param answer an answer of a finished match
+         * @return the comic shout of the review: that the player got it, or missed it
+         */
+        static String reviewShout(Game.Answer answer) {
+            return Assets.Texts.get(answer.wasCorrect() ? "review.shout.right" : "review.shout.wrong");
+        }
+
+        /**
+         * @param answer an answer of a finished match
+         * @return the line under the shout: who got the question right or missed it
+         */
+        static String reviewLine(Game.Answer answer) {
+            return Assets.Texts.get(answer.wasCorrect() ? "review.right" : "review.wrong", answer.player().name());
+        }
+
+        /**
+         * @param answer an answer of a finished match
+         * @param number its number in the match, from 1
+         * @param count  how many questions the match had
+         * @return the review of the question as it is read aloud
+         */
+        static String reviewSpoken(Game.Answer answer, int number, int count) {
+            model.Question question = Assets.Texts.question(answer.question());
+            return Assets.Texts.get("review.count", number, count) + '\n' + question.text() + '\n'
+                    + reviewLine(answer) + '\n' + whyWrongText(answer) + '\n'
+                    + Assets.Texts.get("question.correctAnswer", question.correctAnswer()) + '\n'
+                    + Assets.Texts.get("question.explanation", question.explanation());
+        }
+
+        /**
+         * @param player    the player who answers
+         * @param asked     the question
+         * @param mayAnswer {@code true} if a person at this computer answers
+         * @return the question as it is read aloud: who answers, the question and its four answers with their letters
+         */
+        static String spoken(Player player, model.Question asked, boolean mayAnswer) {
+            model.Question question = Assets.Texts.question(asked);
+            StringBuilder text = new StringBuilder(Assets.Texts.questionAsked(player, asked)).append('\n')
+                    .append(question.text());
+            for (int i = 0; i < question.answers().size(); i++) {
+                text.append('\n').append(letter(i)).append(": ").append(question.answers().get(i));
+            }
+            return text.append('\n').append(mayAnswer ? Assets.Texts.get("read.answerKeys") : "").toString();
+        }
+
+        /**
+         * Lets the keyboard answer: A to D or 1 to 4 press the answers, F4 reads the window again.
+         */
+        private static void bindAnswerKeys(JPanel content, List<AnswerButton> buttons, boolean mayAnswer) {
+            InputMap keys = content.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW);
+            for (int i = 0; i < buttons.size(); i++) {
+                AnswerButton button = buttons.get(i);
+                button.putClientProperty(FocusReader.READ_BY_WINDOW, true);
+                if (!mayAnswer) {
+                    continue;
+                }
+                String name = "answer" + i;
+                keys.put(KeyStroke.getKeyStroke(letter(i)), name);
+                keys.put(KeyStroke.getKeyStroke(String.valueOf(i + 1)), name);
+                keys.put(KeyStroke.getKeyStroke("NUMPAD" + (i + 1)), name);
+                content.getActionMap().put(name, new AbstractAction() {
+                    @Override
+                    public void actionPerformed(ActionEvent e) {
+                        button.doClick();
+                    }
+                });
+            }
+            keys.put(KeyStroke.getKeyStroke("F4"), "readAgain");
+            content.getActionMap().put("readAgain", new AbstractAction() {
+                @Override
+                public void actionPerformed(ActionEvent e) {
+                    Speech.repeat();
+                }
+            });
         }
 
         /**
@@ -413,10 +924,19 @@ public final class Popups {
          * @return the line above the question: "Question" and the tag with its level and topic
          */
         private static JPanel questionHead(model.Question question) {
+            // "Question" on a pink and blue ribbon, without its colon.
+            return questionHead(question, Assets.Texts.get("question.label").replace(":", ""));
+        }
+
+        /**
+         * @param question the question, in the language of the screen
+         * @param label    the word on the ribbon
+         * @return the line above the question: the ribbon and the tag with the question's level and topic
+         */
+        private static JPanel questionHead(model.Question question, String label) {
             JPanel head = new JPanel(new FlowLayout(FlowLayout.LEADING, 10, 0));
             head.setOpaque(false);
-            // "Question" on a pink and blue ribbon, without its colon.
-            head.add(new Decor.Ribbon(Assets.Texts.get("question.label").replace(":", "").toUpperCase(Locale.ROOT), 20f));
+            head.add(new Decor.Ribbon(label.toUpperCase(Locale.ROOT), 20f));
             head.add(new LevelTag(Assets.Texts.get("question.level", Assets.Texts.level(question.level()),
                     Assets.Texts.topic(question.topic())), Theme.questionColor(question.level())));
             return head;
@@ -430,6 +950,7 @@ public final class Popups {
          */
         private static JPanel answersGrid(model.Question question, List<AnswerButton> buttons,
                                           java.util.function.IntConsumer answered) {
+            // One under the other, 11 apart; each as high as its own answer needs.
             JPanel answers = new JPanel(new GridBagLayout());
             answers.setOpaque(false);
             for (int i = 0; i < question.answers().size(); i++) {
@@ -535,23 +1056,39 @@ public final class Popups {
                 setBorder(BorderFactory.createEmptyBorder(22, 22, 22, 24));
             }
 
+            /** {@code false} for a plain window without the pink dots, as the awards page (F23). */
+            private boolean dots = true;
+
+            /**
+             * Leaves out the pink dots in the corner.
+             *
+             * @return this window
+             */
+            NeonBox withoutDots() {
+                dots = false;
+                return this;
+            }
+
             @Override
             protected void paintComponent(Graphics g) {
                 Graphics2D g2 = (Graphics2D) g.create();
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
                 int w = getWidth();
                 int h = getHeight();
-                // A light window from pink to blue, with pink comic dots that fade from the corner behind the Quiz
-                // Master, in a thick pink and blue frame between two ink lines.
-                g2.setPaint(new GradientPaint(0, 0, new Color(0xFFF1FA), w, h, new Color(0xE6F7FF)));
+                // A window from pink to blue, light on the light look and deep on the dark look, with pink comic dots
+                // that fade from the corner behind the Quiz Master, in a thick pink and blue frame between two ink
+                // lines.
+                boolean dark = Keys.dark();
+                g2.setPaint(new GradientPaint(0, 0, dark ? new Color(0x24102E) : new Color(0xFFF1FA), w, h,
+                        dark ? new Color(0x0C1B30) : new Color(0xE6F7FF)));
                 g2.fillRect(0, 0, w, h);
-                for (double yy = 10; yy < h; yy += 16) {
+                for (double yy = 10; dots && yy < h; yy += 16) {
                     for (double xx = 10 + ((int) (yy / 16) % 2) * 8; xx < w; xx += 16) {
                         double near = Math.max(0, 1 - Math.hypot(xx / w, yy / h) * 1.3);
                         if (near <= 0) {
                             continue;
                         }
-                        g2.setColor(new Color(236, 72, 153, (int) (70 * near)));
+                        g2.setColor(new Color(236, 72, 153, (int) ((dark ? 46 : 70) * near)));
                         g2.fill(new java.awt.geom.Ellipse2D.Double(xx - 3 * near - 1, yy - 3 * near - 1, 6 * near + 2,
                                 6 * near + 2));
                     }
@@ -608,7 +1145,7 @@ public final class Popups {
                 shape.add(new java.awt.geom.Area(tail));
                 g2.setColor(Theme.Comic.inkColor());
                 g2.fill(java.awt.geom.AffineTransform.getTranslateInstance(5, 6).createTransformedShape(shape));
-                g2.setColor(Color.WHITE);
+                g2.setColor(face());
                 g2.fill(shape);
                 g2.setColor(Theme.Comic.inkColor());
                 g2.setStroke(new BasicStroke(3.4f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
@@ -672,13 +1209,62 @@ public final class Popups {
             /** The mark at the top of the correct answer and of the player's wrong answer. */
             private final Mark mark = new Mark();
 
+            /** The letter of the answer in its circle, or 0 for a key without one. */
+            private final char letter;
+
+            /**
+             * An answer key with its letter: white with an ink line on a lilac shadow, the letter in a circle where
+             * reading starts and the answer after it.
+             *
+             * @param text   the answer
+             * @param letter its letter
+             */
+            AnswerButton(String text, char letter) {
+                super();
+                this.letter = letter;
+                label = new Widgets.Paragraph(text, Theme.Fonts.baseFont(14, true), letters(), ANSWER_WIDTH);
+                label.setFlexible(true);
+                mark.setVisible(false);
+                setLayout(new GridBagLayout());
+                GridBagConstraints k = new GridBagConstraints();
+                k.gridx = 0;
+                k.gridy = 0;
+                k.gridheight = 2;
+                k.insets = new Insets(0, 0, 0, 10);
+                add(Box.createRigidArea(new Dimension(30, 30)), k);
+                k.gridx = 1;
+                k.gridheight = 1;
+                k.weightx = 1;
+                k.anchor = GridBagConstraints.LINE_START;
+                k.insets = new Insets(0, 0, 2, 0);
+                add(mark, k);
+                k.gridy = 1;
+                k.insets = new Insets(0, 0, 0, 0);
+                k.fill = GridBagConstraints.HORIZONTAL;
+                add(label, k);
+                getAccessibleContext().setAccessibleName(letter + ". " + text);
+                setForeground(letters());
+                setContentAreaFilled(false);
+                setBorderPainted(false);
+                setFocusPainted(false);
+                setOpaque(false);
+                setRolloverEnabled(true);
+                setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+                setBorder(BorderFactory.createEmptyBorder(10, 12, 10 + 3, 12));
+                addActionListener(e -> Assets.Sound.play(Assets.Sound.Effect.CLICK));
+            }
+
             /**
              * @param text the answer
              */
             AnswerButton(String text) {
                 super();
-                label = new Widgets.Paragraph(text, Theme.Fonts.baseFont(16, true), Theme.Comic.inkColor(), ANSWER_WIDTH)
+                letter = 0;
+                label = new Widgets.Paragraph(text, Theme.Fonts.baseFont(16, true), letters(), ANSWER_WIDTH)
                         .setCentered(true);
+                // The words wrap at the width the key really gets, so the key is always as high as its lines and
+                // its CORRECT or YOUR ANSWER tag together.
+                label.setFlexible(true);
                 mark.setVisible(false);
                 // The mark and the words in the middle of the key.
                 setLayout(new GridBagLayout());
@@ -694,7 +1280,7 @@ public final class Popups {
                 add(label, k);
                 // The words are drawn by the label, so screen readers get them from the accessible name.
                 getAccessibleContext().setAccessibleName(text);
-                setForeground(Theme.Comic.inkColor());
+                setForeground(letters());
                 setContentAreaFilled(false);
                 setBorderPainted(false);
                 setFocusPainted(false);
@@ -714,7 +1300,13 @@ public final class Popups {
             public Dimension getPreferredSize() {
                 Dimension size = super.getPreferredSize();
                 Insets in = getInsets();
-                return new Dimension(ANSWER_WIDTH + in.left + in.right, Math.max(size.height, MIN_ANSWER_HEIGHT));
+                if (letter != 0) {
+                    return new Dimension(120, Math.max(size.height, 30 + in.top + in.bottom));
+                }
+                // With CORRECT or YOUR ANSWER on it the key is a little taller, so the tag never touches its edge.
+                int room = mark.isVisible() ? 14 : 0;
+                return new Dimension(ANSWER_WIDTH + in.left + in.right, Math.max(size.height + room,
+                        MIN_ANSWER_HEIGHT));
             }
 
             /**
@@ -724,7 +1316,8 @@ public final class Popups {
              */
             void showResult(int state) {
                 this.state = state;
-                setForeground(state == RIGHT || state == WRONG ? Color.BLACK : new Color(0x9A90B8));
+                setForeground(state == RIGHT || state == WRONG ? Color.BLACK
+                        : Keys.dark() ? new Color(0x6E6888) : new Color(0x9A90B8));
                 label.setForeground(getForeground());
                 setCursor(Cursor.getDefaultCursor());
                 if (state == RIGHT || state == WRONG) {
@@ -750,20 +1343,80 @@ public final class Popups {
                 return mark.isVisible() ? mark.text() : "";
             }
 
+            /**
+             * Paints the answer key with its letter: green when it is the correct answer, pink red when it was the
+             * wrong answer chosen, faded when it is another answer.
+             */
+            private void paintAnswerKey(Graphics2D g2) {
+                boolean dark = Keys.dark();
+                Color ink = Theme.Comic.inkColor();
+                Color line = state == RIGHT ? new Color(0x16A34A) : state == WRONG ? new Color(0xE11D48) : ink;
+                Color shadow = state == RIGHT ? new Color(0x86EFAC) : state == WRONG ? new Color(0xFDA4AF)
+                        : Keys.ComicLook.LILAC;
+                Color fill = state == RIGHT ? new Color(0xECFDF5) : state == WRONG ? new Color(0xFFF1F2)
+                        : getModel().isRollover() && state == NONE ? new Color(0xF5F3FF) : face();
+                Composite before = g2.getComposite();
+                if (state == OTHER) {
+                    g2.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, 0.55f));
+                }
+                double w = getWidth() - 2.5;
+                double h = getHeight() - 3 - 2.5;
+                g2.setColor(shadow);
+                g2.fill(new java.awt.geom.RoundRectangle2D.Double(1.25, 1.25 + 3, w, h, 24, 24));
+                java.awt.geom.RoundRectangle2D face = new java.awt.geom.RoundRectangle2D.Double(1.25, 1.25, w, h, 24,
+                        24);
+                g2.setColor(dark && state != RIGHT && state != WRONG ? face() : fill);
+                g2.fill(face);
+                g2.setColor(line);
+                g2.setStroke(new BasicStroke(2.5f));
+                g2.draw(face);
+                // The letter in its circle: filled with the color of the result once the answer is known.
+                double r = 15;
+                boolean ltr = getComponentOrientation().isLeftToRight();
+                double cx = ltr ? getInsets().left + r : getWidth() - getInsets().right - r;
+                double cy = 1.25 + h / 2;
+                java.awt.geom.Ellipse2D ball = new java.awt.geom.Ellipse2D.Double(cx - r + 1.25, cy - r + 1.25,
+                        2 * r - 2.5, 2 * r - 2.5);
+                boolean marked = state == RIGHT || state == WRONG;
+                g2.setColor(marked ? line : dark ? face() : Color.WHITE);
+                g2.fill(ball);
+                g2.setColor(line);
+                g2.draw(ball);
+                g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+                Font font = Theme.Fonts.baseFont(15, true);
+                g2.setFont(font);
+                String l = String.valueOf(letter);
+                FontMetrics fm = g2.getFontMetrics();
+                g2.setColor(marked ? Color.WHITE : letters());
+                g2.drawString(l, (float) (cx - fm.stringWidth(l) / 2.0), (float) (cy - new java.awt.font.TextLayout(l,
+                        font, g2.getFontRenderContext()).getBounds().getCenterY()));
+                g2.setComposite(before);
+            }
+
             @Override
             protected void paintComponent(Graphics g) {
                 Graphics2D g2 = (Graphics2D) g.create();
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                if (letter != 0) {
+                    paintAnswerKey(g2);
+                    g2.dispose();
+                    super.paintComponent(g);
+                    return;
+                }
                 boolean hover = state == NONE && getModel().isRollover();
                 java.awt.geom.RoundRectangle2D face = new java.awt.geom.RoundRectangle2D.Double(4, 3, getWidth() - 8,
                         getHeight() - 11, 22, 22);
                 java.awt.geom.RoundRectangle2D side = new java.awt.geom.RoundRectangle2D.Double(4, 8, getWidth() - 8,
                         getHeight() - 11, 22, 22);
+                // The same raised key on both looks; on the dark look its face is dark and a faded key is dimmer.
+                boolean dark = Keys.dark();
                 Color top = state == RIGHT ? new Color(0x86EFAC) : state == WRONG ? new Color(0xFDA4AF)
-                        : state == OTHER ? new Color(0xF3F0FA) : hover ? new Color(0xE0F7FF) : Color.WHITE;
+                        : state == OTHER ? (dark ? new Color(0x1A1830) : new Color(0xF3F0FA))
+                        : hover ? (dark ? new Color(0x22334A) : new Color(0xE0F7FF)) : face();
                 Color under = state == RIGHT ? new Color(0x16A34A) : state == WRONG ? new Color(0xE11D48)
-                        : state == OTHER ? new Color(0xC9C2DC) : new Color(0x38BDF8);
-                Color line = state == OTHER ? new Color(0xB5ADCB) : Theme.Comic.inkColor();
+                        : state == OTHER ? (dark ? new Color(0x2A2845) : new Color(0xC9C2DC)) : new Color(0x38BDF8);
+                Color line = state == OTHER ? (dark ? new Color(0x3A3A5E) : new Color(0xB5ADCB))
+                        : Theme.Comic.inkColor();
                 g2.setColor(under);
                 g2.fill(side);
                 g2.setColor(line);
@@ -957,7 +1610,7 @@ public final class Popups {
 
             private final JLabel shout = new JLabel(" ");
             private final Widgets.Paragraph result = new Widgets.Paragraph(" ", Theme.Fonts.baseFont(15, true),
-                    Theme.Comic.inkColor(), 2 * ANSWER_WIDTH - 50);
+                    letters(), 2 * ANSWER_WIDTH - 50);
             private final Reason wrong = new Reason(false);
             private final JComponent line = new JComponent() {
                 @Override
@@ -967,7 +1620,7 @@ public final class Popups {
 
                 @Override
                 protected void paintComponent(Graphics g) {
-                    g.setColor(Theme.Comic.inkColor());
+                    g.setColor(Keys.dark() ? new Color(0x3A3A5E) : Theme.Comic.inkColor());
                     g.fillRect(0, 0, getWidth(), 2);
                 }
             };
@@ -1013,13 +1666,25 @@ public final class Popups {
              * @param pop    the comic shout
              * @param answer the given answer
              */
+
             void show(String pop, Game.Answer answer) {
+                show(pop, answer, Assets.Texts.answered(answer));
+            }
+
+            /**
+             * Fades the explanation in with a result line of its own.
+             *
+             * @param pop        the comic shout
+             * @param answer     the given answer
+             * @param resultLine the line under the shout
+             */
+            void show(String pop, Game.Answer answer, String resultLine) {
                 boolean correct = answer.wasCorrect();
                 color = correct ? RIGHT_GREEN : WRONG_PINK;
                 shout.setFont(Theme.Fonts.comicFont(30f, pop));
                 shout.setForeground(color);
                 shout.setText(Assets.Texts.directional(pop));
-                result.setText(Assets.Texts.answered(answer));
+                result.setText(resultLine);
                 model.Question question = Assets.Texts.question(answer.question());
                 wrong.setVisible(!correct);
                 line.setVisible(!correct);
@@ -1066,7 +1731,7 @@ public final class Popups {
                 g2.setColor(color);
                 g2.fill(new java.awt.geom.RoundRectangle2D.Double(2, 6, w, h, 16, 16));
                 java.awt.geom.RoundRectangle2D card = new java.awt.geom.RoundRectangle2D.Double(2, 2, w, h, 16, 16);
-                g2.setColor(Color.WHITE);
+                g2.setColor(face());
                 g2.fill(card);
                 // The top row with the shout has a light wash of the result's color and a line under it.
                 int headBottom = getComponent(0).getHeight();
@@ -1091,7 +1756,7 @@ public final class Popups {
                 private final boolean right;
                 private final JLabel label = new JLabel(" ");
                 private final Widgets.Paragraph text = new Widgets.Paragraph(" ", Theme.Fonts.baseFont(15, false),
-                        Theme.Comic.inkColor(), 2 * ANSWER_WIDTH - 30);
+                        letters(), 2 * ANSWER_WIDTH - 30);
 
                 /**
                  * @param right {@code true} for why the correct answer is right
@@ -1132,7 +1797,8 @@ public final class Popups {
                     markBox.setOpaque(false);
                     markBox.add(mark, BorderLayout.NORTH);
                     label.setFont(Theme.Fonts.baseFont(15, true));
-                    label.setForeground(right ? new Color(0x15803D) : new Color(0xBE123C));
+                    label.setForeground(Keys.dark() ? (right ? new Color(0x4ADE80) : new Color(0xFF6B8A))
+                            : right ? new Color(0x15803D) : new Color(0xBE123C));
                     JPanel words = new JPanel(new BorderLayout(0, 2));
                     words.setOpaque(false);
                     words.add(label, BorderLayout.NORTH);
@@ -1210,6 +1876,7 @@ public final class Popups {
             GridBagConstraints c = constraints();
             c.anchor = GridBagConstraints.CENTER;
             c.fill = GridBagConstraints.NONE;
+            Widgets.Button ok = new Widgets.Button(Assets.Texts.get("common.ok"), Theme.neonPurple(), true);
             content.add(new BurstLabel(Assets.Texts.get("surprise.heading"), Theme.Brand.PINK, 340, 170, 50f), c);
             c.gridy++;
             JLabel chest = new JLabel(Theme.iconOf("tile_surprise", 120));
@@ -1217,18 +1884,23 @@ public final class Popups {
             content.add(chest, c);
             c.gridy++;
             c.insets = new Insets(8, 0, 4, 0);
+            // The sticker: BONUS! EXTRA ROLL and the like.
             String name = event.surprise().name();
             String caption = Assets.Texts.get("pop." + name) + " " + Assets.Texts.surpriseTitle(event.surprise());
             content.add(new CaptionBox(caption), c);
             c.gridy++;
             c.insets = new Insets(12, 0, 14, 0);
-            content.add(new Widgets.Paragraph(Assets.Texts.surprise(event), Theme.Fonts.baseFont(17, false), Theme.text(),
-                    DIALOG_WIDTH - 80).setCentered(true), c);
-            Widgets.Button ok = new Widgets.Button(Assets.Texts.get("common.ok"), Theme.neonPurple(), true);
+            content.add(new Widgets.Paragraph(Assets.Texts.surprise(event), Theme.Fonts.baseFont(17, false),
+                        Theme.text(), DIALOG_WIDTH - 80).setCentered(true), c);
             c.gridy++;
             c.insets = new Insets(4, 0, 0, 0);
             content.add(ok, c);
             dialog.getRootPane().setDefaultButton(ok);
+            ok.putClientProperty(FocusReader.READ_BY_WINDOW, true);
+            // After the move that led here was read.
+            boolean mayPress = !auto && (remote == null || remote.mayPress);
+            Speech.announceNext(() -> Assets.Texts.surpriseTitle(event.surprise()) + ". " + Assets.Texts.surprise(event)
+                    + (mayPress ? "\n" + Assets.Texts.get("read.continue") : ""));
             if (remote != null) {
                 // In an online match only the player the surprise is for gets OK; the others see who they wait for.
                 Widgets.Paragraph status = statusLine(DIALOG_WIDTH - 80).setCentered(true);
@@ -1398,6 +2070,27 @@ public final class Popups {
      */
     public static final class Rules extends JDialog {
 
+        /** Says whether the tutorial can be started from the Rules window now, or {@code null}. */
+        private static java.util.function.BooleanSupplier tutorialStarter;
+        /** Starts the tutorial. */
+        private static Runnable tutorialStart = () -> { };
+        /** Says whether the tutorial was already played to its end. */
+        private static java.util.function.BooleanSupplier tutorialDone = () -> false;
+
+        /**
+         * Lets the Rules window offer START THE TUTORIAL (round 2), or REVISIT THE TUTORIAL once it was done.
+         *
+         * @param canStart says whether the tutorial can be started now (not while a game is being played)
+         * @param start    starts it
+         * @param done     says whether the tutorial was already played to its last step
+         */
+        public static void offerTutorial(java.util.function.BooleanSupplier canStart, Runnable start,
+                                         java.util.function.BooleanSupplier done) {
+            tutorialStarter = canStart;
+            tutorialStart = start;
+            tutorialDone = done;
+        }
+
         /**
          * The stripe colors from one side of the window to the other, for the band along its top.
          */
@@ -1467,6 +2160,17 @@ public final class Popups {
             close.addActionListener(e -> dispose());
             JPanel footer = new JPanel(new FlowLayout(FlowLayout.TRAILING, 14, 6));
             footer.setOpaque(false);
+            // The tutorial can be started from here too, while no game is being played (round 2).
+            if (tutorialStarter != null && tutorialStarter.getAsBoolean()) {
+                String words = tutorialDone.getAsBoolean() ? "tutorial.revisit" : "tutorial.start";
+                Keys.Push tutorial = new Keys.Push(Assets.Texts.get(words).toUpperCase(Locale.ROOT),
+                        Theme.Brand.LIGHT_PURPLE, Theme.Brand.BLUE, new Color(0x1D4ED8), 20f);
+                tutorial.addActionListener(e -> {
+                    dispose();
+                    tutorialStart.run();
+                });
+                footer.add(tutorial);
+            }
             footer.add(close);
             root.add(footer, BorderLayout.SOUTH);
 
@@ -1494,6 +2198,7 @@ public final class Popups {
          *
          * @param parent any component of the window the rules belong to
          */
+
         public static void show(Component parent) {
             show(parent, null);
         }
@@ -1508,7 +2213,36 @@ public final class Popups {
          */
         public static void show(Component parent, Game.Level level) {
             // Settings passes the main window itself: it is its own owner, so the rules open on its monitor.
-            new Rules(Widgets.ScreenFit.windowOf(parent), level).setVisible(true);
+            Rules window = new Rules(Widgets.ScreenFit.windowOf(parent), level);
+            Speech.announce(() -> spoken(level));
+            window.setVisible(true);
+            // Closing the window also ends the reading of the rules.
+            if (Speech.isOn()) {
+                Speech.stop();
+            }
+        }
+
+        /**
+         * @param level the level of the running match, or {@code null} for the rules of every level
+         * @return the rules as they are read aloud
+         */
+        static String spoken(Game.Level level) {
+            List<String> parts = new ArrayList<>(List.of("goal.p1", "goal.p2", "turns.p1"));
+            parts.addAll(level == null ? List.of("dice.p1", "dice.p2") : switch (level) {
+                case EASY -> List.of("dice.p1");
+                case MEDIUM -> List.of("dice.medium");
+                case HARD -> List.of("dice.hard");
+            });
+            parts.addAll(List.of("six.p1", "six.p2", "moving.p1", "moving.p2", "capture.p1", "capture.p2", "block.p1",
+                    "block.p2", level == Game.Level.EASY ? "home.easy" : "home.p1", "home.p2"));
+            if (level != Game.Level.EASY) {
+                parts.addAll(List.of("question.p1", "question.p2", "surprise.p1", "surprise.p2"));
+            }
+            StringBuilder text = new StringBuilder(Assets.Texts.get("rules.title"));
+            for (String part : parts) {
+                text.append('\n').append(Assets.Texts.get("rules." + part).replace("&bull;", " "));
+            }
+            return text.toString();
         }
 
         /**
@@ -1531,7 +2265,6 @@ public final class Popups {
 
             /** The level whose rules are shown, or {@code null} for every level. */
             private final Game.Level level;
-
             /** How many rules have a card so far; it chooses the color of the next band. */
             private int sections;
 
@@ -1544,6 +2277,7 @@ public final class Popups {
                 this.level = level;
                 setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
                 setBackground(Theme.background());
+                setOpaque(true);
                 setBorder(BorderFactory.createEmptyBorder(22, 22, 18, 22));
                 // A level without question and surprise squares: those rules are left out.
                 boolean specialSquares = level == null || level.questionSquares() > 0 || level.surpriseSquares() > 0;
@@ -1645,7 +2379,6 @@ public final class Popups {
                 private static final Color[][] BANDS = {{new Color(0x38D5F8), new Color(0x0EA5E9)},
                         {new Color(0xFFD23F), new Color(0xF59E0B)}, {new Color(0xFF7AC0), new Color(0xEC4899)}};
                 private final Color[] band;
-
                 /**
                  * @param title the title of the rule
                  * @param index the place of the rule on the page; it chooses the color of the band
@@ -1729,7 +2462,7 @@ public final class Popups {
                 JPanel row = new JPanel(new BorderLayout(12, 0));
                 row.setOpaque(false);
                 row.add(new JLabel(new RulePicture.SquareIcon(type)), BorderLayout.LINE_START);
-                row.add(new Widgets.Paragraph("<b>" + name + "</b><br>" + meaning, Theme.Fonts.BASE, Theme.text(), 300),
+                row.add(new Widgets.Paragraph("<b>" + name + "</b><br>" + meaning, Theme.Fonts.BASE, Theme.text(), 300).setFlexible(false),
                         BorderLayout.CENTER);
                 return row;
             }
@@ -1751,7 +2484,7 @@ public final class Popups {
             /**
              * A paragraph that wraps at the text-column width.
              */
-            private static JComponent text(String html) {
+            private JComponent text(String html) {
                 return new Widgets.Paragraph(html, Theme.Fonts.BASE, Theme.text(), TEXT_WIDTH);
             }
 
@@ -2427,84 +3160,97 @@ public final class Popups {
      * The window in which the admin writes a new question or changes an existing one (FR-65, FR-66): question text, four
      * answers with the correct one marked, why each wrong answer is wrong, explanation, difficulty and topic. Save is accepted only when the model finds
      * no problem ({@link model.Question#problems}); otherwise every problem is listed in the window (NFR-07, NFR-25).
-     * It is a white card with the raised pink-purple-cyan stripe along its top and the title in comic letters. Every
-     * field stands on a colored side like a key; the correct answer is chosen with the round number key before its
-     * answer; dark lines across the card separate the question, each answer and the explanation; the level is chosen
-     * with three round keys in the level colors and the topic with a round drop-down; Cancel and Save are big keys of
-     * the same size.
+     * <p>A key at the top of the window, where reading ends, opens the list of languages and switches the texts
+     * between English and the other languages of the game. English must be written; every other language is
+     * optional, and a text that is left empty in it is shown in English. The correct answer, the level and the topic
+     * are the same in every language.
+     * <p>It is a white card with a soft purple wash at its top. The title stands in white comic letters on the
+     * pink-purple-cyan ribbon, and the number of an edited question on a yellow sticker at its corner. Under it are
+     * the level as three round keys in the level colors and the topic as a round drop-down, then the question, then
+     * the four answers as cards, two beside two. Each answer card has the round letter key that marks the correct
+     * answer, the answer, and in a tinted band under it the reason: pink with "why it is wrong", or green with "why
+     * it is correct" in the card of the correct answer, where the explanation of the question is written. Cancel and
+     * Save are big keys of the same size.
      */
     public static final class QuestionEditor extends JDialog {
 
-        /** The room between the frame of the card and its parts; a dark line across the card reaches the frame. */
+        /** The room between the frame of the card and its parts. */
         private static final int PAD = 30;
 
         private final JTextArea text = area(2);
         private final List<Widgets.TextField> answers = new ArrayList<>();
-        /** The round number key before each answer; the pressed one marks the correct answer. */
+        /** The round letter key before each answer; the pressed one marks the correct answer. */
         private final List<Keys.Chip> correct = new ArrayList<>();
-        /** For each answer, why it is wrong; the field of the correct answer is switched off (FR-44). */
-        private final List<Widgets.TextField> whyWrong = new ArrayList<>();
-        private final JTextArea explanation = area(2);
+        /**
+         * The reason in the band of each answer card: why the answer is wrong, or, in the card of the correct
+         * answer, the explanation of the question (FR-44).
+         */
+        private final List<JTextArea> reasons = new ArrayList<>();
+        /** The four answer cards, which show which answer is the correct one. */
+        private final List<AnswerCard> cards = new ArrayList<>();
         /** The three level keys, Easy, Medium and Hard. */
         private final java.util.Map<Game.Level, Keys.Chip> level = new java.util.EnumMap<>(Game.Level.class);
         private final JComboBox<model.Question.Topic> topic = new JComboBox<>(model.Question.Topic.values());
-        private final Widgets.Paragraph problems = new Widgets.Paragraph(" ", Theme.Fonts.BASE, Theme.error(), 560);
+        private final Widgets.Paragraph problems = new Widgets.Paragraph(" ", Theme.Fonts.BASE, Theme.error(), 900);
         private final int id;
         private model.Question result;
+        /** The code of English, the language every question must be written in. */
+        private static final String ENGLISH = "en";
+        /** Where the explanation is among the texts of a language; the four reasons follow it. */
+        private static final int EXPLANATION = 1 + model.Question.ANSWER_COUNT;
+        /** What was typed in each language, by language code: question, four answers, explanation, four reasons. */
+        private final java.util.Map<String, String[]> textsByLanguage = new java.util.LinkedHashMap<>();
+        /** The key that opens the list of languages. */
+        private final JComboBox<Assets.Texts.Language> languageKey = new JComboBox<>(Assets.Texts.Language.values());
+        /** The language whose texts are in the fields now. */
+        private String shownLanguage = ENGLISH;
+        /** The index (0-3) of the answer that is marked correct, or -1 while none is. */
+        private int correctIndex = -1;
+        /** {@code true} while the window itself moves the language key, so the move is not taken for a choice. */
+        private boolean showing;
 
         /**
          * @param owner    the admin screen
          * @param existing the question to edit, or {@code null} for a new one
          */
-        private QuestionEditor(Window owner, model.Question existing) {
+        QuestionEditor(Window owner, model.Question existing) {
             super(owner, Assets.Texts.get(existing == null ? "editor.addTitle" : "editor.editTitle"),
                     ModalityType.APPLICATION_MODAL);
             this.id = existing == null ? 0 : existing.id();
-            // The card, with room around the parts; a dark line across the card reaches its frame.
-            JPanel content = new Keys.StripedCard(new GridBagLayout(), true, false, new Insets(18, PAD, 20, PAD));
+            for (Assets.Texts.Language language : Assets.Texts.Language.values()) {
+                textsByLanguage.put(language.code(), emptyTexts());
+            }
+            JPanel content = new EditorCard(new GridBagLayout());
+            content.setBorder(BorderFactory.createEmptyBorder(22, PAD, 24 + EditorCard.SHADOW, PAD + EditorCard.SHADOW));
             GridBagConstraints c = new GridBagConstraints();
             c.gridx = 0;
             c.gridy = 0;
-            c.gridwidth = 2;
             c.fill = GridBagConstraints.HORIZONTAL;
             c.weightx = 1;
-            c.insets = new Insets(0, 0, 6, 0);
-            c.anchor = GridBagConstraints.CENTER;
-            c.fill = GridBagConstraints.NONE;
-            content.add(new Widgets.Title(Assets.Texts.get(existing == null ? "editor.addTitle" : "editor.editTitle")
-                    .toUpperCase(java.util.Locale.ROOT), 30), c);
-            c.fill = GridBagConstraints.HORIZONTAL;
-
-            c.gridy++;
-            c.insets = new Insets(8, 0, 8, 0);
-            content.add(caption(Assets.Texts.get("editor.text", model.Question.TEXT_MIN, model.Question.TEXT_MAX)), c);
-            c.gridy++;
-            c.insets = new Insets(0, 0, 4, 0);
-            content.add(Keys.raised(scroll(text), Theme.Brand.PURPLE), c);
-
-            // A dark line across the card, then the answers right under their heading.
-            c.gridy++;
-            c.insets = new Insets(14, -PAD, 10, -PAD);
-            content.add(new Keys.Rule(), c);
-            c.gridy++;
-            c.insets = new Insets(0, 0, 6, 0);
-            content.add(caption(Assets.Texts.get("editor.answers", model.Question.ANSWER_MAX)), c);
-            addAnswerRows(content, c);
-
-            c.gridy++;
-            c.insets = new Insets(12, -PAD, 10, -PAD);
-            content.add(new Keys.Rule(), c);
-            c.gridy++;
-            c.insets = new Insets(0, 0, 8, 0);
-            content.add(caption(Assets.Texts.get("editor.explanation", model.Question.EXPLANATION_MAX)), c);
-            c.gridy++;
-            c.insets = new Insets(0, 0, 4, 0);
-            content.add(Keys.raised(scroll(explanation), Theme.Brand.PURPLE), c);
+            c.insets = new Insets(0, 0, 0, 0);
+            content.add(titleRow(existing), c);
 
             // The level as three round keys in the level colors, the topic as a round drop-down.
             c.gridy++;
-            c.insets = new Insets(14, 0, 4, 0);
+            c.insets = new Insets(12, 0, 2, 0);
             content.add(levelAndTopicRow(), c);
+
+            c.gridy++;
+            c.insets = new Insets(10, 0, 6, 0);
+            content.add(heading(Assets.Texts.get("editor.cap.question"), Assets.Texts.get("editor.hint.question",
+                    model.Question.TEXT_MIN, model.Question.TEXT_MAX)), c);
+            c.gridy++;
+            c.insets = new Insets(0, 0, 4, 0);
+            text.getAccessibleContext().setAccessibleName(Assets.Texts.get("editor.cap.question"));
+            content.add(Keys.raised(scroll(text), Theme.Brand.PURPLE), c);
+
+            c.gridy++;
+            c.insets = new Insets(12, 0, 6, 0);
+            content.add(heading(Assets.Texts.get("editor.cap.answers"), Assets.Texts.get("editor.hint.answers",
+                    model.Question.ANSWER_MAX)), c);
+            c.gridy++;
+            c.insets = new Insets(0, 0, 4, 0);
+            content.add(answerCards(), c);
 
             c.gridy++;
             c.insets = new Insets(8, 0, 0, 0);
@@ -2513,81 +3259,218 @@ public final class Popups {
             content.add(problems, c);
 
             c.gridy++;
-            c.insets = new Insets(14, 0, 0, 0);
+            c.insets = new Insets(12, 0, 0, 0);
             content.add(buttonsRow(), c);
 
             if (existing != null) {
                 showQuestion(existing);
             }
 
-            updateWhyWrongFields();
+            showCorrect();
             getRootPane().setDefaultButton(null);
             setContentPane(Widgets.ScreenFit.wrapInScroll(content, Theme.surface()));
             Assets.Texts.applyOrientation(this);
+            // The fields follow the language that is typed in them, not the language of the screen.
+            showTexts();
             pack();
-            setMinimumSize(new Dimension(640, getHeight()));
+            setMinimumSize(new Dimension(Math.min(1040, getWidth()), getHeight()));
             Widgets.ScreenFit.placeOver(this, owner);
         }
 
         /**
-         * Adds the four answers to the card, with a dark line across the card between two of them: for each answer
-         * its round number key, its text and, under it, why it is wrong.
-         *
-         * @param content the card
-         * @param c       where the next part goes; when the rows are added it is back at the full width of the card
+         * @return the top of the window: the title on its ribbon in the middle, and the language key at the end
+         *         where reading ends
          */
-        private void addAnswerRows(JPanel content, GridBagConstraints c) {
+        private JPanel titleRow(model.Question existing) {
+            String words = Assets.Texts.get(existing == null ? "editor.addTitle" : "editor.editTitle")
+                    .toUpperCase(java.util.Locale.ROOT);
+            Decor.RibbonTitle title = new Decor.RibbonTitle(words, 40f, existing == null ? null : "#" + existing.id());
+            JPanel middle = new JPanel(new FlowLayout(FlowLayout.CENTER, 0, 0));
+            middle.setOpaque(false);
+            middle.add(title);
+
+            languageKey.setRenderer(new DefaultListCellRenderer() {
+                @Override
+                public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean selected,
+                                                              boolean focus) {
+                    Assets.Texts.Language language = (Assets.Texts.Language) value;
+                    // English says in the open list that it must be written.
+                    String shown = language.nativeName() + (index >= 0 && language.code().equals(ENGLISH)
+                            ? "  (" + Assets.Texts.get("editor.required") + ")" : "");
+                    return super.getListCellRendererComponent(list, shown, index, selected, focus);
+                }
+            });
+            for (Assets.Texts.Language language : Assets.Texts.Language.values()) {
+                if (language.code().equals(ENGLISH)) {
+                    languageKey.setSelectedItem(language);
+                }
+            }
+            Keys.pill(languageKey, Theme.Brand.PURPLE, Keys.dark() ? new Color(0x3B2A5C) : new Color(0xEDE4FF));
+            languageKey.setPreferredSize(new Dimension(178, 38 + Keys.DEPTH));
+            languageKey.setToolTipText(Assets.Texts.get("editor.languageNote"));
+            languageKey.getAccessibleContext().setAccessibleName(Assets.Texts.get("editor.language"));
+            languageKey.addActionListener(e -> {
+                if (!showing && languageKey.getSelectedItem() instanceof Assets.Texts.Language chosen) {
+                    showLanguage(chosen.code());
+                }
+            });
+            JPanel keyBox = new JPanel(new BorderLayout(8, 0));
+            keyBox.setOpaque(false);
+            keyBox.add(new JLabel(new GlobeIcon()), BorderLayout.LINE_START);
+            keyBox.add(languageKey, BorderLayout.CENTER);
+            JPanel end = new JPanel(new BorderLayout());
+            end.setOpaque(false);
+            end.add(keyBox, BorderLayout.NORTH);
+            // The same room on the other side keeps the title in the middle of the window.
+            JPanel row = new JPanel(new BorderLayout());
+            row.setOpaque(false);
+            row.add(Box.createHorizontalStrut(end.getPreferredSize().width), BorderLayout.LINE_START);
+            row.add(middle, BorderLayout.CENTER);
+            row.add(end, BorderLayout.LINE_END);
+            return row;
+        }
+
+        /**
+         * @return the four answers as cards, two beside two: in each the round letter key that marks the correct
+         *         answer, the answer and, in the band under it, its reason
+         */
+        private JPanel answerCards() {
+            JPanel grid = new JPanel(new GridLayout(2, 2, 14, 12));
+            grid.setOpaque(false);
             ButtonGroup group = new ButtonGroup();
             for (int i = 0; i < model.Question.ANSWER_COUNT; i++) {
-                if (i > 0) {
-                    // A dark line across the card between two answers.
-                    c.gridy++;
-                    c.gridx = 0;
-                    c.gridwidth = 2;
-                    c.insets = new Insets(8, -PAD, 8, -PAD);
-                    content.add(new Keys.Rule(), c);
-                }
-                Keys.Chip mark = new Keys.Chip(String.valueOf(i + 1), new Color(0x4ADE80), new Color(0x16A34A));
+                int index = i;
+                String letter = String.valueOf((char) ('A' + i));
+                Keys.Chip mark = new Keys.Chip(letter, new Color(0x4ADE80), new Color(0x16A34A));
                 mark.setToolTipText(Assets.Texts.get("editor.correct"));
-                mark.getAccessibleContext().setAccessibleName(Assets.Texts.get("editor.correct") + " " + (i + 1));
+                mark.getAccessibleContext().setAccessibleName(Assets.Texts.get("editor.correct") + " " + letter);
                 group.add(mark);
                 correct.add(mark);
-                Widgets.TextField answer = new Widgets.TextField(36, Assets.Texts.get("editor.answer", i + 1));
+                Widgets.TextField answer = new Widgets.TextField(24, Assets.Texts.get("editor.answer", letter));
                 answers.add(answer);
-                c.gridy++;
-                c.gridwidth = 1;
-                c.gridx = 0;
-                c.weightx = 0;
-                c.fill = GridBagConstraints.NONE;
-                c.insets = new Insets(4, 0, 4, 12);
-                content.add(mark, c);
-                c.gridx = 1;
-                c.weightx = 1;
-                c.fill = GridBagConstraints.HORIZONTAL;
-                c.insets = new Insets(4, 0, 4, 0);
-                content.add(Keys.raised(answer, Theme.Brand.CYAN), c);
-                Widgets.TextField why = new Widgets.TextField(36, Assets.Texts.get("editor.whyWrong", i + 1,
-                        model.Question.WHY_WRONG_MAX));
-                why.setFont(Theme.Fonts.baseFont(14, false));
-                whyWrong.add(why);
-                c.gridy++;
-                c.gridx = 1;
-                c.insets = new Insets(6, 28, 2, 0);
-                JComponent raisedWhy = Keys.raised(why, Theme.Brand.LIGHT_PINK);
-                why.putClientProperty("raised", raisedWhy);
-                content.add(raisedWhy, c);
-                mark.addActionListener(e -> updateWhyWrongFields());
+                JTextArea reason = area(2);
+                reason.setFont(Theme.Fonts.baseFont(14, false));
+                reasons.add(reason);
+                AnswerCard card = new AnswerCard(mark, Keys.raised(answer, Theme.Brand.CYAN), scroll(reason));
+                cards.add(card);
+                grid.add(card);
+                mark.addActionListener(e -> markCorrect(index));
             }
-            c.gridx = 0;
-            c.gridwidth = 2;
-            c.weightx = 1;
+            return grid;
+        }
+
+        /**
+         * The admin pressed a letter key: that answer is the correct one now. What was typed stays with what it is
+         * about: the explanation moves into the card of the new correct answer, and the reason of an answer that is
+         * wrong again comes back into its card.
+         *
+         * @param index the index (0-3) of the answer
+         */
+        void markCorrect(int index) {
+            keepTyped();
+            correctIndex = index;
+            correct.get(index).setSelected(true);
+            showTexts();
+            showCorrect();
+        }
+
+        /**
+         * @return ten empty texts: question, four answers, explanation, four reasons
+         */
+        private static String[] emptyTexts() {
+            String[] texts = new String[2 + 2 * model.Question.ANSWER_COUNT];
+            java.util.Arrays.fill(texts, "");
+            return texts;
+        }
+
+        /**
+         * Keeps what is in the fields as the texts of the language that is shown. The band of the correct answer
+         * holds the explanation; the bands of the other answers hold why each is wrong.
+         */
+        private void keepTyped() {
+            String[] texts = textsByLanguage.get(shownLanguage);
+            texts[0] = text.getText();
+            for (int i = 0; i < model.Question.ANSWER_COUNT; i++) {
+                texts[1 + i] = answers.get(i).getText();
+                if (i == correctIndex) {
+                    texts[EXPLANATION] = reasons.get(i).getText();
+                } else {
+                    texts[EXPLANATION + 1 + i] = reasons.get(i).getText();
+                }
+            }
+        }
+
+        /**
+         * Puts the texts of the language that is shown into the fields.
+         */
+        private void showTexts() {
+            String[] texts = textsByLanguage.get(shownLanguage);
+            boolean rightToLeft = java.util.Arrays.stream(Assets.Texts.Language.values())
+                    .anyMatch(l -> l.code().equals(shownLanguage) && l.isRightToLeft());
+            ComponentOrientation direction = rightToLeft ? ComponentOrientation.RIGHT_TO_LEFT
+                    : ComponentOrientation.LEFT_TO_RIGHT;
+            text.setText(texts[0]);
+            text.setComponentOrientation(direction);
+            for (int i = 0; i < model.Question.ANSWER_COUNT; i++) {
+                answers.get(i).setText(texts[1 + i]);
+                answers.get(i).setComponentOrientation(direction);
+                // Show the start of long texts, not their end.
+                answers.get(i).setCaretPosition(0);
+                reasons.get(i).setText(i == correctIndex ? texts[EXPLANATION] : texts[EXPLANATION + 1 + i]);
+                reasons.get(i).setComponentOrientation(direction);
+                reasons.get(i).setCaretPosition(0);
+            }
+        }
+
+        /**
+         * Shows the texts of another language in the fields, after keeping the ones that were there. Hebrew and Arabic
+         * are typed from right to left.
+         *
+         * @param code the code of the language to show
+         */
+        void showLanguage(String code) {
+            keepTyped();
+            shownLanguage = code;
+            showing = true;
+            for (Assets.Texts.Language language : Assets.Texts.Language.values()) {
+                if (language.code().equals(code)) {
+                    languageKey.setSelectedItem(language);
+                }
+            }
+            showing = false;
+            showTexts();
+        }
+
+        /**
+         * @return the code of the language whose texts are in the fields
+         */
+        String shownLanguage() {
+            return shownLanguage;
+        }
+
+        /**
+         * @param code the code of a language other than English
+         * @return what was typed in that language, as a translation
+         */
+        private model.Question.Translation translation(String code) {
+            String[] texts = textsByLanguage.get(code);
+            return new model.Question.Translation(texts[0],
+                    List.of(texts).subList(1, 1 + model.Question.ANSWER_COUNT), texts[1 + model.Question.ANSWER_COUNT],
+                    List.of(texts).subList(2 + model.Question.ANSWER_COUNT, 2 + 2 * model.Question.ANSWER_COUNT));
+        }
+
+        /**
+         * @return the question that was saved, or {@code null} if nothing was saved (yet)
+         */
+        model.Question result() {
+            return result;
         }
 
         /**
          * @return the row with the level as three round keys in the level colors and the topic as a round drop-down
          */
         private JPanel levelAndTopicRow() {
-            JPanel choices = new JPanel(new FlowLayout(FlowLayout.LEADING, 8, 0));
+            JPanel choices = new JPanel(new FlowLayout(FlowLayout.CENTER, 8, 0));
             choices.setOpaque(false);
             choices.add(caption(Assets.Texts.get("editor.level")));
             ButtonGroup levels = new ButtonGroup();
@@ -2608,7 +3491,8 @@ public final class Popups {
         }
 
         /**
-         * @return the row with Cancel and Save, big keys of the same size
+         * @return the row with Cancel and Save, big keys of the same size, and before them, in small letters, what
+         *         the languages are for
          */
         private JPanel buttonsRow() {
             Keys.Push save = new Keys.Push(Assets.Texts.get("common.save"), Theme.Brand.PURPLE, Theme.Brand.PINK,
@@ -2625,7 +3509,13 @@ public final class Popups {
             buttons.add(save);
             save.addActionListener(e -> save());
             cancel.addActionListener(e -> dispose());
-            return buttons;
+            JPanel row = new JPanel(new BorderLayout(16, 0));
+            row.setOpaque(false);
+            Widgets.Paragraph languageNote = new Widgets.Paragraph(Assets.Texts.get("editor.languageNote"),
+                    Theme.Fonts.SMALL, Theme.textMuted(), 480);
+            row.add(languageNote, BorderLayout.CENTER);
+            row.add(buttons, BorderLayout.LINE_END);
+            return row;
         }
 
         /**
@@ -2634,18 +3524,28 @@ public final class Popups {
          * @param existing the question to edit
          */
         private void showQuestion(model.Question existing) {
-            text.setText(existing.text());
+            // The texts of every language wait behind the language key; the English ones are the question itself.
+            String[] english = textsByLanguage.get(ENGLISH);
+            english[0] = existing.text();
             for (int i = 0; i < model.Question.ANSWER_COUNT; i++) {
-                answers.get(i).setText(existing.answers().get(i));
+                english[1 + i] = existing.answers().get(i);
+                english[EXPLANATION + 1 + i] = existing.whyWrong(i);
             }
-            correct.get(existing.correctIndex()).setSelected(true);
-            for (int i = 0; i < model.Question.ANSWER_COUNT; i++) {
-                whyWrong.get(i).setText(existing.whyWrong(i));
-                // Show the start of long texts, not their end.
-                whyWrong.get(i).setCaretPosition(0);
-                answers.get(i).setCaretPosition(0);
-            }
-            explanation.setText(existing.explanation());
+            english[EXPLANATION] = existing.explanation();
+            existing.translations().forEach((code, t) -> {
+                if (textsByLanguage.containsKey(code)) {
+                    String[] texts = textsByLanguage.get(code);
+                    texts[0] = t.text();
+                    for (int i = 0; i < model.Question.ANSWER_COUNT; i++) {
+                        texts[1 + i] = t.answers().get(i);
+                        texts[2 + model.Question.ANSWER_COUNT + i] = t.whyWrong().get(i);
+                    }
+                    texts[1 + model.Question.ANSWER_COUNT] = t.explanation();
+                }
+            });
+            correctIndex = existing.correctIndex();
+            correct.get(correctIndex).setSelected(true);
+            showTexts();
             level.get(existing.level()).setSelected(true);
             topic.setSelectedItem(existing.topic());
         }
@@ -2666,14 +3566,15 @@ public final class Popups {
         /**
          * Checks the input with the model's rules; closes the window only if there is no problem.
          */
-        private void save() {
-            List<String> typed = answers.stream().map(JTextField::getText).toList();
-            int chosen = -1;
-            for (int i = 0; i < correct.size(); i++) {
-                if (correct.get(i).isSelected()) {
-                    chosen = i;
-                }
+        void save() {
+            // English is checked first; its texts are the question itself.
+            if (!shownLanguage.equals(ENGLISH)) {
+                showLanguage(ENGLISH);
             }
+            keepTyped();
+            String[] english = textsByLanguage.get(ENGLISH);
+            List<String> typed = answers.stream().map(JTextField::getText).toList();
+            int chosen = correctIndex;
             Game.Level l = Game.Level.EASY;
             for (java.util.Map.Entry<Game.Level, Keys.Chip> key : level.entrySet()) {
                 if (key.getValue().isSelected()) {
@@ -2681,9 +3582,10 @@ public final class Popups {
                 }
             }
             model.Question.Topic t = (model.Question.Topic) topic.getSelectedItem();
-            List<String> why = whyWrong.stream().map(JTextField::getText).toList();
+            String explanation = english[EXPLANATION];
+            List<String> why = List.of(english).subList(EXPLANATION + 1, EXPLANATION + 1 + model.Question.ANSWER_COUNT);
             List<model.Question.Problem> found = model.Question.problems(text.getText(), typed, chosen,
-                    explanation.getText(), l, t, why);
+                    explanation, l, t, why);
             if (!found.isEmpty()) {
                 StringBuilder message = new StringBuilder();
                 found.forEach(p -> message.append("• ").append(Assets.Texts.get("editor.problem." + p.name(),
@@ -2693,26 +3595,48 @@ public final class Popups {
                 Widgets.ScreenFit.keepOnScreen(this);
                 return;
             }
-            result = new model.Question(id, text.getText(), typed, chosen, explanation.getText(), l, t, why);
+            // Every other language is optional: only what was written in it is checked and kept.
+            java.util.Map<String, model.Question.Translation> translations = new java.util.LinkedHashMap<>();
+            for (Assets.Texts.Language language : Assets.Texts.Language.values()) {
+                if (language.code().equals(ENGLISH)) {
+                    continue;
+                }
+                model.Question.Translation translation = translation(language.code());
+                if (translation.isEmpty()) {
+                    continue;
+                }
+                List<model.Question.Problem> wrong = model.Question.translationProblems(typed, translation);
+                if (!wrong.isEmpty()) {
+                    StringBuilder message = new StringBuilder(language.nativeName()).append(":\n");
+                    wrong.forEach(p -> message.append("• ").append(Assets.Texts.get(
+                            p == model.Question.Problem.ANSWER_LENGTH ? "editor.problem.ANSWER_TOO_LONG"
+                                    : "editor.problem." + p.name(), model.Question.TEXT_MIN, model.Question.TEXT_MAX,
+                            model.Question.ANSWER_MAX, model.Question.EXPLANATION_MAX)).append('\n'));
+                    showLanguage(language.code());
+                    problems.setText(message.toString().strip());
+                    pack();
+                    Widgets.ScreenFit.keepOnScreen(this);
+                    return;
+                }
+                translations.put(language.code(), translation);
+            }
+            result = new model.Question(id, text.getText(), typed, chosen, explanation, l, t, why,
+                    translations);
             dispose();
         }
 
         /**
-         * The correct answer needs no "why it is wrong": its field is hidden.
+         * Shows which answer is the correct one: its card is green and its band says "why it is correct"; the bands
+         * of the other cards are pink and say "why it is wrong".
          */
-        private void updateWhyWrongFields() {
-            for (int i = 0; i < whyWrong.size(); i++) {
-                boolean wrong = !correct.get(i).isSelected();
-                whyWrong.get(i).setEnabled(wrong);
-                whyWrong.get(i).setVisible(wrong);
-                // The field stands on its side; the side goes with it.
-                if (whyWrong.get(i).getClientProperty("raised") instanceof JComponent raised) {
-                    raised.setVisible(wrong);
-                }
-            }
-            if (isDisplayable()) {
-                pack();
-                Widgets.ScreenFit.keepOnScreen(this);
+        private void showCorrect() {
+            for (int i = 0; i < cards.size(); i++) {
+                boolean right = i == correctIndex;
+                String letter = String.valueOf((char) ('A' + i));
+                cards.get(i).showCorrect(right);
+                reasons.get(i).getAccessibleContext().setAccessibleName(Assets.Texts.get(
+                        right ? "editor.whyCorrect" : "editor.whyWrong", letter, right ? model.Question.EXPLANATION_MAX
+                                : model.Question.WHY_WRONG_MAX));
             }
         }
 
@@ -2757,13 +3681,253 @@ public final class Popups {
         }
 
         /**
-         * Heading of a part of the window: small dark bold letters.
+         * Heading of a part of the window: dark comic letters.
          */
         private static JLabel caption(String value) {
             JLabel label = new JLabel(value);
-            label.setFont(Theme.Fonts.baseFont(14, true));
+            label.setFont(Theme.Fonts.comicFont(19f, value));
             label.setForeground(Keys.text());
             return label;
+        }
+
+        /**
+         * @param name the name of a part of the window
+         * @param hint what to write there, in a few words
+         * @return the name in dark comic letters, and after it the hint in small grey letters
+         */
+        private static JPanel heading(String name, String hint) {
+            JPanel row = new JPanel(new FlowLayout(FlowLayout.LEADING, 0, 0));
+            row.setOpaque(false);
+            row.add(caption(name));
+            row.add(Box.createHorizontalStrut(12));
+            JLabel small = new JLabel(hint);
+            small.setFont(Theme.Fonts.baseFont(13, false));
+            small.setForeground(Theme.textMuted());
+            row.add(small);
+            return row;
+        }
+
+        /**
+         * The card of the window: a white face with a soft purple wash at its top, a dark frame and a hard shadow.
+         */
+        private static final class EditorCard extends JPanel {
+
+            /** How far the hard shadow falls. */
+            static final int SHADOW = 7;
+
+            /**
+             * @param layout the layout of the card's parts
+             */
+            EditorCard(LayoutManager layout) {
+                super(layout);
+                setOpaque(false);
+            }
+
+            @Override
+            protected void paintComponent(Graphics g) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                double w = getWidth() - SHADOW - 3;
+                double h = getHeight() - SHADOW - 3;
+                Color ink = Theme.Comic.inkColor();
+                g2.setColor(ink);
+                g2.fill(new java.awt.geom.RoundRectangle2D.Double(1.5 + SHADOW, 1.5 + SHADOW, w, h, 22, 22));
+                java.awt.geom.RoundRectangle2D face = new java.awt.geom.RoundRectangle2D.Double(1.5, 1.5, w, h, 22, 22);
+                Color top = Keys.dark() ? Theme.mix(Theme.Brand.PURPLE, Keys.face(), 0.16) : new Color(0xF5F0FF);
+                g2.setPaint(new GradientPaint(0, 0, top, 0, 170, Keys.face()));
+                g2.fill(face);
+                g2.setColor(ink);
+                g2.setStroke(new BasicStroke(3f));
+                g2.draw(face);
+                g2.dispose();
+            }
+        }
+
+        /**
+         * One answer in the window: a card with the round letter key and the answer, and under them a tinted band
+         * with a comic tag and the reason. The band is pink and its tag says "why it is wrong"; in the card of the
+         * correct answer the frame and the band are green and the tag says "why it is correct".
+         */
+        private static final class AnswerCard extends JPanel {
+
+            private final JPanel band = new JPanel(new BorderLayout(0, 6));
+            private final WhyTag tag = new WhyTag();
+            private boolean right;
+
+            /**
+             * @param mark   the round letter key of the answer
+             * @param answer the field of the answer
+             * @param reason the field of its reason
+             */
+            AnswerCard(JComponent mark, JComponent answer, JComponent reason) {
+                super(new BorderLayout());
+                setOpaque(false);
+                setBorder(BorderFactory.createEmptyBorder(3, 3, 3 + Keys.DEPTH, 3));
+                JPanel top = new JPanel(new BorderLayout(10, 0));
+                top.setOpaque(false);
+                top.setBorder(BorderFactory.createEmptyBorder(9, 10, 9, 10));
+                JPanel markBox = new JPanel(new BorderLayout());
+                markBox.setOpaque(false);
+                markBox.add(mark, BorderLayout.NORTH);
+                top.add(markBox, BorderLayout.LINE_START);
+                top.add(answer, BorderLayout.CENTER);
+                add(top, BorderLayout.NORTH);
+                band.setOpaque(false);
+                band.setBorder(BorderFactory.createEmptyBorder(9, 10, 10, 10));
+                JPanel tagRow = new JPanel(new FlowLayout(FlowLayout.LEADING, 0, 0));
+                tagRow.setOpaque(false);
+                tagRow.add(tag);
+                band.add(tagRow, BorderLayout.NORTH);
+                band.add(reason, BorderLayout.CENTER);
+                add(band, BorderLayout.CENTER);
+            }
+
+            /**
+             * @param correct {@code true} if this is the card of the correct answer
+             */
+            void showCorrect(boolean correct) {
+                right = correct;
+                tag.showCorrect(correct);
+                repaint();
+            }
+
+            /**
+             * @return {@code true} if the card shows the correct answer
+             */
+            boolean isCorrect() {
+                return right;
+            }
+
+            @Override
+            protected void paintComponent(Graphics g) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                Color line = right ? new Color(0x15803D) : Theme.Comic.inkColor();
+                double w = getWidth() - 3;
+                double h = getHeight() - Keys.DEPTH - 3;
+                g2.setColor(line);
+                g2.fill(new java.awt.geom.RoundRectangle2D.Double(1.5, 1.5 + Keys.DEPTH, w, h, 18, 18));
+                java.awt.geom.RoundRectangle2D face = new java.awt.geom.RoundRectangle2D.Double(1.5, 1.5, w, h, 18, 18);
+                g2.setColor(Keys.face());
+                g2.fill(face);
+                // The band of the reason, tinted to the end of the card.
+                Shape clip = g2.getClip();
+                g2.clip(face);
+                Color tint = right ? new Color(0xDCFCE7) : new Color(0xFFE4EC);
+                g2.setColor(Keys.dark() ? Theme.mix(tint, Keys.face(), 0.18) : tint);
+                g2.fillRect(0, band.getY(), getWidth(), getHeight());
+                g2.setColor(line);
+                g2.fillRect(0, band.getY() - 1, getWidth(), 2);
+                g2.setClip(clip);
+                g2.setColor(line);
+                g2.setStroke(new BasicStroke(2.5f));
+                g2.draw(face);
+                g2.dispose();
+            }
+        }
+
+        /**
+         * The comic tag over a reason: a red pill with a cross and "why it is wrong", or a green pill with a tick
+         * and "why it is correct".
+         */
+        private static final class WhyTag extends JComponent {
+
+            private boolean right;
+
+            /**
+             * @param correct {@code true} for the tag of the correct answer
+             */
+            void showCorrect(boolean correct) {
+                right = correct;
+                getAccessibleContext();
+                revalidate();
+                repaint();
+            }
+
+            /**
+             * @return the words on the tag
+             */
+            String words() {
+                return Assets.Texts.get(right ? "editor.tag.correct" : "editor.tag.wrong");
+            }
+
+            @Override
+            public Dimension getPreferredSize() {
+                String words = words();
+                return new Dimension(getFontMetrics(Theme.Fonts.comicFont(16f, words)).stringWidth(words) + 46, 26);
+            }
+
+            @Override
+            protected void paintComponent(Graphics g) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+                String words = words();
+                boolean leftToRight = getComponentOrientation().isLeftToRight();
+                java.awt.geom.RoundRectangle2D pill = new java.awt.geom.RoundRectangle2D.Double(1, 1, getWidth() - 2,
+                        getHeight() - 2, getHeight(), getHeight());
+                g2.setColor(right ? new Color(0x22C55E) : new Color(0xF43F5E));
+                g2.fill(pill);
+                g2.setColor(Theme.Comic.inkColor());
+                g2.setStroke(new BasicStroke(2f));
+                g2.draw(pill);
+                // The mark where reading starts: a tick for the correct answer, a cross for a wrong one.
+                double mx = leftToRight ? 17 : getWidth() - 17;
+                double my = getHeight() / 2.0;
+                g2.setColor(Color.WHITE);
+                g2.setStroke(new BasicStroke(2.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                java.awt.geom.Path2D mark = new java.awt.geom.Path2D.Double();
+                if (right) {
+                    mark.moveTo(mx - 5, my);
+                    mark.lineTo(mx - 1.5, my + 4);
+                    mark.lineTo(mx + 5.5, my - 4.5);
+                } else {
+                    mark.moveTo(mx - 4, my - 4);
+                    mark.lineTo(mx + 4, my + 4);
+                    mark.moveTo(mx + 4, my - 4);
+                    mark.lineTo(mx - 4, my + 4);
+                }
+                g2.draw(mark);
+                Font font = Theme.Fonts.comicFont(16f, words);
+                g2.setFont(font);
+                FontMetrics fm = g2.getFontMetrics();
+                double room = getWidth() - 30;
+                double x = (leftToRight ? 28 : 2) + (room - fm.stringWidth(words)) / 2.0 - (leftToRight ? 4 : -4);
+                g2.drawString(words, (float) x, (getHeight() + fm.getAscent() - fm.getDescent()) / 2f);
+                g2.dispose();
+            }
+        }
+
+        /**
+         * The small globe before the language key: a round outline with a meridian and two lines of latitude.
+         */
+        private static final class GlobeIcon implements Icon {
+
+            @Override
+            public int getIconWidth() {
+                return 24;
+            }
+
+            @Override
+            public int getIconHeight() {
+                return 24;
+            }
+
+            @Override
+            public void paintIcon(Component c, Graphics g, int x, int y) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g2.setColor(new Color(0x7DD3FC));
+                g2.fillOval(x + 2, y + 2, 20, 20);
+                g2.setColor(Theme.Comic.inkColor());
+                g2.setStroke(new BasicStroke(1.8f));
+                g2.drawOval(x + 2, y + 2, 20, 20);
+                g2.setStroke(new BasicStroke(1.3f));
+                g2.drawOval(x + 8, y + 2, 8, 20);
+                g2.drawLine(x + 3, y + 9, x + 21, y + 9);
+                g2.drawLine(x + 3, y + 15, x + 21, y + 15);
+                g2.dispose();
+            }
         }
     }
 
@@ -2813,6 +3977,18 @@ public final class Popups {
         }
 
         /**
+         * Asks a question with answers of its own on the buttons.
+         *
+         * @param parent   owner component
+         * @param question the question
+         * @param answers  the words on the buttons, in order; Esc counts as the last one
+         * @return the index of the pressed button, or -1 if the window was closed
+         */
+        public static int choose(Component parent, String question, String... answers) {
+            return show(parent, question, Assets.Texts.get("common.confirm"), JOptionPane.WARNING_MESSAGE, answers);
+        }
+
+        /**
          * @param parent   owner component
          * @param question yes/no question
          * @return {@code true} if the user confirmed
@@ -2854,14 +4030,16 @@ public final class Popups {
             texts.setOpaque(false);
             texts.setLayout(new BoxLayout(texts, BoxLayout.Y_AXIS));
             float start = Assets.Texts.language().isRightToLeft() ? Component.RIGHT_ALIGNMENT : Component.LEFT_ALIGNMENT;
-            Widgets.Paragraph big = new Widgets.Paragraph(heading, Theme.Fonts.baseFont(21, true), Theme.Comic.inkColor(),
-                    WIDTH);
+            // Dark ink on the light card; white letters on the dark card of the dark appearance, so they can be read.
+            boolean dark = Theme.mode() == Theme.Mode.DARK;
+            Widgets.Paragraph big = new Widgets.Paragraph(heading, Theme.Fonts.baseFont(21, true),
+                    dark ? Color.WHITE : Theme.Comic.inkColor(), WIDTH);
             big.setAlignmentX(start);
             texts.add(big);
             if (!body.isEmpty()) {
                 texts.add(Box.createVerticalStrut(8));
-                Widgets.Paragraph small = new Widgets.Paragraph(body, Theme.Fonts.baseFont(16, false), Theme.Comic.inkColor(),
-                        WIDTH);
+                Widgets.Paragraph small = new Widgets.Paragraph(body, Theme.Fonts.baseFont(16, false),
+                        dark ? new Color(0xECE8F8) : Theme.Comic.inkColor(), WIDTH);
                 small.setAlignmentX(start);
                 texts.add(small);
             }
@@ -2902,6 +4080,7 @@ public final class Popups {
             Assets.Texts.applyOrientation(dialog);
             dialog.getRootPane().setDefaultButton(first);
             Widgets.ScreenFit.packAndPlace(dialog, parent);
+            Speech.announce(() -> text);
             dialog.setVisible(true);
             return chosen[0];
         }
