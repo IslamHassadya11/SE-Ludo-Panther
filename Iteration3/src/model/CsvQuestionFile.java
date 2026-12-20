@@ -19,11 +19,13 @@ import java.util.*;
  *     <li>The next four columns say why each answer is wrong; the one of the correct answer stays empty. They may be
  *         left out.</li>
  *     <li>Then come the translations, ten columns per language in the order of {@link Question#LANGUAGES} (Hebrew,
- *         Arabic, Russian): the question, the four answers, the explanation and why each answer is wrong, each
- *         heading ending with the language code, for example {@code question_he}. They may be left out, and a cell
- *         left empty is shown in English.</li>
+ *         Arabic, Russian, Spanish): the question, the four answers, the explanation and why each answer is wrong,
+ *         each heading ending with the language code, for example {@code question_he}. They may be left out, and a
+ *         cell left empty is shown in English. A file written before Spanish was added has only the first three
+ *         languages; it is still read.</li>
  *     <li>A value with a comma, a quote or a line break is written in quotes, with every quote doubled (RFC 4180).
- *         The file is UTF-8 and starts with a byte order mark, so Excel shows Hebrew, Arabic and Russian correctly.</li>
+ *         The file is UTF-8 and starts with a byte order mark, so Excel shows Hebrew, Arabic, Russian and Spanish
+ *         correctly.</li>
  * </ul>
  * Reading never stops at a bad row: every bad row is reported with its row number and the reason, and the good rows
  * are still read. The id column is only for the admin's reference; the bank gives imported questions new ids.
@@ -180,10 +182,7 @@ final class CsvQuestionFile implements QuestionFile {
         }
         List<String> heading = rows.get(0).cells().stream().map(h -> h.strip().toLowerCase(Locale.ROOT)).toList();
         List<String> expected = HEADER.stream().map(h -> h.toLowerCase(Locale.ROOT)).toList();
-        boolean full = heading.equals(expected);
-        boolean english = heading.equals(expected.subList(0, ENGLISH_COLUMNS));
-        boolean shortHeading = heading.equals(expected.subList(0, REQUIRED_COLUMNS));
-        if (!full && !english && !shortHeading) {
+        if (!isKnownHeading(heading, expected)) {
             throw new QuestionFile.NotAQuestionFileException(QuestionFile.NotAQuestionFileException.Reason.WRONG_HEADING);
         }
         List<Question> questions = new ArrayList<>();
@@ -203,6 +202,25 @@ final class CsvQuestionFile implements QuestionFile {
             readRow(values, row.line(), columns, questions, problems);
         }
         return new Contents(questions, problems);
+    }
+
+    /**
+     * A heading the game reads: the required columns only, the English columns, or the English columns followed by the
+     * complete columns of the first one, two, ... translations (so a file written before a language was added is still
+     * read).
+     *
+     * @param heading  the heading of the file, in lower case
+     * @param expected {@link #HEADER} in lower case
+     * @return {@code true} if the file has one of these headings
+     */
+    private static boolean isKnownHeading(List<String> heading, List<String> expected) {
+        if (heading.equals(expected.subList(0, REQUIRED_COLUMNS))) {
+            return true;
+        }
+        int size = heading.size();
+        boolean wholeLanguages = size >= ENGLISH_COLUMNS && size <= expected.size()
+                && (size - ENGLISH_COLUMNS) % TRANSLATION_FIELDS.size() == 0;
+        return wholeLanguages && heading.equals(expected.subList(0, size));
     }
 
     /**
@@ -243,13 +261,12 @@ final class CsvQuestionFile implements QuestionFile {
             return;
         }
         Map<String, Question.Translation> translations = new HashMap<>();
-        if (columns == HEADER.size()) {
-            int at = ENGLISH_COLUMNS;
-            for (String language : Question.LANGUAGES) {
-                translations.put(language, new Question.Translation(row.get(at), row.subList(at + 1, at + 5),
-                        row.get(at + 5), row.subList(at + 6, at + 10)));
-                at += TRANSLATION_FIELDS.size();
-            }
+        int languagesInFile = columns > ENGLISH_COLUMNS ? (columns - ENGLISH_COLUMNS) / TRANSLATION_FIELDS.size() : 0;
+        int at = ENGLISH_COLUMNS;
+        for (String language : Question.LANGUAGES.subList(0, languagesInFile)) {
+            translations.put(language, new Question.Translation(row.get(at), row.subList(at + 1, at + 5),
+                    row.get(at + 5), row.subList(at + 6, at + 10)));
+            at += TRANSLATION_FIELDS.size();
         }
         questions.add(new Question(0, row.get(3), answers, correct, row.get(9), level.get(), topic.get(), whyWrong,
                 translations));
