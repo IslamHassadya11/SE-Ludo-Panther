@@ -70,6 +70,29 @@ class SongListTest {
     }
 
     /**
+     * The music folder inside a JAR file is read like a folder on the disk: the songs come in the order of the list,
+     * with their titles, also when a file name is not in English.
+     */
+    @Test
+    void theSongsAreReadFromInsideAJarFile() throws Exception {
+        Path jar = folder.resolve("game.jar");
+        try (java.util.zip.ZipOutputStream out = new java.util.zip.ZipOutputStream(Files.newOutputStream(jar),
+                StandardCharsets.UTF_8)) {
+            for (String name : new String[]{"music/b.mp3", "music/جنات.mp3", "music/" + SongList.LIST_FILE}) {
+                out.putNextEntry(new java.util.zip.ZipEntry(name));
+                out.write(name.endsWith(".mp3") ? new byte[]{1}
+                        : "جنات.mp3 | Jannat | Aiza Araab\nb.mp3 | B | Singer\n".getBytes(StandardCharsets.UTF_8));
+                out.closeEntry();
+            }
+        }
+        try (java.nio.file.FileSystem inside = java.nio.file.FileSystems.newFileSystem(jar)) {
+            List<SongList.Song> songs = SongList.read(inside.getPath("/music"));
+            assertEquals(List.of("Jannat", "B"), songs.stream().map(SongList.Song::title).toList());
+            assertEquals(1, Files.readAllBytes(songs.get(0).file()).length);
+        }
+    }
+
+    /**
      * Without a music folder there are no songs, and the game plays its themes.
      */
     @Test

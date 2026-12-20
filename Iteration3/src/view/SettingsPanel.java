@@ -305,14 +305,14 @@ public final class SettingsPanel extends Widgets.Background {
         strip.add(ribbon);
         if (colon >= 0) {
             // Each name on a sticker of a color of the game, with the panther of that color and a star (Round 11):
-            // Islam blue, Fahid green, Rami pink, Ghazal purple.
+            // Islam blue, Fahid green, Rami pink, Ghazal purple. Fahid's green is the green of Language & Voice.
             String[] colors = {"Blue", "Green", "Pink", "Purple"};
             String[] panthers = {"avatar_blue", "avatar_green", "avatar_pink", "avatar_purple"};
             String[] names = team.substring(colon + 1).split("[,\u060C]");
             for (int i = 0; i < names.length; i++) {
                 String color = colors[i % colors.length];
-                Color face = model.Player.Color.PRESETS.stream().filter(c -> c.name().equals(color)).findFirst()
-                        .map(Theme::colorOf).orElse(Theme.Brand.PURPLE);
+                Color face = "Green".equals(color) ? VOICE_FACE : model.Player.Color.PRESETS.stream()
+                        .filter(c -> c.name().equals(color)).findFirst().map(Theme::colorOf).orElse(Theme.Brand.PURPLE);
                 strip.add(new NameSticker(names[i].strip(), face, panthers[i % panthers.length], i));
             }
         }
