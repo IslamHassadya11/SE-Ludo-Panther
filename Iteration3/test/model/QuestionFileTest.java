@@ -33,8 +33,51 @@ class QuestionFileTest {
     }
 
     /**
+     * The starting questions ship encrypted: the program holds no readable copy of them, so opening the JAR does not
+     * show any question or answer, and a file that was changed is not accepted.
+     */
+    @Test
+    void startingQuestionsShipEncrypted() throws IOException {
+        assertNull(QuestionBank.class.getResourceAsStream("default_questions.csv"), "no readable copy in the program");
+        byte[] shipped;
+        try (var in = QuestionBank.class.getResourceAsStream(QuestionBank.DefaultQuestions.FILE)) {
+            assertNotNull(in);
+            shipped = in.readAllBytes();
+        }
+        String raw = new String(shipped, StandardCharsets.ISO_8859_1);
+        for (Question q : QuestionBank.DefaultQuestions.all().subList(0, 10)) {
+            assertFalse(raw.contains(q.text()), "question " + q.id() + " is not readable");
+            assertFalse(raw.contains(q.answers().get(q.correctIndex())), "answer of " + q.id() + " is not readable");
+        }
+        byte[] changed = shipped.clone();
+        changed[changed.length / 2] ^= 1;
+        assertThrows(IOException.class, () -> QuestionBank.DefaultQuestions.decrypt(changed));
+    }
+
+    /**
+     * A question file exported before Spanish was added (Hebrew, Arabic and Russian columns only) is still imported,
+     * with its three translations.
+     */
+    @Test
+    void anExportFromBeforeSpanishIsStillRead() throws IOException {
+        List<Question> questions = QuestionBank.DefaultQuestions.all().subList(0, 3);
+        Path file = dir.resolve("old.csv");
+        new QuestionFileCreator.Csv().save(file, questions);
+        int oldColumns = 14 + 10 * 3;
+        List<List<String>> oldRows = Csv.rows(Csv.withoutBom(Files.readString(file, StandardCharsets.UTF_8))).stream()
+                .map(row -> row.cells().subList(0, oldColumns)).toList();
+        Files.writeString(file, Csv.text(oldRows), StandardCharsets.UTF_8);
+        QuestionFile.Contents read = new QuestionFileCreator.Csv().load(file);
+        assertTrue(read.problems().isEmpty(), read.problems().toString());
+        assertEquals(3, read.questions().size());
+        Question first = read.questions().get(0);
+        assertEquals(List.of("ar", "he", "ru"), List.copyOf(first.translations().keySet()));
+        assertEquals(questions.get(0).translations().get("he"), first.translations().get("he"));
+    }
+
+    /**
      * The starting questions are read from their data file: 81 valid questions numbered from 1, enough of every
-     * level, each with its Hebrew, Arabic and Russian texts.
+     * level, each with its Hebrew, Arabic, Russian and Spanish texts.
      */
     @Test
     void startingQuestionsComeFromTheirDataFile() {

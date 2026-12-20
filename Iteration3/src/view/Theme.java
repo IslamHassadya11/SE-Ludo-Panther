@@ -81,6 +81,91 @@ public final class Theme {
         }
 
         /**
+         * A font that shows every sign of a text. The letters of the game (Segoe UI on Windows) have no music note,
+         * star or round arrows, and Java does not look for them in another font, so they would be drawn as boxes.
+         *
+         * @param font the font the text should have
+         * @param text the text
+         * @return the font itself when it has every sign of the text; otherwise Java's "Dialog" font in the same
+         *         style and size, which takes each sign from a font of the computer that has it
+         */
+        public static Font able(Font font, String text) {
+            if (font.canDisplayUpTo(text) < 0) {
+                return font;
+            }
+            return new Font(Font.DIALOG, font.getStyle(), font.getSize()).deriveFont(font.getSize2D());
+        }
+
+        /**
+         * Draws a text in the font of the graphics, and only the signs that font lacks in a font that has them
+         * ({@link #able}), so the words keep their own letters.
+         *
+         * @param g2   where to draw, with the font of the text
+         * @param text the text
+         * @param x    where the text starts
+         * @param y    the baseline
+         */
+        public static void drawMixed(Graphics2D g2, String text, float x, float y) {
+            Font font = g2.getFont();
+            List<String> runs = runs(font, text);
+            if (runs.size() == 1) {
+                g2.setFont(able(font, text));
+                g2.drawString(text, x, y);
+                g2.setFont(font);
+                return;
+            }
+            // Hebrew and Arabic read from the right: their first part is drawn at the right end.
+            if (java.text.Bidi.requiresBidi(text.toCharArray(), 0, text.length())) {
+                java.util.Collections.reverse(runs);
+            }
+            float at = x;
+            for (String run : runs) {
+                Font each = able(font, run);
+                g2.setFont(each);
+                g2.drawString(run, at, y);
+                at += g2.getFontMetrics(each).stringWidth(run);
+            }
+            g2.setFont(font);
+        }
+
+        /**
+         * @param g    the graphics the text is measured with, with the font of the text
+         * @param text the text
+         * @return how wide {@link #drawMixed} draws the text
+         */
+        public static int mixedWidth(Graphics g, String text) {
+            Font font = g.getFont();
+            int width = 0;
+            for (String run : runs(font, text)) {
+                width += g.getFontMetrics(able(font, run)).stringWidth(run);
+            }
+            return width;
+        }
+
+        /**
+         * @return the text cut into parts that the font can show and parts that it cannot, in their order
+         */
+        private static List<String> runs(Font font, String text) {
+            List<String> runs = new ArrayList<>();
+            int start = 0;
+            Boolean shown = null;
+            for (int i = 0; i < text.length(); ) {
+                int point = text.codePointAt(i);
+                boolean can = Character.isWhitespace(point) ? shown == null || shown : font.canDisplay(point);
+                if (shown != null && can != shown) {
+                    runs.add(text.substring(start, i));
+                    start = i;
+                }
+                shown = can;
+                i += Character.charCount(point);
+            }
+            if (start < text.length() || runs.isEmpty()) {
+                runs.add(text.substring(start));
+            }
+            return runs;
+        }
+
+        /**
          * Shrinks a font until a text fits its room, but never below a smallest size (NFR-03).
          *
          * @param g        the graphics the text is measured with
@@ -547,6 +632,101 @@ public final class Theme {
     private static final Color QUESTION_YELLOW = new Color(0xFACC15);
     /** Question squares of a hard question. */
     private static final Color QUESTION_RED = new Color(0xEF4444);
+
+    /** {@code true} while the color-blind mode is on. */
+    private static boolean colorHelp;
+
+    /**
+     * Switches the color-blind mode on or off: every corner gets a symbol that is drawn on its panthers, castle and
+     * squares, and question squares show their difficulty as one, two or three dots. Screens read it when they are
+     * built or painted.
+     *
+     * @param on {@code true} for on
+     */
+    public static void setColorHelp(boolean on) {
+        colorHelp = on;
+    }
+
+    /**
+     * @return {@code true} while the color-blind mode is on
+     */
+    public static boolean colorHelp() {
+        return colorHelp;
+    }
+
+    /**
+     * Draws the symbol of a corner, so its panthers are told apart without their color: a circle (top left), a triangle
+     * (top right), a square (bottom right) or a cross (bottom left), white with a dark outline on every color. Nothing is
+     * drawn while the color-blind mode is off.
+     *
+     * @param g2   where to draw
+     * @param seat the corner
+     * @param cx   the middle of the symbol
+     * @param cy   the middle of the symbol
+     * @param size width and height
+     */
+    public static void paintSeatSymbol(Graphics2D g2, model.Board.Seat seat, double cx, double cy, double size) {
+        if (!colorHelp) {
+            return;
+        }
+        double r = size / 2;
+        Shape symbol = switch (seat) {
+            case TOP_LEFT -> new java.awt.geom.Ellipse2D.Double(cx - r, cy - r, size, size);
+            case TOP_RIGHT -> {
+                java.awt.geom.Path2D triangle = new java.awt.geom.Path2D.Double();
+                triangle.moveTo(cx, cy - r);
+                triangle.lineTo(cx + r * 1.08, cy + r * 0.85);
+                triangle.lineTo(cx - r * 1.08, cy + r * 0.85);
+                triangle.closePath();
+                yield triangle;
+            }
+            case BOTTOM_RIGHT -> new java.awt.geom.Rectangle2D.Double(cx - r * 0.88, cy - r * 0.88, size * 0.88,
+                    size * 0.88);
+            case BOTTOM_LEFT -> {
+                double arm = r * 0.38;
+                java.awt.geom.Area cross = new java.awt.geom.Area(
+                        new java.awt.geom.Rectangle2D.Double(cx - arm, cy - r, 2 * arm, size));
+                cross.add(new java.awt.geom.Area(new java.awt.geom.Rectangle2D.Double(cx - r, cy - arm, size, 2 * arm)));
+                yield cross;
+            }
+        };
+        Graphics2D g = (Graphics2D) g2.create();
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        g.setColor(Brand.INK);
+        g.setStroke(new BasicStroke((float) Math.max(2.5, size * 0.24), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        g.draw(symbol);
+        g.setColor(Color.WHITE);
+        g.fill(symbol);
+        g.dispose();
+    }
+
+    /**
+     * Draws the difficulty of a question square as one, two or three dots. Nothing is drawn while the color-blind mode
+     * is off.
+     *
+     * @param g2    where to draw
+     * @param level the difficulty
+     * @param cx    the middle of the dots
+     * @param cy    the middle of the dots
+     * @param size  width of one dot
+     */
+    public static void paintLevelDots(Graphics2D g2, model.Game.Level level, double cx, double cy, double size) {
+        if (!colorHelp) {
+            return;
+        }
+        int dots = level.ordinal() + 1;
+        double step = size * 1.35;
+        double x = cx - step * (dots - 1) / 2;
+        for (int i = 0; i < dots; i++) {
+            java.awt.geom.Ellipse2D dot = new java.awt.geom.Ellipse2D.Double(x + i * step - size / 2, cy - size / 2, size,
+                    size);
+            g2.setColor(Brand.INK);
+            g2.setStroke(new BasicStroke((float) Math.max(1.6, size * 0.4)));
+            g2.draw(dot);
+            g2.setColor(Color.WHITE);
+            g2.fill(dot);
+        }
+    }
 
     /**
      * @param level a question difficulty
@@ -1338,6 +1518,39 @@ public final class Theme {
         private Motion() {
         }
 
+        /** How fast the panthers and the effects move: 0 off (no animation), 0.5 slow, 1 normal, 1.5 fast. */
+        private static volatile double speed = 1;
+        /** Whether the board shakes a little on thunder and when a panther cracks. */
+        private static volatile boolean shake = true;
+
+        /**
+         * @param chosen how fast animations play, 0 (off) to 1.5
+         */
+        public static void setSpeed(double chosen) {
+            speed = Math.max(0, Math.min(1.5, chosen));
+        }
+
+        /**
+         * @return how fast animations play: 0 off, 0.5 slow, 1 normal, 1.5 fast
+         */
+        public static double speed() {
+            return speed;
+        }
+
+        /**
+         * @param on {@code true} to let the board shake a little
+         */
+        public static void setShake(boolean on) {
+            shake = on;
+        }
+
+        /**
+         * @return {@code true} if the board may shake a little
+         */
+        public static boolean shake() {
+            return shake;
+        }
+
         /**
          * @return seconds since the application started, for animation phases
          */
@@ -1807,6 +2020,16 @@ public final class Theme {
                 g.dispose();
                 return out;
             }
+        }
+
+        /**
+         * @param color  the player's color
+         * @param pixels how tall it will be drawn, in screen pixels
+         * @return the picture of the sitting panther statue on its base in that color, or {@code null} if it is
+         *         missing
+         */
+        static BufferedImage statueImage(Color color, double pixels) {
+            return PantherImages.image(PantherImages.Kind.STATUE, color, pixels);
         }
 
         /**

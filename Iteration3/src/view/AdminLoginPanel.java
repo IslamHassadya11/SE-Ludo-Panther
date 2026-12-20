@@ -69,55 +69,11 @@ public final class AdminLoginPanel extends Widgets.Background {
      */
     public AdminLoginPanel() {
         super(new GridBagLayout());
-        JPanel card = new Widgets.GlowCard(new GridBagLayout(), 150);
-        GridBagConstraints c = new GridBagConstraints();
-        c.gridx = 0;
-        c.gridy = 0;
-        c.insets = new Insets(4, 0, 4, 0);
-
-        card.add(new Widgets.Logo(130), c);
-        c.gridy++;
-        card.add(title, c);
-        c.gridy++;
-        c.fill = GridBagConstraints.HORIZONTAL;
-        card.add(intro, c);
-
-
-        c.insets = new Insets(14, 0, 2, 0);
-        c.gridy++;
-        card.add(Decor.fieldLabel(createLabel(Assets.Texts.get("login.username"), Theme.text())), c);
-        c.insets = new Insets(2, 0, 2, 0);
-        c.gridy++;
-        card.add(Keys.raised(username, new Color(0x60A5FA)), c);
-        c.insets = new Insets(10, 0, 2, 0);
-        c.gridy++;
-        card.add(Decor.fieldLabel(createLabel(Assets.Texts.get("login.password"), Theme.text())), c);
-        c.insets = new Insets(2, 0, 2, 0);
-        c.gridy++;
-        JPanel passwordRow = new JPanel(new BorderLayout(6, 0));
-        passwordRow.setOpaque(false);
-        passwordRow.add(Keys.raised(password, Theme.Brand.LIGHT_PINK), BorderLayout.CENTER);
         showPasswordButton.setFocusable(false);
         showPasswordButton.setToolTipText(Assets.Texts.get("login.showTip"));
         showPasswordButton.addActionListener(e -> setRevealed(!revealed));
-        passwordRow.add(showPasswordButton, BorderLayout.LINE_END);
-        card.add(passwordRow, c);
-        JLabel secure = createLabel(Assets.Texts.get("login.secure"), Theme.textMuted());
-        secure.setFont(Theme.Fonts.baseFont(13, true));
-        c.gridy++;
-        card.add(secure, c);
-
         message.setFont(Theme.Fonts.BASE);
-        c.insets = new Insets(10, 0, 6, 0);
-        c.gridy++;
-        card.add(message, c);
-
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.TRAILING, 6, 0));
-        buttons.setOpaque(false);
-        buttons.add(login);
-        c.gridy++;
-        card.add(buttons, c);
-        Widgets.PageLayout.centerWithBack(this, back, card);
+        build();
 
         username.addActionListener(e -> password.requestFocusInWindow());
         password.addActionListener(e -> login.doClick());
@@ -133,6 +89,70 @@ public final class AdminLoginPanel extends Widgets.Background {
             setRevealed(false);
         });
         setCreating(false);
+    }
+
+    /**
+     * Arranges the screen: the card in the middle with the logo on its colored band.
+     */
+    private void build() {
+        removeAll();
+        buildForComputer();
+        Assets.Texts.applyOrientation(this);
+        revalidate();
+        repaint();
+    }
+
+    /**
+     * The screen on a computer: the card in the middle with the logo on its colored band.
+     */
+    private void buildForComputer() {
+        JPanel card = new Widgets.GlowCard(new GridBagLayout(), 150);
+        GridBagConstraints c = new GridBagConstraints();
+        c.gridx = 0;
+        c.gridy = 0;
+        c.insets = new Insets(4, 0, 4, 0);
+        Widgets.Logo logo = new Widgets.Logo(130);
+        card.add(logo, c);
+        c.gridy++;
+        title.setTitleSize(36f);
+        title.setMinimumSize(null);
+        card.add(title, c);
+        c.gridy++;
+        c.fill = GridBagConstraints.HORIZONTAL;
+        // The words in the box with the (i) sign.
+        card.add(intro, c);
+
+        c.insets = new Insets(14, 0, 2, 0);
+        c.gridy++;
+        card.add(Decor.fieldLabel(createLabel(Assets.Texts.get("login.username"), Theme.text())), c);
+        c.insets = new Insets(2, 0, 2, 0);
+        c.gridy++;
+        card.add(Keys.raised(username, new Color(0x60A5FA)), c);
+        c.insets = new Insets(10, 0, 2, 0);
+        c.gridy++;
+        card.add(Decor.fieldLabel(createLabel(Assets.Texts.get("login.password"), Theme.text())), c);
+        c.insets = new Insets(2, 0, 2, 0);
+        c.gridy++;
+        JPanel passwordRow = new JPanel(new BorderLayout(6, 0));
+        passwordRow.setOpaque(false);
+        passwordRow.add(Keys.raised(password, Theme.Brand.LIGHT_PINK), BorderLayout.CENTER);
+        passwordRow.add(showPasswordButton, BorderLayout.LINE_END);
+        card.add(passwordRow, c);
+        JLabel line = createLabel(Assets.Texts.get("login.secure"), Theme.textMuted());
+        line.setFont(Theme.Fonts.baseFont(13, true));
+        c.gridy++;
+        card.add(line, c);
+
+        c.insets = new Insets(10, 0, 6, 0);
+        c.gridy++;
+        card.add(message, c);
+
+        c.gridy++;
+        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.TRAILING, 6, 0));
+        buttons.setOpaque(false);
+        buttons.add(login);
+        card.add(buttons, c);
+        Widgets.PageLayout.centerWithBack(this, back, card);
     }
 
     /**

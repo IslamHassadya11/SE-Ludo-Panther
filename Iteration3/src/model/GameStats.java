@@ -1,5 +1,6 @@
 package model;
 
+import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.List;
@@ -24,6 +25,9 @@ public final class GameStats implements Game.Listener {
     private enum Counter {
         CAPTURES, CAPTURED, SIXES, SQUARES, RIGHT, WRONG, SURPRISES
     }
+
+    /** Every answer of the match, in the order it was given. */
+    private final List<Game.Answer> answers = new ArrayList<>();
 
     /**
      * @param players the players of the match
@@ -74,6 +78,15 @@ public final class GameStats implements Game.Listener {
     @Override
     public void questionAnswered(Game.Answer answer) {
         recordAnswer(answer.player(), answer.wasCorrect());
+        answers.add(answer);
+    }
+
+    /**
+     * @return every answer of the match in the order it was given, with its question, the player and the choice, so
+     *         the questions can be reviewed after the match
+     */
+    public List<Game.Answer> answers() {
+        return List.copyOf(answers);
     }
 
     /**

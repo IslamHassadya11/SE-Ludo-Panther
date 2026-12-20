@@ -18,14 +18,31 @@ import java.util.*;
  * {@code 7,easy,31/10/2026; 16:39:45,Dana,Sam,,,00:12:31}. Missing places (games with 2 or 3 players) are empty.
  * <p>The file is replaced in one step (written to a temporary file first), so a crash while saving never damages the
  * games already recorded (NFR-24).
+ * <p>Protection: {@value #FILE_NAME} stays a readable CSV in the template, and the game keeps its own encrypted master
+ * copy, {@value #MASTER_FILE_NAME}. If {@value #FILE_NAME} was changed outside the game, it is put back from the master
+ * copy, so a game typed in by hand is never shown or counted. The games of the additional game modes are kept only
+ * encrypted, in {@value #ADDITIONAL_FILE_NAME}. Export and import still use normal CSV and Excel files.
  */
 public final class GameHistory {
 
     /** Name of the history file in the data folder. */
     public static final String FILE_NAME = "history.csv";
+    /** The encrypted master copy of the history file, which the history file is checked against and put back from. */
+    public static final String MASTER_FILE_NAME = "history.dat";
+    /**
+     * The encrypted file of the games of the additional game modes: 2 vs 2, Elimination and games with the computer.
+     */
+    public static final String ADDITIONAL_FILE_NAME = "history_additional.dat";
+    /** The readable file of the additional game modes of earlier versions; it is moved into the encrypted file once. */
+    public static final String OLD_ADDITIONAL_FILE_NAME = "history_additional.csv";
     /** The staff template's header row. Do not correct its spelling or change the order. */
     public static final String HEADER = "gameID,difficulty,timestamp(DD/MM/YYYY; HH:MM:SS),1st_place_name,"
             + "2nd_place_name,3rd_place_name,4rd_place_name,game_duration(HH:MM:SS)";
+    /**
+     * The header of the file of the additional game modes: the columns of the staff's template, then the mode of the
+     * game and the names of its computer players.
+     */
+    public static final String ADDITIONAL_HEADER = HEADER + ",mode,computer_players";
 
     private static final DateTimeFormatter TIMESTAMP = DateTimeFormatter.ofPattern("dd/MM/yyyy; HH:mm:ss");
     /**
@@ -34,14 +51,58 @@ public final class GameHistory {
      */
     private static final DateTimeFormatter READ_TIMESTAMP = DateTimeFormatter.ofPattern("dd/MM/yyyy;[ ]HH:mm:ss");
     private static final int PLACES = 4;
+    /** Header of the master copy of the history file. */
+    private static final byte[] MASTER_HEADER = "PLHM1".getBytes(StandardCharsets.US_ASCII);
+    /** Header of the file of the additional game modes. */
+    private static final byte[] ADDITIONAL_FILE_HEADER = "PLHA1".getBytes(StandardCharsets.US_ASCII);
 
     private final Path file;
+    /** The encrypted master copy of the history file (not used by the file of the additional game modes). */
+    private final Path master;
+    /** What was done last with a file that had been changed outside the game, until it is taken. */
+    private FileProtection.Repair repair = FileProtection.Repair.NONE;
+    /** {@code true} for the file of the additional game modes, with its two more columns. */
+    private final boolean additional;
 
     /**
      * @param directory the data folder; the file is created there when the first game is saved
      */
     public GameHistory(Path directory) {
-        this.file = directory.resolve(FILE_NAME);
+        this(directory, false);
+    }
+
+    /**
+     * @param directory  the data folder
+     * @param additional {@code true} for the file of the additional game modes, {@code false} for the course's file
+     */
+    public GameHistory(Path directory, boolean additional) {
+        this.file = directory.resolve(additional ? ADDITIONAL_FILE_NAME : FILE_NAME);
+        this.master = directory.resolve(MASTER_FILE_NAME);
+        this.additional = additional;
+    }
+
+    /**
+     * @return what the game did with a file of this history that had been changed outside the game since this was last
+     *         asked, so it can be told once
+     */
+    public FileProtection.Repair takeRepair() {
+        FileProtection.Repair done = repair;
+        repair = FileProtection.Repair.NONE;
+        return done;
+    }
+
+    /**
+     * @return {@code true} for the file of the additional game modes
+     */
+    public boolean isAdditional() {
+        return additional;
+    }
+
+    /**
+     * @return the header of this file
+     */
+    private String header() {
+        return additional ? ADDITIONAL_HEADER : HEADER;
     }
 
     /**
@@ -70,7 +131,7 @@ public final class GameHistory {
      */
     public void append(GameRecord record) {
         List<String> lines = new ArrayList<>(readDataLines());
-        lines.add(toRow(record));
+        lines.add(toRow(record, additional));
         writeDataLines(lines);
     }
 
@@ -80,17 +141,31 @@ public final class GameHistory {
      * @throws UncheckedIOException if the file cannot be written
      */
     private void writeDataLines(List<String> dataLines) {
-        List<String> lines = new ArrayList<>();
-        lines.add(HEADER);
-        lines.addAll(dataLines);
+        StringBuilder text = new StringBuilder(header()).append(System.lineSeparator());
+        for (String line : dataLines) {
+            text.append(line).append(System.lineSeparator());
+        }
         try {
-            Files.createDirectories(file.getParent());
-            Path temp = Files.createTempFile(file.getParent(), FILE_NAME, ".tmp");
-            Files.write(temp, lines, StandardCharsets.UTF_8);
-            Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            if (additional) {
+                FileProtection.writeEncryptedText(file, text.toString(), "history-additional", ADDITIONAL_FILE_HEADER);
+            } else {
+                // The readable file first: if it cannot be written (open in another program), nothing changes.
+                writeCsv(text.toString());
+                FileProtection.writeEncryptedText(master, text.toString(), "history-master", MASTER_HEADER);
+            }
         } catch (IOException e) {
             throw new UncheckedIOException("Cannot save the game history to " + file.getFileName(), e);
         }
+    }
+
+    /**
+     * Writes the readable history file, replacing it in one step.
+     */
+    private void writeCsv(String text) throws IOException {
+        Files.createDirectories(file.getParent());
+        Path temp = Files.createTempFile(file.getParent(), FILE_NAME, ".tmp");
+        Files.writeString(temp, text, StandardCharsets.UTF_8);
+        Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
     }
 
     // ------------------------------------------------------------------ export and import (CSV or Excel)
@@ -106,7 +181,7 @@ public final class GameHistory {
      */
     public int export(Path target) throws IOException {
         List<List<String>> rows = new ArrayList<>();
-        rows.add(List.of(HEADER.split(",")));
+        rows.add(List.of(header().split(",")));
         List<String> lines = readDataLines();
         for (String line : lines) {
             rows.add(Csv.cells(line));
@@ -139,7 +214,7 @@ public final class GameHistory {
             throw new NotAHistoryFileException();
         }
         rows.removeIf(row -> row.stream().allMatch(String::isBlank));
-        List<String> expected = Arrays.stream(HEADER.split(",")).map(GameHistory::headingKey).toList();
+        List<String> expected = Arrays.stream(header().split(",")).map(GameHistory::headingKey).toList();
         if (rows.isEmpty() || !rows.get(0).stream().map(GameHistory::headingKey).toList().equals(expected)) {
             throw new NotAHistoryFileException();
         }
@@ -173,11 +248,11 @@ public final class GameHistory {
             }
             if (!usedIds.add(record.gameId())) {
                 record = new GameRecord(nextId, record.level(), record.finishedAt(), record.placeNames(),
-                        record.duration());
+                        record.duration(), record.mode(), record.computers());
                 usedIds.add(nextId);
             }
             nextId = Math.max(nextId, record.gameId() + 1);
-            lines.add(toRow(record));
+            lines.add(toRow(record, additional));
             added++;
         }
         if (added > 0) {
@@ -198,7 +273,7 @@ public final class GameHistory {
      */
     private static String sameGameKey(GameRecord record) {
         return record.level() + "|" + record.finishedAt() + "|" + String.join("|", record.placeNames()) + "|"
-                + record.duration().getSeconds();
+                + record.duration().getSeconds() + "|" + record.mode();
     }
 
     /**
@@ -234,11 +309,11 @@ public final class GameHistory {
      * @throws UncheckedIOException if the file exists but cannot be read
      */
     public ReadResult readAll() {
-        if (!Files.exists(file)) {
+        if (!additional && !Files.exists(file) && !Files.exists(master)) {
             // NFR-26: a missing history file is created with the staff header.
             try {
                 Files.createDirectories(file.getParent());
-                Files.write(file, List.of(HEADER), StandardCharsets.UTF_8);
+                Files.write(file, List.of(header()), StandardCharsets.UTF_8);
             } catch (IOException ignored) {
                 // A read-only folder: there is simply no history to show yet.
             }
@@ -263,7 +338,7 @@ public final class GameHistory {
      */
     static GameRecord fromRow(String line) {
         List<String> cells = Csv.cells(line);
-        if (cells.size() != 4 + PLACES) {
+        if (cells.size() != 4 + PLACES && cells.size() != 6 + PLACES) {
             throw new IllegalArgumentException("Expected " + (4 + PLACES) + " columns, got " + cells.size());
         }
         return fromCells(cells);
@@ -277,7 +352,7 @@ public final class GameHistory {
      */
     static GameRecord fromCells(List<String> given) {
         List<String> cells = new ArrayList<>(given);
-        if (cells.size() != 4 + PLACES) {
+        if (cells.size() != 4 + PLACES && cells.size() != 6 + PLACES) {
             throw new IllegalArgumentException("Expected " + (4 + PLACES) + " columns, got " + cells.size());
         }
         int id = new java.math.BigDecimal(cells.get(0).strip()).intValueExact();
@@ -290,7 +365,15 @@ public final class GameHistory {
                 names.add(name);
             }
         }
-        return new GameRecord(id, level, finishedAt, names, parseDuration(cells.get(3 + PLACES).strip()));
+        Mode mode = Mode.CLASSIC;
+        List<String> computers = List.of();
+        if (cells.size() == 6 + PLACES) {
+            mode = Mode.valueOf(cells.get(4 + PLACES).strip().toUpperCase(Locale.ROOT));
+            computers = Arrays.stream(cells.get(5 + PLACES).split(";")).map(String::strip)
+                    .filter(name -> !name.isEmpty()).toList();
+        }
+        return new GameRecord(id, level, finishedAt, names, parseDuration(cells.get(3 + PLACES).strip()), mode,
+                computers);
     }
 
     /**
@@ -333,7 +416,11 @@ public final class GameHistory {
     public static List<Winner> topWinners(List<GameRecord> games, int count) {
         Map<String, Integer> wins = new HashMap<>();
         for (GameRecord game : games) {
-            wins.merge(game.placeNames().get(0), 1, Integer::sum);
+            for (String name : game.winners()) {
+                if (!game.computers().contains(name)) {
+                    wins.merge(name, 1, Integer::sum);
+                }
+            }
         }
         return wins.entrySet().stream()
                 .sorted(Map.Entry.<String, Integer>comparingByValue().reversed()
@@ -368,6 +455,16 @@ public final class GameHistory {
      * @return the row, without a line break
      */
     static String toRow(GameRecord record) {
+        return toRow(record, false);
+    }
+
+    /**
+     * @param record     a game
+     * @param additional {@code true} to add the mode and the computer players, as the file of the additional game
+     *                   modes has them
+     * @return the game as a row of the file
+     */
+    static String toRow(GameRecord record, boolean additional) {
         List<String> cells = new ArrayList<>();
         cells.add(Integer.toString(record.gameId()));
         cells.add(record.level().name().toLowerCase(Locale.ROOT));
@@ -376,6 +473,10 @@ public final class GameHistory {
             cells.add(place < record.placeNames().size() ? Csv.cell(record.placeNames().get(place)) : "");
         }
         cells.add(formatDuration(record.duration()));
+        if (additional) {
+            cells.add(record.mode().name());
+            cells.add(Csv.cell(String.join(";", record.computers())));
+        }
         return String.join(",", cells);
     }
 
@@ -383,16 +484,81 @@ public final class GameHistory {
      * All rows after the header; empty if the file does not exist yet.
      */
     private List<String> readDataLines() {
-        if (!Files.exists(file)) {
-            return List.of();
-        }
         try {
-            List<String> lines = Files.readAllLines(file, StandardCharsets.UTF_8);
-            return lines.isEmpty() ? List.of() : lines.subList(1, lines.size()).stream()
-                    .filter(l -> !l.isBlank()).toList();
+            return dataLines(additional ? readAdditional() : readCourseFile());
         } catch (IOException e) {
             throw new UncheckedIOException("Cannot read the game history " + file.getFileName(), e);
         }
+    }
+
+    /**
+     * @return the text of the course's history file as the master copy keeps it; the readable file is put back if it
+     *         was changed outside the game
+     */
+    private String readCourseFile() throws IOException {
+        if (Files.exists(master)) {
+            Optional<String> kept = FileProtection.readEncryptedText(master, "history-master", MASTER_HEADER);
+            if (kept.isEmpty()) {
+                // The master copy itself was changed, so neither file can be trusted: both are kept aside.
+                FileProtection.keepAside(master);
+                if (Files.exists(file)) {
+                    FileProtection.keepAside(file);
+                }
+                repair = FileProtection.Repair.STARTED_AGAIN;
+                return "";
+            }
+            if (!Files.exists(file) || !Files.readString(file, StandardCharsets.UTF_8).equals(kept.get())) {
+                try {
+                    writeCsv(kept.get());
+                    repair = FileProtection.Repair.PUT_BACK;
+                } catch (IOException openElsewhere) {
+                    // It cannot be written now (for example it is open in another program); it is put back next time.
+                }
+            }
+            return kept.get();
+        }
+        if (!Files.exists(file)) {
+            return "";
+        }
+        // A history file without a master copy (of an earlier version, or put in the data folder by hand before the
+        // first game): from now on it is protected.
+        String text = Files.readString(file, StandardCharsets.UTF_8);
+        FileProtection.writeEncryptedText(master, text, "history-master", MASTER_HEADER);
+        return text;
+    }
+
+    /**
+     * @return the text of the encrypted file of the additional game modes; a file changed outside the game is kept aside
+     *         and a new history is started
+     */
+    private String readAdditional() throws IOException {
+        if (Files.exists(file)) {
+            Optional<String> text = FileProtection.readEncryptedText(file, "history-additional", ADDITIONAL_FILE_HEADER);
+            if (text.isPresent()) {
+                return text.get();
+            }
+            FileProtection.keepAside(file);
+            repair = FileProtection.Repair.STARTED_AGAIN;
+            return "";
+        }
+        Path old = file.resolveSibling(OLD_ADDITIONAL_FILE_NAME);
+        if (!Files.exists(old)) {
+            return "";
+        }
+        // The readable file of an earlier version is moved into the encrypted file once.
+        String text = Files.readString(old, StandardCharsets.UTF_8);
+        FileProtection.writeEncryptedText(file, text, "history-additional", ADDITIONAL_FILE_HEADER);
+        Files.delete(old);
+        return text;
+    }
+
+    /**
+     * @return the rows of a history text: every line but the header, without empty lines
+     */
+    private static List<String> dataLines(String text) {
+        List<String> lines = text.lines().toList();
+        return lines.isEmpty() ? List.of() : lines.subList(1, lines.size()).stream()
+                .filter(l -> !l.isBlank()).toList();
     }
 
     /**
@@ -404,17 +570,63 @@ public final class GameHistory {
     }
 
     /**
+     * How a game was played, as the file of the additional game modes keeps it.
+     */
+    public enum Mode {
+        /** Every player for themselves, only people: the game of the course's file. */
+        CLASSIC,
+        /** 2 vs 2. */
+        TEAMS,
+        /** Elimination. */
+        ELIMINATION,
+        /** Every player for themselves, with one or more computer players. */
+        COMPUTER;
+
+        /**
+         * @param game a game
+         * @return how it is played
+         */
+        public static Mode of(Game game) {
+            return of(game.state());
+        }
+
+        /**
+         * @param game the state of a game
+         * @return how it is played
+         */
+        public static Mode of(Game.State game) {
+            return switch (game.mode()) {
+                case TEAMS -> TEAMS;
+                case ELIMINATION -> ELIMINATION;
+                default -> game.players().stream().anyMatch(p -> p.computer().isPresent()) ? COMPUTER : CLASSIC;
+            };
+        }
+    }
+
+    /**
+     * @param gameId     the number of a game in its file
+     * @param additional {@code true} for a game of the additional game modes
+     * @return the number as it is shown: A and the number for the additional game modes, the number alone otherwise
+     */
+    public static String label(int gameId, boolean additional) {
+        return additional ? "A" + gameId : Integer.toString(gameId);
+    }
+
+    /**
      * One finished game, as it is saved in the history file (FR-56, FR-69). The fields follow the staff's CSV template:
-     * game ID, difficulty, the time the game ended, the names of the 1st to 4th place, and the game duration.
+     * game ID, difficulty, the time the game ended, the names of the 1st to 4th place, and the game duration. A game
+     * of the additional game modes also keeps its mode and the names of its computer players.
      *
      * @param gameId     ascending number, starting at 1 (the staff template's {@code gameID})
      * @param level      difficulty of the game
      * @param finishedAt date and time the game ended
      * @param placeNames player names in ranking order, best first; 2 to 4 names
      * @param duration   time from pressing Start until the game ended (FR-54)
+     * @param mode       how the game was played
+     * @param computers  the names of its computer players
      */
     public record GameRecord(int gameId, Game.Level level, LocalDateTime finishedAt, List<String> placeNames,
-                             Duration duration) {
+                             Duration duration, Mode mode, List<String> computers) {
 
         /**
          * Checks the values and makes the name list unmodifiable.
@@ -429,6 +641,38 @@ public final class GameHistory {
                 throw new IllegalArgumentException("A game has 2 to 4 players, got " + placeNames.size());
             }
             placeNames = List.copyOf(placeNames);
+            mode = mode == null ? Mode.CLASSIC : mode;
+            computers = computers == null ? List.of() : List.copyOf(computers);
+        }
+
+        /**
+         * A game of the course's file: classic, only people.
+         */
+        public GameRecord(int gameId, Game.Level level, LocalDateTime finishedAt, List<String> placeNames,
+                          Duration duration) {
+            this(gameId, level, finishedAt, placeNames, duration, Mode.CLASSIC, List.of());
+        }
+
+        /**
+         * @return {@code true} for a game of the additional game modes, saved in their own file
+         */
+        public boolean isAdditional() {
+            return mode != Mode.CLASSIC;
+        }
+
+        /**
+         * @return the winners: the two players of the winning pair in 2 vs 2, the 1st place otherwise
+         */
+        public List<String> winners() {
+            return mode == Mode.TEAMS && placeNames.size() == 4 ? placeNames.subList(0, 2) : placeNames.subList(0, 1);
+        }
+
+        /**
+         * @param index the index of a name in {@link #placeNames()}
+         * @return its place: in 2 vs 2 the winning pair shares 1st place and the other pair 2nd place
+         */
+        public int placeOf(int index) {
+            return mode == Mode.TEAMS && placeNames.size() == 4 ? index < 2 ? 1 : 2 : index + 1;
         }
 
         /**
@@ -449,7 +693,9 @@ public final class GameHistory {
             for (Player player : game.ranking()) {
                 names.add(player.name());
             }
-            return new GameRecord(gameId, game.level(), finishedAt, names, game.elapsed());
+            List<String> computers = game.players().stream().filter(p -> p.computer().isPresent())
+                    .map(Player::name).toList();
+            return new GameRecord(gameId, game.level(), finishedAt, names, game.elapsed(), Mode.of(game), computers);
         }
     }
 }
