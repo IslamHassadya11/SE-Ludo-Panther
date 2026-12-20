@@ -676,10 +676,10 @@ public final class QuestionBank {
     }
 
     /**
-     * The questions the bank starts with on the very first run (FR-59): 81 questions. 36 of them, 12 per difficulty,
+     * The questions the bank starts with on the very first run (FR-59): 85 questions. 36 of them, 12 per difficulty,
      * are about Agile, MVC, design patterns, quality assurance and software design; 27 are about architectural patterns
-     * (5 easy, 10 medium, 12 hard); and 18, two of each difficulty per topic, are about requirements, reviews and
-     * maintenance. All 81 are also in questions_Panther.xlsx. After that first run the questions live only in the
+     * (5 easy, 10 medium, 12 hard); 18, two of each difficulty per topic, are about requirements, reviews and
+     * maintenance; and 4 more are set in Panther Ludo itself. All 85 are also in questions_Panther.xlsx. After that first run the questions live only in the
      * encrypted database and the admin can change them.
      * <p>They are data, not code: the file {@code default_questions.dat} next to this class holds them with their
      * Hebrew, Arabic, Russian and Spanish texts, in the same table as a question file the admin exports
