@@ -633,7 +633,12 @@ public final class SettingsPanel extends Widgets.Background {
         Keys.Chip songs = new Keys.Chip("\u266B " + Assets.Texts.get("settings.chooseSongs") + " \u203A", SOUND_FACE,
                 SOUND_PINK);
         songs.setModel(new DefaultButtonModel());
-        songs.addActionListener(e -> SongList.show(this, soundListener));
+        songs.addActionListener(e -> {
+            SongList.show(this, soundListener);
+            // The Sound window has its own Music and Sound effects sliders, so the sliders here show what was chosen there.
+            musicVolume.show(Assets.Sound.isMusicOn() ? Assets.Sound.musicVolume() : 0);
+            effectsVolume.show(Assets.Sound.isEffectsOn() ? Assets.Sound.effectsVolume() : 0);
+        });
         JComponent musicItem = sound.item(Assets.Texts.get("settings.music"), null, musicVolume, musicNote());
         // Choose songs under the note of the music (F17).
         GridBagConstraints songsPlace = new GridBagConstraints();
