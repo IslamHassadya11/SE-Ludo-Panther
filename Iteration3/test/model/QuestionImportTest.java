@@ -121,7 +121,8 @@ class QuestionImportTest {
         List<String> lines = Files.readAllLines(file, StandardCharsets.UTF_8);
         assertTrue(lines.get(0).contains("id,level,topic,question,answer1,answer2,answer3,answer4,correct,explanation,"
                 + "whyWrong1,whyWrong2,whyWrong3,whyWrong4,question_he,answer1_he"));
-        assertTrue(lines.get(0).endsWith("whyWrong3_ru,whyWrong4_ru"), "the translations come after the English columns");
+        assertTrue(lines.get(0).contains("whyWrong4_ru,question_es"), "Spanish comes after Russian");
+        assertTrue(lines.get(0).endsWith("whyWrong3_es,whyWrong4_es"), "the translations come after the English columns");
         assertTrue(lines.get(1).startsWith("1,Easy,Agile,\"In Scrum, what is a Sprint?\","), "a value with a comma is quoted");
         assertEquals(bank.questions().size(), new QuestionFileCreator.Csv().load(file).questions().size());
     }
