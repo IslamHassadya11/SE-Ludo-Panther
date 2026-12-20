@@ -145,4 +145,79 @@ class GameControllerTest {
         assertSame(game, onScreen(() -> GameController.instance().currentGame()));
         assertNotNull(onScreen(() -> TestModeController.instance().panel()), "the test panel moves along");
     }
+
+    /**
+     * A match in which Robot 2 is a computer opponent; the first player of the turn order begins.
+     *
+     * @param robotBegins {@code true} if the robot begins
+     */
+    private static Game gameAgainstAComputer(boolean robotBegins) {
+        Player.Setup person = new Player.Setup("Islam", Player.Color.PRESETS.get(0));
+        Player.Setup robot = new Player.Setup("Robot 2", Player.Color.PRESETS.get(2), ComputerPlayer.Skill.HARD);
+        return new Game(Game.Level.EASY, Board.build(Game.Level.EASY, new SplittableRandom(1)),
+                robotBegins ? List.of(robot, person) : List.of(person, robot), () -> Dice.Roll.stepOnly(3), () -> 0L,
+                Clock.systemUTC());
+    }
+
+    /**
+     * A computer opponent that begins rolls by itself, also with the turn timer off; pressing Roll Dice for it does
+     * nothing.
+     */
+    @Test
+    void aComputerOpponentPlaysByItself() throws Exception {
+        Game game = gameAgainstAComputer(true);
+        GamePanel screen = onScreen(GamePanel::new);
+        onScreen(() -> {
+            GameController.instance().start(game, 4, screen, false);
+            GameController.instance().rollRequested();
+            return null;
+        });
+        assertTrue(game.currentPlayer().isComputer());
+        assertTrue(game.lastRoll().isEmpty(), "nobody can roll for the computer");
+        for (int i = 0; i < 100 && onScreen(() -> game.lastRoll().isEmpty()); i++) {
+            Thread.sleep(50);
+        }
+        assertTrue(onScreen(() -> game.lastRoll().isPresent()), "the computer rolled by itself");
+    }
+
+    /**
+     * A computer opponent that begins also rolls when the match starts with its opening (the scratches and the cards
+     * of the players): it waits until the opening is over and then plays.
+     */
+    @Test
+    void aComputerThatBeginsRollsAfterTheOpening() throws Exception {
+        Game game = gameAgainstAComputer(true);
+        GamePanel screen = onScreen(GamePanel::new);
+        onScreen(() -> {
+            GameController.instance().start(game, 6, screen, false);
+            screen.playIntro();
+            return null;
+        });
+        for (int i = 0; i < 300 && onScreen(() -> game.lastRoll().isEmpty()); i++) {
+            Thread.sleep(50);
+        }
+        assertTrue(onScreen(() -> game.lastRoll().isPresent()), "the computer rolled after the opening");
+    }
+
+    /**
+     * Only the answers of people are counted for the statistics: not those of a computer opponent and not those of a test
+     * game.
+     */
+    @Test
+    void onlyAnswersOfPeopleAreCounted() {
+        Question question = QuestionBank.instance().questions().get(0);
+        Supplier<Integer> counted = () -> AdminController.instance().questionStats().results(List.of(question)).get(0)
+                .answered();
+        int before = counted.get();
+        for (Game game : List.of(gameAgainstAComputer(true), testGame(), gameAgainstAComputer(false))) {
+            GamePanel screen = onScreen(GamePanel::new);
+            onScreen(() -> {
+                GameController.instance().start(game, 5, screen, false);
+                GameController.instance().questionAnswered(new Game.Answer(game.currentPlayer(), question, 1, false));
+                GameController.instance().stop();
+                return null;
+            });
+        }
+        assertEquals(before + 1, counted.get(), "only the person in the last match");
+    }
 }

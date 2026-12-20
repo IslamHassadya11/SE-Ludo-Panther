@@ -13,9 +13,9 @@ import java.util.regex.Pattern;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Tests of the four languages (FR-06): every text exists in English, Hebrew, Arabic and Russian, no translation is
- * empty, and every translation uses the same values ({0}, {1}, ...) as the English text, so no name or number goes
- * missing. Hebrew and Arabic are right to left; English and Russian are left to right.
+ * Tests of the five languages (FR-06): every text exists in English, Hebrew, Arabic, Russian and Spanish, no
+ * translation is empty, and every translation uses the same values ({0}, {1}, ...) as the English text, so no name or
+ * number goes missing. Hebrew and Arabic are right to left; English, Russian and Spanish are left to right.
  */
 class LanguagesTest {
 
@@ -37,16 +37,16 @@ class LanguagesTest {
     }
 
     /**
-     * The program has exactly these four languages.
+     * The program has exactly these five languages.
      */
     @Test
-    void fourLanguages() {
-        assertEquals(List.of("en", "he", "ar", "ru"),
+    void fiveLanguages() {
+        assertEquals(List.of("en", "he", "ar", "ru", "es"),
                 Arrays.stream(Assets.Texts.Language.values()).map(Assets.Texts.Language::code).toList());
     }
 
     /**
-     * Hebrew and Arabic are right to left; English and Russian are left to right.
+     * Hebrew and Arabic are right to left; English, Russian and Spanish are left to right.
      */
     @Test
     void readingDirections() {
@@ -54,7 +54,26 @@ class LanguagesTest {
         assertTrue(Assets.Texts.Language.HEBREW.isRightToLeft());
         assertTrue(Assets.Texts.Language.ARABIC.isRightToLeft());
         assertFalse(Assets.Texts.Language.RUSSIAN.isRightToLeft());
+        assertFalse(Assets.Texts.Language.SPANISH.isRightToLeft());
         assertEquals("Русский", Assets.Texts.Language.RUSSIAN.nativeName());
+        assertEquals("Español", Assets.Texts.Language.SPANISH.nativeName());
+    }
+
+    /**
+     * The Spanish texts are really Spanish: most texts that are not the same in English differ from the English text,
+     * and the Spanish letters and marks are there (á, é, í, ó, ú, ñ, ¿, ¡).
+     */
+    @Test
+    void spanishTextsAreInSpanish() throws IOException {
+        Properties english = load(Assets.Texts.Language.ENGLISH);
+        Properties spanish = load(Assets.Texts.Language.SPANISH);
+        long same = spanish.stringPropertyNames().stream()
+                .filter(k -> spanish.getProperty(k).equals(english.getProperty(k))).count();
+        assertTrue(same < spanish.size() * 0.1, same + " of " + spanish.size() + " texts are still English");
+        String all = String.join(" ", spanish.values().stream().map(String::valueOf).toList());
+        for (String mark : List.of("á", "é", "í", "ó", "ú", "ñ", "¿", "¡")) {
+            assertTrue(all.contains(mark), "Spanish uses " + mark);
+        }
     }
 
     /**

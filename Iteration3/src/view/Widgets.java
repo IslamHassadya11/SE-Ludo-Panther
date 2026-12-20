@@ -465,6 +465,8 @@ public final class Widgets {
             }
         }
         JScrollPane scroll = new JScrollPane(new Holder());
+        // The scroll bar in the look of the game.
+        Decor.RibbonScrollBar.on(scroll);
         if (verticalOnly) {
             scroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
         }
@@ -671,7 +673,8 @@ public final class Widgets {
                         continue;
                     }
                     Dimension d = preferred ? part.getPreferredSize() : part.getMinimumSize();
-                    if (rowWidth > 0 && rowWidth + getHgap() + d.width > maxWidth) {
+                    // The same rule as the flow layout itself uses when it places the parts.
+                    if (rowWidth > 0 && rowWidth + d.width > maxWidth) {
                         total.width = Math.max(total.width, rowWidth);
                         total.height += rowHeight + getVgap();
                         rowWidth = 0;
@@ -804,36 +807,6 @@ public final class Widgets {
             label.setFont(Theme.Fonts.baseFont(18, true));
             label.setForeground(Theme.text());
             return label;
-        }
-
-        /**
-         * @param combo a drop-down to style
-         */
-        public static void styleComboBox(JComboBox<?> combo) {
-            combo.setFont(Theme.Fonts.baseFont(18, false));
-            combo.setBackground(Theme.surfaceHighlight());
-            combo.setForeground(Theme.text());
-            combo.setFocusable(false);
-            combo.setUI(new Keys.DropDownLook(() -> Keys.arrowButton(32, 32, (g2, arrow) -> {
-                // The arrow box has the face of the drop-down, a thin line next to the value and a filled triangle.
-                g2.setColor(Theme.surfaceHighlight());
-                g2.fillRect(0, 0, arrow.getWidth(), arrow.getHeight());
-                g2.setColor(Theme.gridColor());
-                g2.drawLine(0, 4, 0, arrow.getHeight() - 5);
-                double cx = arrow.getWidth() / 2.0;
-                double cy = arrow.getHeight() / 2.0;
-                Path2D p = new Path2D.Double();
-                p.moveTo(cx - 6, cy - 3);
-                p.lineTo(cx + 6, cy - 3);
-                p.lineTo(cx, cy + 4);
-                p.closePath();
-                g2.setColor(Theme.text());
-                g2.fill(p);
-            }), null));
-            combo.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(Theme.gridColor(), 2, true),
-                    BorderFactory.createEmptyBorder(2, 6, 2, 0)));
-            Dimension size = combo.getPreferredSize();
-            combo.setPreferredSize(new Dimension(size.width + 24, 42));
         }
 
         /**
@@ -1041,7 +1014,6 @@ public final class Widgets {
         private double hover;
         private double hoverTarget;
         private final Timer hoverTimer = new Timer(16, e -> stepHover());
-
         /**
          * @param text    label
          * @param accent  neon color
@@ -1352,6 +1324,7 @@ public final class Widgets {
             super(columns);
             this.placeholder = placeholder;
             TextField.applyStyle(this);
+            getAccessibleContext().setAccessibleName(placeholder);
         }
 
         /**
@@ -1407,6 +1380,46 @@ public final class Widgets {
         }
 
         /**
+         * Puts a small magnifying glass at the start of a search field, before its words and its hint.
+         *
+         * @param field the search field, with its own look already given
+         */
+        static void addSearchGlass(JTextComponent field) {
+            javax.swing.border.Border inner = field.getBorder();
+            field.setBorder(new javax.swing.border.AbstractBorder() {
+                @Override
+                public Insets getBorderInsets(Component c, Insets insets) {
+                    Insets in = inner == null ? new Insets(0, 0, 0, 0) : inner.getBorderInsets(c);
+                    boolean ltr = c.getComponentOrientation().isLeftToRight();
+                    insets.top = in.top;
+                    insets.bottom = in.bottom;
+                    insets.left = in.left + (ltr ? GLASS : 0);
+                    insets.right = in.right + (ltr ? 0 : GLASS);
+                    return insets;
+                }
+
+                @Override
+                public void paintBorder(Component c, Graphics g, int x, int y, int w, int h) {
+                    Graphics2D g2 = (Graphics2D) g.create();
+                    g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                    Insets in = inner == null ? new Insets(0, 0, 0, 0) : inner.getBorderInsets(c);
+                    boolean ltr = c.getComponentOrientation().isLeftToRight();
+                    double cx = ltr ? x + in.left + 7 : x + w - in.right - 11;
+                    double cy = y + h / 2.0 - 2;
+                    g2.setColor(Theme.mode() == Theme.Mode.DARK ? Theme.Brand.LIGHT_PURPLE : new Color(0x7B3FE4));
+                    g2.setStroke(new BasicStroke(2.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                    g2.draw(new java.awt.geom.Ellipse2D.Double(cx - 6, cy - 6, 12, 12));
+                    g2.setStroke(new BasicStroke(3f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                    g2.draw(new java.awt.geom.Line2D.Double(cx + 4.6, cy + 4.6, cx + 9, cy + 9));
+                    g2.dispose();
+                }
+            });
+        }
+
+        /** The room the magnifying glass of a search field takes before its words. */
+        private static final int GLASS = 26;
+
+        /**
          * Paints the box, outline and placeholder; call before the field paints its text.
          *
          * @param g           graphics
@@ -1426,8 +1439,10 @@ public final class Widgets {
             if (field.hasFocus() || invalid) {
                 Theme.Glow.paintGlowStroke(g2, box, invalid ? Theme.error() : accent, 1.5f, 0.6);
             }
-            g2.setColor(invalid ? Theme.error() : field.hasFocus() ? Theme.Comic.candyColor(accent) : Theme.Comic.inkColor());
-            g2.setStroke(new BasicStroke(2.5f));
+            // A field can ask for a softer outline of its own (the search of the Question Magnifier is lilac).
+            Color line = field.getClientProperty("fieldLine") instanceof Color own ? own : Theme.Comic.inkColor();
+            g2.setColor(invalid ? Theme.error() : field.hasFocus() ? Theme.Comic.candyColor(accent) : line);
+            g2.setStroke(new BasicStroke(field.getClientProperty("fieldLine") != null ? 2f : 2.5f));
             g2.draw(box);
             if (field.getDocument().getLength() == 0 && !field.hasFocus() && placeholder != null) {
                 g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
@@ -1448,7 +1463,6 @@ public final class Widgets {
      * clears the field so no copy of the password stays in the UI (NFR-31).
      */
     public static final class PasswordField extends JPasswordField {
-
         private final String placeholder;
 
         /**
@@ -1459,6 +1473,7 @@ public final class Widgets {
             super(columns);
             this.placeholder = placeholder;
             TextField.applyStyle(this);
+            getAccessibleContext().setAccessibleName(placeholder);
             setEchoChar('•');
         }
 
@@ -1711,12 +1726,6 @@ public final class Widgets {
             repaint();
         }
 
-        /**
-         * Makes this a glowing gradient tag with white letters.
-         *
-         * @param from left color
-         * @param to   right color
-         */
         public void setGradient(Color from, Color to) {
             this.accent = from;
             this.accent2 = to;
@@ -1781,14 +1790,24 @@ public final class Widgets {
      */
     public static final class GearButton extends JButton {
 
+        /**
+         * Makes this a glowing gradient tag with white letters.
+         *
+         * @param from left color
+         * @param to   right color
+         */
         private final Timer animation = new Timer(16, e -> step());
         private double hover;
         private double hoverTarget;
+
+        /** The size of the gear on a computer. */
+        private final int size;
 
         /**
          * @param size diameter in pixels (at least 24 px, NFR-06)
          */
         public GearButton(int size) {
+            this.size = size;
             setPreferredSize(new Dimension(size, size));
             setMinimumSize(getPreferredSize());
             setContentAreaFilled(false);

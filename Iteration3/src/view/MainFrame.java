@@ -188,27 +188,24 @@ public final class MainFrame extends JFrame {
     private void placeCornerButtons() {
         Rectangle area = getContentPane().getBounds();
         boolean ltr = getComponentOrientation().isLeftToRight();
-        // On a phone held upright the gear is the smaller one of the approved phone screens, 14 from the corner.
-        boolean phone = Theme.Phone.upright(this);
-        settingsButton.setPhoneLook(phone);
-        int edge = phone ? Theme.Phone.SIDE : 16;
+
+        int edge = 16;
         Dimension g = settingsButton.getPreferredSize();
-        int top = area.y + (phone ? Theme.Phone.TOP : 12);
-        // The game screen of a phone, upright or sideways, has its menu key where the gear would be; Settings is in
-        // its list. On a computer the gear of the game screen sits down next to Rules and Quit Game.
+        int top = area.y + 12;
+        // The gear of the game screen sits down next to Rules and Quit Game.
         boolean gameShown = false;
         for (Component screen : content.getComponents()) {
             if (screen.isVisible() && screen instanceof GamePanel game) {
                 gameShown = true;
                 Rectangle row = game.keysRow();
-                if (!phone && row != null) {
+                if (row != null) {
                     top = SwingUtilities.convertPoint(game, 0, row.y + row.height / 2, getLayeredPane()).y
                             - g.height / 2;
                 }
             }
         }
         settingsButton.setBounds(ltr ? area.x + area.width - g.width - edge : area.x + edge, top, g.width, g.height);
-        settingsButton.setVisible(cornerVisible && !((phone || Theme.Phone.sideways(this)) && gameShown));
+        settingsButton.setVisible(cornerVisible);
     }
 
     /**
@@ -228,13 +225,6 @@ public final class MainFrame extends JFrame {
 
     /** {@code false} while the screen on display hides the gear (the Settings screen). */
     private boolean cornerVisible = true;
-
-    /**
-     * Opens the settings, as the gear does; the game screen of a phone has its menu key in its place.
-     */
-    public void openSettings() {
-        settingsButton.doClick();
-    }
 
     @Override
     public void applyComponentOrientation(ComponentOrientation orientation) {

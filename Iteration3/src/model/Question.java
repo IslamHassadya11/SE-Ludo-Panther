@@ -6,9 +6,9 @@ import java.util.random.RandomGenerator;
 /**
  * One multiple-choice question of the question bank (FR-42, FR-59, FR-65): text, four different answers, the index of
  * the correct one, an explanation, a difficulty, a topic and, for each wrong answer, why it is wrong (FR-44). The
- * English texts are the question itself; a question can also carry translations of all its texts into Hebrew, Arabic
- * and Russian, which are shown in those languages ({@link #in(String)}). A text that has no translation is shown in
- * English.
+ * English texts are the question itself; a question can also carry translations of all its texts into Hebrew, Arabic,
+ * Russian and Spanish, which are shown in those languages ({@link #in(String)}). A text that has no translation is
+ * shown in English.
  *
  * @param id           unique number given by the bank (FR-65)
  * @param text         the question, 10–300 characters
@@ -24,8 +24,11 @@ import java.util.random.RandomGenerator;
 public record Question(int id, String text, List<String> answers, int correctIndex, String explanation, Game.Level level,
                        Topic topic, List<String> whyWrong, Map<String, Translation> translations) {
 
-    /** The codes of the languages a question can be translated into: Hebrew, Arabic and Russian. */
-    public static final List<String> LANGUAGES = List.of("he", "ar", "ru");
+    /**
+     * The codes of the languages a question can be translated into: Hebrew, Arabic, Russian and Spanish. New languages
+     * are added at the end, so the columns of an older question file are the first columns of a newer one.
+     */
+    public static final List<String> LANGUAGES = List.of("he", "ar", "ru", "es");
 
     /** Shortest allowed question text (FR-65). */
     public static final int TEXT_MIN = 10;
@@ -150,6 +153,43 @@ public record Question(int id, String text, List<String> answers, int correctInd
             // A translation that breaks a rule (for example two equal answers) is not shown.
             return this;
         }
+    }
+
+    /**
+     * Checks the texts of a translation. Each text may be left empty (the English one is then shown); a text that is
+     * written follows the length rule of its English text, and the four answers as they will be shown, translated or
+     * English, must still differ.
+     *
+     * @param englishAnswers the four English answers
+     * @param translation    the texts in another language
+     * @return the broken rules, empty if the translation can be saved
+     */
+    public static List<Problem> translationProblems(List<String> englishAnswers, Translation translation) {
+        List<Problem> problems = new ArrayList<>();
+        int length = translation.text().length();
+        if (length > 0 && (length < TEXT_MIN || length > TEXT_MAX)) {
+            problems.add(Problem.TEXT_LENGTH);
+        }
+        if (translation.answers().stream().anyMatch(answer -> answer.length() > ANSWER_MAX)) {
+            problems.add(Problem.ANSWER_LENGTH);
+        }
+        Set<String> shown = new HashSet<>();
+        for (int i = 0; i < ANSWER_COUNT; i++) {
+            String english = englishAnswers != null && i < englishAnswers.size() && englishAnswers.get(i) != null
+                    ? englishAnswers.get(i).strip() : "";
+            String answer = translation.answers().get(i).isEmpty() ? english : translation.answers().get(i);
+            shown.add(answer.toLowerCase(Locale.ROOT));
+        }
+        if (shown.size() != ANSWER_COUNT) {
+            problems.add(Problem.ANSWERS_NOT_DIFFERENT);
+        }
+        if (translation.explanation().length() > EXPLANATION_MAX) {
+            problems.add(Problem.EXPLANATION_LENGTH);
+        }
+        if (translation.whyWrong().stream().anyMatch(why -> why.length() > WHY_WRONG_MAX)) {
+            problems.add(Problem.WHY_WRONG_LENGTH);
+        }
+        return problems;
     }
 
     /**

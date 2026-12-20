@@ -39,6 +39,23 @@ class AdminTest {
     }
 
     /**
+     * The account the game comes with keeps nothing about its username: neither the name nor a tag of it is saved,
+     * only one hash of the username and the password together, so the account file (like the program itself) does
+     * not tell the username. A guessed username with a wrong password is refused like any other failed login.
+     */
+    @Test
+    void theDefaultAccountKeepsNoUsername() throws IOException {
+        Path dir = folder();
+        Admin admin = admin(dir);
+        assertTrue(admin.ensureDefaultAccount());
+        String file = Files.readString(dir.resolve("admin-account.properties"), StandardCharsets.UTF_8);
+        assertTrue(file.contains("binding=LOGIN"), file);
+        assertFalse(file.contains("user="), "no username tag is saved");
+        assertFalse(file.contains("username"), "no username is saved");
+        assertEquals(Admin.LoginResult.Status.FAILED, admin.login("guess", GOOD.clone()).status());
+    }
+
+    /**
      * Before the first account exists, login answers "not set up". Creating the account logs the new admin in;
      * after a log-out the right password logs in again.
      */

@@ -34,15 +34,10 @@ public final class TutorialCard extends JComponent {
 
     private static final Color DIM = new Color(10, 8, 30, 105);
     private static final Color RING = new Color(0xFFD23F);
-    /** The dim around the spotlight on a phone, as in the approved phone screen. */
-    private static final Color PHONE_DIM = new Color(13, 8, 36, 150);
     private final JRootPane root;
     private final Card card;
     private final Listener listener;
     private Rectangle spot = new Rectangle();
-    /** The parts of the approved phone screen while it shows; {@code null} on a computer. */
-    private PhoneParts phone;
-
     private TutorialCard(JRootPane root, Listener listener) {
         this.root = root;
         this.listener = listener;
@@ -86,15 +81,6 @@ public final class TutorialCard extends JComponent {
         setBounds(0, 0, layers.getWidth(), layers.getHeight());
         spot = SwingUtilities.convertRectangle(spotOn, inSpotOn, layers);
         spot.grow(14, 14);
-        if (Theme.Phone.upright(root)) {
-            showOnPhone(step, count, title, text);
-            return;
-        }
-        if (phone != null) {
-            phone.remove();
-            phone = null;
-            card.setVisible(true);
-        }
         card.show(step, count, title, text);
         card.applyComponentOrientation(Assets.Texts.orientation());
         Dimension size = card.getPreferredSize();
@@ -132,65 +118,9 @@ public final class TutorialCard extends JComponent {
     /**
      * Only the card takes clicks; everything else goes to the game under it.
      */
-    /**
-     * Shows a step on a phone held upright, as in the approved phone screen: BACK and SKIP along the top, the
-     * step on its ribbon over a card with the title and the words, beside the spotlight, and BACK and NEXT along
-     * the bottom.
-     */
-    private void showOnPhone(int step, int count, String title, String text) {
-        card.setVisible(false);
-        if (phone == null) {
-            phone = new PhoneParts();
-        }
-        phone.show(step, count, title, text);
-        int width = getWidth();
-        int height = getHeight();
-        int side = Theme.Phone.SIDE;
-        int wide = width - 2 * side;
-        Dimension back = phone.leave.getPreferredSize();
-        Dimension skip = phone.skip.getPreferredSize();
-        int row = Theme.Phone.TOP_ROW;
-        phone.leave.setBounds(side, Theme.Phone.TOP + 12 + (row - back.height) / 2, back.width, back.height);
-        phone.skip.setBounds(width - side - skip.width, Theme.Phone.TOP + 12 + (row - skip.height) / 2, skip.width,
-                skip.height);
-        int cardHeight = phone.heightAt(wide);
-        Dimension ribbon = phone.ribbon.getPreferredSize();
-        int keyHeight = Keys.PhoneLook.BIG.full();
-        int gap = 14;
-        int highest = Theme.Phone.TOP + row + Theme.Phone.GAP;
-        int keysY;
-        int ribbonY;
-        if (spot.y + spot.height / 2 < height / 2) {
-            // The spotlight is in the upper half: the card under it and the keys along the bottom.
-            keysY = height - Theme.Phone.BOTTOM - keyHeight;
-            ribbonY = Math.min(spot.y + spot.height + 18, keysY - gap - cardHeight - gap - ribbon.height);
-        } else {
-            // The spotlight is in the lower half: the card and the keys together over it.
-            int block = ribbon.height + gap + cardHeight + gap + keyHeight;
-            ribbonY = Math.max(highest, spot.y - 18 - block);
-            keysY = ribbonY + ribbon.height + gap + cardHeight + gap;
-        }
-        ribbonY = Math.max(highest, ribbonY);
-        int cardY = ribbonY + ribbon.height + gap;
-        phone.ribbon.setBounds((width - ribbon.width) / 2, ribbonY, ribbon.width, ribbon.height);
-        phone.card.setBounds(side, cardY, wide, cardHeight);
-        int backWidth = Math.round((wide - 10) / 2.4f);
-        boolean ltr = Assets.Texts.orientation().isLeftToRight();
-        phone.before.setBounds(ltr ? side : width - side - backWidth, keysY, backWidth, keyHeight);
-        phone.next.setBounds(ltr ? side + backWidth + 10 : side, keysY, wide - backWidth - 10, keyHeight);
-        phone.addTo(this);
-        applyComponentOrientation(Assets.Texts.orientation());
-        setVisible(true);
-        revalidate();
-        repaint();
-        Speech.announce(() -> title + ". " + text);
-    }
 
     @Override
     public boolean contains(int x, int y) {
-        if (phone != null) {
-            return phone.contains(x, y);
-        }
         return card.isVisible() && card.getBounds().contains(x, y);
     }
 
@@ -198,19 +128,6 @@ public final class TutorialCard extends JComponent {
     protected void paintComponent(Graphics g) {
         Graphics2D g2 = (Graphics2D) g.create();
         g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-        if (phone != null) {
-            // The approved phone screen: a rounded spotlight with a gold ring, the rest darker.
-            java.awt.geom.Area dimmed = new java.awt.geom.Area(new Rectangle(0, 0, getWidth(), getHeight()));
-            RoundRectangle2D light = new RoundRectangle2D.Double(spot.x, spot.y, spot.width, spot.height, 44, 44);
-            dimmed.subtract(new java.awt.geom.Area(light));
-            g2.setColor(PHONE_DIM);
-            g2.fill(dimmed);
-            g2.setColor(RING);
-            g2.setStroke(new BasicStroke(4f));
-            g2.draw(new RoundRectangle2D.Double(spot.x - 2, spot.y - 2, spot.width + 4, spot.height + 4, 48, 48));
-            g2.dispose();
-            return;
-        }
         java.awt.geom.Area dimmed = new java.awt.geom.Area(new Rectangle(0, 0, getWidth(), getHeight()));
         Ellipse2D light = new Ellipse2D.Double(spot.x - spot.width * 0.12, spot.y - spot.height * 0.12,
                 spot.width * 1.24, spot.height * 1.24);
@@ -227,8 +144,6 @@ public final class TutorialCard extends JComponent {
      * The step card.
      */
     private static final class Card extends Keys.StripedCard {
-
-        private final JLabel ribbon = new JLabel();
         private final JLabel title = new JLabel();
         private final Widgets.Paragraph text = new Widgets.Paragraph(" ", Theme.Fonts.baseFont(17, true),
                 Theme.text(), 400);
@@ -336,168 +251,6 @@ public final class TutorialCard extends JComponent {
     /**
      * STEP n OF 12 on a pink-purple ribbon with cut ends.
      */
-    /**
-     * The parts of the tutorial on a phone held upright, as in the approved phone screen.
-     */
-    private final class PhoneParts {
-
-        private final Widgets.Button leave = Widgets.PageLayout.backButton();
-        private final JButton skip;
-        private Decor.Ribbon ribbon = new Decor.Ribbon(" ", 20f);
-        private final Keys.PhoneCard card = new Keys.PhoneCard(new GridBagLayout());
-        /** The dots of the steps, as on the computer. */
-        private final Dots stepDots = new Dots();
-        private final Decor.ComicTitle title = new Decor.ComicTitle(" ", 24f);
-        private final Widgets.Paragraph words = new Widgets.Paragraph(" ", Theme.Fonts.baseFont(14, false),
-                Theme.text(), 280);
-        private final Keys.Push before = new Keys.Push(Assets.Texts.get("tutorial.back").toUpperCase(Locale.ROOT),
-                Color.WHITE, Color.WHITE, Color.WHITE, 17f);
-        private final Keys.Push next = new Keys.Push(" ", Color.WHITE, Color.WHITE, Color.WHITE, 20f);
-
-        PhoneParts() {
-            leave.setPhoneLook(Keys.PhoneLook.TAG, Keys.PhoneLook.BLUE);
-            leave.addActionListener(e -> listener.skipChosen());
-            String skipWords = Assets.Texts.get("tutorial.skipShort").toUpperCase(Locale.ROOT);
-            skip = new JButton(skipWords) {
-                @Override
-                public Dimension getPreferredSize() {
-                    FontMetrics fm = getFontMetrics(Keys.PhoneLook.comic(17f, skipWords, 0.5f));
-                    return new Dimension(fm.stringWidth(skipWords) + 24 + 2, 28);
-                }
-
-                @Override
-                protected void paintComponent(Graphics g) {
-                    Graphics2D g2 = (Graphics2D) g.create();
-                    g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                    g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING,
-                            RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-                    g2.setColor(new Color(27, 22, 64, 153));
-                    g2.fill(new RoundRectangle2D.Double(0, 0, getWidth(), getHeight(), 20, 20));
-                    Font f = Keys.PhoneLook.comic(17f, skipWords, 0.5f);
-                    FontMetrics fm = g2.getFontMetrics(f);
-                    g2.setFont(f);
-                    g2.setColor(Color.WHITE);
-                    g2.drawString(skipWords, (getWidth() - fm.stringWidth(skipWords)) / 2,
-                            (getHeight() + fm.getAscent() - fm.getDescent()) / 2);
-                    g2.dispose();
-                }
-            };
-            skip.setContentAreaFilled(false);
-            skip.setBorderPainted(false);
-            skip.setFocusPainted(false);
-            skip.setOpaque(false);
-            skip.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-            skip.addActionListener(e -> listener.skipChosen());
-            // The key says SKIP, as in the approved phone screen; the tip and screen readers say what it skips.
-            skip.setToolTipText(Assets.Texts.get("tutorial.skip"));
-            skip.getAccessibleContext().setAccessibleName(Assets.Texts.get("tutorial.skip"));
-            title.setPhoneLook(true);
-            title.setPhoneInk(true);
-            words.setFlexible(true);
-            // As on the computer: the panther beside the title and the words, and the dots of the steps under them.
-            JComponent panther = new JLabel() {
-                @Override
-                protected void paintComponent(Graphics g) {
-                    Graphics2D g2 = (Graphics2D) g.create();
-                    g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                    double d = Math.min(getWidth(), getHeight()) - 4;
-                    g2.setColor(Theme.Comic.inkColor());
-                    g2.fill(new Ellipse2D.Double(1, 1, d + 2, d + 2));
-                    Theme.Panther.paintAvatar(g2, getWidth() / 2.0, getHeight() / 2.0, d, Theme.Brand.PINK, 0);
-                    g2.setColor(Theme.Brand.LIGHT_PURPLE);
-                    g2.setStroke(new BasicStroke(2.5f));
-                    g2.draw(new Ellipse2D.Double(2, 2, d, d));
-                    g2.dispose();
-                }
-            };
-            panther.setPreferredSize(new Dimension(58, 58));
-            GridBagConstraints c = new GridBagConstraints();
-            c.gridx = 0;
-            c.gridy = 0;
-            c.gridheight = 2;
-            c.anchor = GridBagConstraints.FIRST_LINE_START;
-            c.insets = new Insets(2, 0, 0, 12);
-            card.add(panther, c);
-            c.gridx = 1;
-            c.gridheight = 1;
-            c.weightx = 1;
-            c.insets = new Insets(0, 0, 0, 0);
-            c.anchor = GridBagConstraints.LINE_START;
-            card.add(title, c);
-            c.gridy = 1;
-            c.fill = GridBagConstraints.HORIZONTAL;
-            c.insets = new Insets(4, 0, 0, 0);
-            card.add(words, c);
-            c.gridx = 0;
-            c.gridy = 2;
-            c.gridwidth = 2;
-            c.fill = GridBagConstraints.NONE;
-            c.anchor = GridBagConstraints.CENTER;
-            c.insets = new Insets(10, 0, 0, 0);
-            card.add(stepDots, c);
-            before.setPhoneLook(Keys.PhoneLook.BIG, Keys.PhoneLook.GREY);
-            before.addActionListener(e -> listener.backChosen());
-            next.setPhoneLook(Keys.PhoneLook.BIG, Keys.PhoneLook.PINK);
-            next.addActionListener(e -> listener.nextChosen());
-        }
-
-        void show(int step, int count, String heading, String text) {
-            Container holder = ribbon.getParent();
-            if (holder != null) {
-                holder.remove(ribbon);
-            }
-            ribbon = new Decor.Ribbon(Assets.Texts.get("tutorial.step", step, count).toUpperCase(Locale.ROOT), 20f);
-            ribbon.setPhoneLook(Keys.PhoneLook.PURPLE);
-            title.setText(heading.toUpperCase(Locale.ROOT));
-            words.setText(text);
-            stepDots.set(step, count);
-            before.setEnabled(step > 1);
-            next.setText((step == count ? Assets.Texts.get("tutorial.finish")
-                    : Assets.Texts.get("tutorial.next")).toUpperCase(Locale.ROOT));
-            next.showNextArrow();
-        }
-
-        /**
-         * @param wide the width of the card
-         * @return the height the card needs at that width
-         */
-        int heightAt(int wide) {
-            card.setSize(wide, 400);
-            card.validate();
-            card.setSize(wide, card.getPreferredSize().height);
-            card.validate();
-            return card.getPreferredSize().height;
-        }
-
-        void addTo(Container overlay) {
-            remove();
-            for (JComponent part : parts()) {
-                overlay.add(part);
-            }
-        }
-
-        void remove() {
-            for (JComponent part : parts()) {
-                Container parent = part.getParent();
-                if (parent != null) {
-                    parent.remove(part);
-                }
-            }
-        }
-
-        boolean contains(int x, int y) {
-            for (JComponent part : parts()) {
-                if (part.getParent() != null && part.getBounds().contains(x, y)) {
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        private JComponent[] parts() {
-            return new JComponent[]{leave, skip, ribbon, card, before, next};
-        }
-    }
 
     private static final class StepRibbon extends JComponent {
 

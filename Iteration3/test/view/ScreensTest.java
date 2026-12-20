@@ -97,8 +97,8 @@ class ScreensTest {
     }
 
     /**
-     * The top bar of the game-over screen keeps its facts and its five comic buttons on one row: in a narrow window
-     * they become smaller, and Main Menu, Game History and New Game have the comic shape of AWARDS!.
+     * The top bar of the game-over screen keeps its facts and its four comic buttons on one row: in a narrow window
+     * they become smaller, and Main Menu and New Game have the comic shape of AWARDS!.
      */
     @Test
     void theGameOverBarStaysOnOneRow() throws Exception {
@@ -122,7 +122,7 @@ class ScreensTest {
                 over.fitTopBar();
                 layOut(over);
                 List<AwardsPage.ComicKey> keys = find(over, AwardsPage.ComicKey.class);
-                assertEquals(5, keys.stream().filter(Component::isVisible).count(), language + " " + width);
+                assertEquals(4, keys.stream().filter(Component::isVisible).count(), language + " " + width);
                 int middle = keys.get(0).getY() + keys.get(0).getHeight() / 2;
                 int end = 0;
                 for (AwardsPage.ComicKey key : keys) {
@@ -335,6 +335,36 @@ class ScreensTest {
         assertTrue(button(menu, Assets.Texts.get("menu.questions")).isVisible());
         assertTrue(button(menu, Assets.Texts.get("menu.profile")).isVisible());
         assertTrue(button(menu, Assets.Texts.get("menu.logOut")).isVisible());
+    }
+
+    /**
+     * In a window too short for the admin's menu the logo stays: it stands beside the title, and the keys of MORE and
+     * MANAGE stand two in a row. A high window keeps the logo above the title and one key per row.
+     */
+    @Test
+    void aShortWindowKeepsTheLogoAndPutsTwoKeysInARow() {
+        MenuPanel menu = new MenuPanel();
+        menu.setSize(1024, 640);
+        menu.showSession(true, "boss");
+        AbstractButton howToPlay = button(menu, Assets.Texts.get("menu.howToPlay"));
+        AbstractButton achievements = button(menu, Assets.Texts.get("menu.achievements"));
+        AbstractButton questions = button(menu, Assets.Texts.get("menu.questions"));
+        AbstractButton activityLog = button(menu, Assets.Texts.get("admin.activityLog"));
+        assertEquals(row(howToPlay), row(achievements));
+        assertEquals(row(questions), row(activityLog));
+        assertTrue(TestComponents.find(menu, Widgets.Logo.class).get(0).isVisible(), "the logo stays");
+        menu.setSize(1600, 1000);
+        menu.showSession(true, "boss");
+        assertNotEquals(row(howToPlay), row(achievements));
+        assertNotEquals(row(questions), row(activityLog));
+        assertTrue(TestComponents.find(menu, Widgets.Logo.class).get(0).isVisible());
+    }
+
+    /**
+     * @return the row of a key in the menu card
+     */
+    private static int row(Component key) {
+        return ((GridBagLayout) key.getParent().getLayout()).getConstraints(key).gridy;
     }
 
     /**

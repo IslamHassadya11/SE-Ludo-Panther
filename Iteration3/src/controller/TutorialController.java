@@ -140,7 +140,7 @@ final class TutorialController implements TutorialCard.Listener {
             step++;
             show();
         } else {
-            app.tutorialSkipped();
+            app.tutorialCompleted();
         }
     }
 

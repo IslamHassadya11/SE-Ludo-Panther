@@ -109,6 +109,23 @@ public final class SetupController implements SetupPanel.Listener {
      * @throws IllegalStateException    if the level needs questions but the question bank cannot be read (NFR-27)
      */
     Game createGame(Game.Level level, List<Player.Setup> setups) {
+        return createGame(level, Game.Mode.CLASSIC, setups);
+    }
+
+    /**
+     * Builds a match that is played in the given way: the classic game, two teams, or elimination.
+     *
+     * @param level  difficulty level
+     * @param mode   how the match is played
+     * @param setups player names and colors, in seat order
+     * @return the new match, waiting for the first roll
+     * @throws IllegalArgumentException if a name or color is invalid, or two teams are chosen without four players
+     * @throws IllegalStateException    if the level needs questions but the question bank cannot be read (NFR-27)
+     */
+    Game createGame(Game.Level level, Game.Mode mode, List<Player.Setup> setups) {
+        if (mode == Game.Mode.TEAMS && setups.size() != Game.TEAM_PLAYERS) {
+            throw new IllegalArgumentException("Two teams need " + Game.TEAM_PLAYERS + " players.");
+        }
         // A cryptographically strong generator: the dice, surprises and question order cannot be predicted from
         // earlier rolls, so nobody can work out the next roll and cheat.
         RandomGenerator rng = new SecureRandom();
@@ -116,30 +133,55 @@ public final class SetupController implements SetupPanel.Listener {
         if (!bank.canPlay(level)) {
             throw new IllegalStateException("The question bank cannot be read, so only Easy can be played");
         }
-        List<String> errors = Player.setupMessages(setups);
+        // Two teams: both partners play in the color of their team.
+        boolean teams = mode == Game.Mode.TEAMS;
+        List<Player.Setup> players = teams ? Game.inTeamColors(setups) : setups;
+        List<String> errors = Player.setupMessages(players, teams);
         if (!errors.isEmpty()) {
             throw new IllegalArgumentException(String.join(" ", errors));
         }
-        Board board = Board.build(level, Board.Seat.forPlayers(setups.size()), rng);
         if (testMode && admins.admin().isAdmin()) {
-            return Game.testGame(level, board, setups, Dice.forLevel(level, rng),
+            Board board = Board.build(level, Board.Seat.forPlayers(players.size()), rng);
+            admins.activityLog().record(ActivityLog.Kind.TEST_GAME, level.name(), players.size());
+            return Game.testGame(level, board, players, Dice.forLevel(level, rng),
                     new Dice.Boosted(rng, Dice.ULTRA_BOOST_FACES), bank.newDeck(rng),
-                    () -> Surprise.draw(rng), rng, Clock.systemUTC());
+                    () -> Surprise.draw(rng), rng, Clock.systemUTC(), mode);
         }
-        return new Game(level, board, setups, Dice.forLevel(level, rng),
-                new Dice.Boosted(rng, Dice.ULTRA_BOOST_FACES), bank.newDeck(rng),
-                () -> Surprise.draw(rng), rng, Clock.systemUTC());
+        // The match keeps its actions, so it can be saved and continued later (F11). A new number from a strong
+        // random source is mixed into its random source before every action, so here too nobody can work out the
+        // next roll.
+        return SavedGame.newGame(level, mode, players, bank.questions());
+    }
+
+    /**
+     * @param setups the players of a game about to start
+     * @return {@code true} if every player is a computer opponent, so the people only watch the game
+     */
+    static boolean onlyComputers(List<Player.Setup> setups) {
+        return !setups.isEmpty() && setups.stream().allMatch(setup -> setup.computer() != null);
     }
 
     /**
      * Creates the match and opens the game screen. If the model refuses the input, a window explains what to fix
-     * (NFR-07).
+     * (NFR-07). A game of computer opponents only starts after the people agreed to watch it.
      */
     @Override
     public void startChosen(Game.Level level, List<Player.Setup> setups) {
+        startChosen(level, Game.Mode.CLASSIC, setups);
+    }
+
+    /**
+     * Like {@link #startChosen(Game.Level, List)}, for a match that is played in the chosen way.
+     */
+    @Override
+    public void startChosen(Game.Level level, Game.Mode mode, List<Player.Setup> setups) {
+        // A game of CPU Panthers only has nobody to play it: the people are told that they will only watch.
+        if (onlyComputers(setups) && !Popups.Message.confirm(panel, Assets.Texts.get("setup.viewerConfirm"))) {
+            return;
+        }
         Game game;
         try {
-            game = createGame(level, setups);
+            game = createGame(level, mode, setups);
         } catch (IllegalArgumentException ex) {
             Popups.Message.error(panel, Assets.Texts.get("game.cannotStart", ex.getMessage()),
                     Assets.Texts.get("game.cannotStartFix"));
@@ -150,7 +192,7 @@ public final class SetupController implements SetupPanel.Listener {
                     .orElse(ex.getMessage()), Assets.Texts.get("bank.easyOnly"));
             return;
         }
-        app.startMatch(game);
+        app.startMatch(game, true);
     }
 
     /**
@@ -174,6 +216,11 @@ public final class SetupController implements SetupPanel.Listener {
     @Override
     public List<Player.SetupProblem> setupProblems(List<Player.Setup> setups) {
         return Player.setupProblems(setups);
+    }
+
+    @Override
+    public List<Player.SetupProblem> setupProblems(Game.Mode mode, List<Player.Setup> setups) {
+        return Player.setupProblems(setups, mode == Game.Mode.TEAMS);
     }
 
     /**

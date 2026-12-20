@@ -58,6 +58,38 @@ public final class ProfilePanel extends Widgets.Background {
      */
     public ProfilePanel() {
         super(new GridBagLayout());
+        showPasswordButton.setFocusable(false);
+        showPasswordButton.setToolTipText(Assets.Texts.get("login.showTip"));
+        showPasswordButton.addActionListener(e -> setRevealed(!revealed));
+        message.setFont(Theme.Fonts.BASE);
+        arrange();
+        username.addActionListener(e -> current.requestFocusInWindow());
+        current.addActionListener(e -> newPassword.requestFocusInWindow());
+        newPassword.addActionListener(e -> repeat.requestFocusInWindow());
+        repeat.addActionListener(e -> save.doClick());
+        Assets.Texts.applyOrientation(this);
+    }
+
+    /**
+     * Arranges the screen: the card in the middle.
+     */
+    private void arrange() {
+        removeAll();
+        for (javax.swing.text.JTextComponent field : List.of(username, current, newPassword, repeat)) {
+            ((JTextField) field).setColumns(20);
+        }
+        message.setFlexible(false);
+        buildForComputer();
+        Assets.Texts.applyOrientation(this);
+        revalidate();
+        repaint();
+    }
+
+    /**
+     * The screen on a computer: one card in the middle with the back key in the corner.
+     */
+    private void buildForComputer() {
+        setBorder(null);
         JPanel card = new Widgets.GlowCard(new GridBagLayout(), 112);
         GridBagConstraints c = new GridBagConstraints();
         c.gridx = 0;
@@ -74,9 +106,6 @@ public final class ProfilePanel extends Widgets.Background {
         JPanel currentRow = new JPanel(new BorderLayout(6, 0));
         currentRow.setOpaque(false);
         currentRow.add(Keys.raised(current, Theme.Brand.LIGHT_PINK), BorderLayout.CENTER);
-        showPasswordButton.setFocusable(false);
-        showPasswordButton.setToolTipText(Assets.Texts.get("login.showTip"));
-        showPasswordButton.addActionListener(e -> setRevealed(!revealed));
         currentRow.add(showPasswordButton, BorderLayout.LINE_END);
         addField(card, c, Assets.Texts.get("profile.currentCaption"), PINK, currentRow, 6);
         addField(card, c, Assets.Texts.get("profile.newCaption"), PINK, newPassword, 6);
@@ -87,7 +116,6 @@ public final class ProfilePanel extends Widgets.Background {
         c.insets = new Insets(4, 0, 2, 0);
         card.add(rules, c);
 
-        message.setFont(Theme.Fonts.BASE);
         c.insets = new Insets(6, 0, 4, 0);
         c.gridy++;
         card.add(message, c);
@@ -98,12 +126,6 @@ public final class ProfilePanel extends Widgets.Background {
         c.gridy++;
         card.add(buttons, c);
         Widgets.PageLayout.centerWithBack(this, back, card);
-
-        username.addActionListener(e -> current.requestFocusInWindow());
-        current.addActionListener(e -> newPassword.requestFocusInWindow());
-        newPassword.addActionListener(e -> repeat.requestFocusInWindow());
-        repeat.addActionListener(e -> save.doClick());
-        Assets.Texts.applyOrientation(this);
     }
 
     /**

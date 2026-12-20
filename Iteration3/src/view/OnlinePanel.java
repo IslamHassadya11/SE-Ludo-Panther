@@ -174,17 +174,40 @@ public final class OnlinePanel extends Widgets.Background {
      */
     public OnlinePanel() {
         super(new GridBagLayout());
-        // The card of the game: the pink-purple-cyan stripe along its top and down both sides, in every language.
-        JPanel card = new Keys.StripedCard(new BorderLayout(), true, true, true, new Insets(20, 30, 22, 30));
         content.setOpaque(false);
-        entry = entryPage();
-        room = roomPage();
-        content.add(entry, BorderLayout.CENTER);
-        card.add(content, BorderLayout.CENTER);
-        Widgets.PageLayout.centerWithBack(this, back, card);
+        arrange();
         limit(name, Player.NAME_MAX_LENGTH, false);
         limit(code, CODE_LENGTH, true);
         copy.addActionListener(e -> copyCode());
+    }
+
+    /** {@code true} once the tabs know what to show when they are pressed. */
+    private boolean tabsWired;
+
+    /**
+     * Arranges the screen: one card in the middle with the back key in the corner.
+     */
+    private void arrange() {
+        boolean onRoom = room != null && room.getParent() == content;
+        removeAll();
+        code.setFont(Theme.Fonts.baseFont(20, true));
+        for (Widgets.Paragraph text : List.of(entryMessage, roomIntro, roomMessage)) {
+            text.setFlexible(false);
+        }
+        myColor.revalidate();
+        entry = entryPage();
+        room = roomPage();
+        seats.forEach(SeatRow::arrangeRow);
+        content.removeAll();
+        content.add(onRoom ? room : entry, BorderLayout.CENTER);
+        setBorder(null);
+        // The card of the game: the pink-purple-cyan stripe along its top and down both sides, in every language.
+        JPanel card = new Keys.StripedCard(new BorderLayout(), true, true, true, new Insets(20, 30, 22, 30));
+        card.add(content, BorderLayout.CENTER);
+        Widgets.PageLayout.centerWithBack(this, back, card);
+        Assets.Texts.applyOrientation(this);
+        revalidate();
+        repaint();
     }
 
     /**
@@ -196,8 +219,10 @@ public final class OnlinePanel extends Widgets.Background {
         GridBagConstraints c = new GridBagConstraints();
         c.gridx = 0;
         c.gridy = 0;
+        c.weightx = 0;
         c.fill = GridBagConstraints.HORIZONTAL;
         c.insets = new Insets(4, 0, 4, 0);
+        JPanel outer = page;
         page.add(new Widgets.Title(Assets.Texts.get("online.title"), 34), c);
         c.gridy++;
         c.insets = new Insets(0, 0, 8, 0);
@@ -231,15 +256,19 @@ public final class OnlinePanel extends Widgets.Background {
         c.gridy++;
         c.insets = new Insets(0, 0, 0, 0);
         page.add(tabPart, c);
-        friendsTab.addActionListener(e -> showTab());
-        anyoneTab.addActionListener(e -> showTab());
-        friendsTab.setSelected(true);
+        if (!tabsWired) {
+            tabsWired = true;
+            friendsTab.addActionListener(e -> showTab());
+            anyoneTab.addActionListener(e -> showTab());
+            friendsTab.setSelected(true);
+        }
+        tabPart.removeAll();
         showTab();
 
         c.gridy++;
         c.insets = new Insets(8, 6, 4, 0);
         page.add(entryMessage, c);
-        return page;
+        return outer;
     }
 
     /**
@@ -287,26 +316,37 @@ public final class OnlinePanel extends Widgets.Background {
         c.fill = GridBagConstraints.HORIZONTAL;
         ButtonGroup sizeGroup = new ButtonGroup();
         JPanel sizeKeys = row();
+        boolean first = matchSizes.isEmpty();
         for (int n = Player.MIN_PLAYERS; n <= Player.MAX_PLAYERS; n++) {
-            Keys.Chip chip = new Keys.Chip(Assets.Texts.get("setup.playerCount", n), new Color(0xB98BFF),
-                    new Color(0x7C3AED));
-            sizeGroup.add(chip);
-            matchSizes.put(n, chip);
+            Keys.Chip chip = first ? new Keys.Chip(Assets.Texts.get("setup.playerCount", n), new Color(0xB98BFF),
+                    new Color(0x7C3AED)) : matchSizes.get(n);
+            if (first) {
+                sizeGroup.add(chip);
+                matchSizes.put(n, chip);
+            }
             sizeKeys.add(chip);
         }
-        matchSizes.get(Player.MIN_PLAYERS).setSelected(true);
+        if (first) {
+            matchSizes.get(Player.MIN_PLAYERS).setSelected(true);
+        }
         c.insets = new Insets(4, 0, 2, 0);
         part.add(captioned(Assets.Texts.get("setup.players"), sizeKeys), c);
         ButtonGroup levelGroup = new ButtonGroup();
         JPanel levelKeys = row();
+        boolean firstLevels = matchLevels.isEmpty();
         for (Game.Level each : Game.Level.values()) {
-            Keys.Chip chip = new Keys.Chip(Assets.Texts.level(each), Theme.levelKey(each), Theme.levelKeySide(each));
-            chip.setToolTipText(Assets.Texts.get("setup.levelHint." + each.name()));
-            levelGroup.add(chip);
-            matchLevels.put(each, chip);
+            Keys.Chip chip = firstLevels ? new Keys.Chip(Assets.Texts.level(each), Theme.levelKey(each),
+                    Theme.levelKeySide(each)) : matchLevels.get(each);
+            if (firstLevels) {
+                chip.setToolTipText(Assets.Texts.get("setup.levelHint." + each.name()));
+                levelGroup.add(chip);
+                matchLevels.put(each, chip);
+            }
             levelKeys.add(chip);
         }
-        matchLevels.get(Game.Level.EASY).setSelected(true);
+        if (firstLevels) {
+            matchLevels.get(Game.Level.EASY).setSelected(true);
+        }
         c.gridy++;
         c.insets = new Insets(2, 0, 4, 0);
         part.add(captioned(Assets.Texts.get("setup.level"), levelKeys), c);
@@ -335,14 +375,36 @@ public final class OnlinePanel extends Widgets.Background {
     /**
      * @return the page in a room: the code, the players, the level, Start Game and Leave Room
      */
+    /**
+     * Puts the level keys of the room into a row; they are made the first time.
+     *
+     * @param row the row
+     */
+    private void addLevelKeys(JPanel row) {
+        ButtonGroup group = new ButtonGroup();
+        boolean firstLevels = levels.isEmpty();
+        for (Game.Level each : Game.Level.values()) {
+            Keys.Chip chip = firstLevels ? new Keys.Chip(Assets.Texts.level(each), Theme.levelKey(each),
+                    Theme.levelKeySide(each)) : levels.get(each);
+            if (firstLevels) {
+                chip.setToolTipText(Assets.Texts.get("setup.levelHint." + each.name()));
+                group.add(chip);
+                levels.put(each, chip);
+            }
+            row.add(chip);
+        }
+    }
+
     private JPanel roomPage() {
         JPanel page = new JPanel(new GridBagLayout());
         page.setOpaque(false);
         GridBagConstraints c = new GridBagConstraints();
         c.gridx = 0;
         c.gridy = 0;
+        c.weightx = 0;
         c.fill = GridBagConstraints.HORIZONTAL;
         c.insets = new Insets(4, 0, 4, 0);
+        JPanel outer = page;
         page.add(roomTitle, c);
         c.gridy++;
         c.insets = new Insets(0, 0, 8, 0);
@@ -360,22 +422,16 @@ public final class OnlinePanel extends Widgets.Background {
 
         c.insets = new Insets(2, 0, 2, 0);
         for (int i = 0; i < Player.MAX_PLAYERS; i++) {
-            SeatRow seat = new SeatRow(i, color -> onColor.accept(color));
-            seats.add(seat);
+            if (seats.size() <= i) {
+                seats.add(new SeatRow(i, color -> onColor.accept(color)));
+            }
             c.gridy++;
-            page.add(seat.panel, c);
+            page.add(seats.get(i).panel, c);
         }
 
         // The level keys of the New Game screen; only the host can press them.
-        ButtonGroup group = new ButtonGroup();
         JPanel levelKeys = row();
-        for (Game.Level each : Game.Level.values()) {
-            Keys.Chip chip = new Keys.Chip(Assets.Texts.level(each), Theme.levelKey(each), Theme.levelKeySide(each));
-            chip.setToolTipText(Assets.Texts.get("setup.levelHint." + each.name()));
-            group.add(chip);
-            levels.put(each, chip);
-            levelKeys.add(chip);
-        }
+        addLevelKeys(levelKeys);
         c.gridy++;
         c.insets = new Insets(8, 0, 4, 0);
         page.add(captioned(Assets.Texts.get("setup.level"), levelKeys), c);
@@ -384,14 +440,16 @@ public final class OnlinePanel extends Widgets.Background {
         c.insets = new Insets(8, 6, 6, 0);
         page.add(roomMessage, c);
 
-        JPanel buttons = new JPanel(new BorderLayout());
+        JPanel buttons = new JPanel(new BorderLayout(0, 0));
         buttons.setOpaque(false);
+        leave.setPreferredSize(null);
+        start.setPreferredSize(null);
         buttons.add(leave, BorderLayout.LINE_START);
         buttons.add(start, BorderLayout.LINE_END);
         c.gridy++;
         c.insets = new Insets(4, 0, 0, 0);
         page.add(buttons, c);
-        return page;
+        return outer;
     }
 
     /**
@@ -505,6 +563,8 @@ public final class OnlinePanel extends Widgets.Background {
         // A room of matched players has no code to tell and no host: it starts by itself when it is full.
         roomTitle.setText(Assets.Texts.get(matched ? "online.matchTitle" : "online.roomTitle"));
         codeRow.setVisible(!matched);
+        roomCode.setVisible(!matched);
+        copy.setVisible(!matched);
         roomIntro.setText(matched ? Assets.Texts.get("online.matchIntro", waitsFor)
                 : Assets.Texts.get("online.roomIntro"));
         for (int i = 0; i < seats.size(); i++) {
@@ -625,7 +685,7 @@ public final class OnlinePanel extends Widgets.Background {
     /**
      * @return an empty row, which keeps its parts together in its middle
      */
-    private static JPanel row() {
+    private JPanel row() {
         JPanel row = new JPanel(new FlowLayout(FlowLayout.CENTER, 10, 4));
         row.setOpaque(false);
         return row;
@@ -635,7 +695,7 @@ public final class OnlinePanel extends Widgets.Background {
      * A row with its caption where reading starts and its parts in the middle of the card, as on the New Game
      * screen (a space as wide as the caption at the other end keeps them in the middle).
      */
-    private static JPanel captioned(String caption, JPanel parts) {
+    private JPanel captioned(String caption, JPanel parts) {
         JPanel panel = new JPanel(new BorderLayout());
         panel.setOpaque(false);
         JLabel label = label(caption, Theme.Fonts.BOLD, Theme.text());
@@ -710,6 +770,35 @@ public final class OnlinePanel extends Widgets.Background {
             panel.add(hostTag);
             panel.add(youTag);
             panel.add(awayTag);
+            this.caption = caption;
+        }
+
+        /** "Player n" with the corner under it. */
+        private final JPanel caption;
+
+        /**
+         * Arranges the row: the panther, the name with the corner under it, and the tags and the color key at the end.
+         */
+        void arrangeRow() {
+            panel.removeAll();
+            for (Widgets.PillLabel tag : List.of(hostTag, youTag, awayTag)) {
+                tag.setFont(Theme.Fonts.comicFont(16f, tag.getText()).deriveFont(
+                        Map.of(java.awt.font.TextAttribute.TRACKING, 0.04f)));
+                tag.setBorder(BorderFactory.createEmptyBorder(7, 15, 7, 15));
+            }
+            picker.revalidate();
+            corner.setPreferredSize(null);
+            panel.setLayout(new FlowLayout(FlowLayout.LEADING, 8, 3));
+            caption.setPreferredSize(new Dimension(160, 44));
+            name.setPreferredSize(new Dimension(150, 30));
+            panel.add(avatar);
+            panel.add(caption);
+            panel.add(name);
+            panel.add(picker);
+            panel.add(hostTag);
+            panel.add(youTag);
+            panel.add(awayTag);
+            panel.revalidate();
         }
 
         /**
@@ -744,9 +833,9 @@ public final class OnlinePanel extends Widgets.Background {
             }
             corner.setText(taken && seat != null ? Assets.Texts.get("setup.corner", Assets.Texts.seat(seat)) : " ");
             name.setText(taken ? member.name() : Assets.Texts.get("online.emptySeat"));
-            // An empty seat has no picker and no tags, so its text has the whole row.
             name.setPreferredSize(new Dimension(taken ? 150 : 320, 30));
             name.setFont(taken ? Theme.Fonts.baseFont(19, true) : Theme.Fonts.BASE);
+
             name.setForeground(taken ? Theme.text() : Theme.textMuted());
             hostTag.setVisible(taken && member.host());
             youTag.setVisible(taken && member.you());

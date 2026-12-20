@@ -23,9 +23,9 @@ public final class RoomMessages {
 
     /**
      * The version of these messages. A game and a room server with different versions do not play together, because
-     * they could disagree about the rules.
+     * they could disagree about the rules. Version 4: the questions of a room also carry their Spanish texts.
      */
-    public static final int VERSION = 3;
+    public static final int VERSION = 4;
 
     /** The most players in one room, as in a match at one computer (FR-09). */
     public static final int MAX_PLAYERS = 4;

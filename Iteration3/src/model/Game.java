@@ -64,6 +64,8 @@ public final class Game {
     private final Clock clock;
     private final Instant startedAt;
     private final List<Listener> listeners = new CopyOnWriteArrayList<>();
+    /** Keeps the actions of the match so it can be saved and continued later (F11), or {@code null}. */
+    private Recorder recorder;
     /** Players in the order they finished; the last unfinished player is added when the game ends. */
     private final List<Player> ranking = new ArrayList<>();
     /** Players who skip their next turn because of a surprise (FR-52). */
@@ -80,6 +82,12 @@ public final class Game {
     private int currentIndex;
     private int round = 1;
     private Phase phase = Phase.AWAITING_ROLL;
+    /** How the match is played: the classic game, two teams, or elimination. */
+    private Mode mode = Mode.CLASSIC;
+    /** The players who are out of an elimination match, in the order they went out. */
+    private final List<Player> eliminated = new ArrayList<>();
+    /** The playing time at which the next player goes out of an elimination match. */
+    private Duration nextElimination = ELIMINATION_INTERVAL;
     private Dice.Roll lastRoll;
     /** {@code true} if {@link #lastRoll} was a surprise extra roll with the UltraBoost die. */
     private boolean lastRollWasBonus;
@@ -144,10 +152,40 @@ public final class Game {
     public Game(Level level, Board board, List<Player.Setup> setups, Dice dice,
                 Dice bonusDice, Question.Source questions, Supplier<Surprise> surprises,
                 RandomGenerator rng, Clock clock) {
-        List<String> errors = Player.setupMessages(setups);
+        this(level, board, setups, dice, bonusDice, questions, surprises, rng, clock, Mode.CLASSIC);
+    }
+
+    /**
+     * Creates a match that is played in the given way and starts its clock (FR-54). In a match of two teams both
+     * partners play in the color of their team, the color of the team's first player, so only the colors of the two
+     * teams are compared.
+     *
+     * @param level     level of the match (board size, dice)
+     * @param board     the board for this match, with its special squares already placed
+     * @param entered   player names and colors; player k sits in seat k of {@link Board.Seat#forPlayers(int)}
+     * @param dice      dice rules of the level (Strategy pattern)
+     * @param bonusDice step die + UltraBoost die used by the extra-roll surprise (FR-53)
+     * @param questions where question squares take their questions from (FR-42)
+     * @param surprises draws the event of a surprise square (FR-46)
+     * @param rng       random source used only to pick the first player (FR-13)
+     * @param clock     clock used to measure the game duration
+     * @param mode      how the match is played: the classic game, two teams, or elimination
+     * @throws IllegalArgumentException if a name or color is invalid (see {@link Player#setupMessages}), or two teams
+     *                                  are chosen for a match that does not have four players
+     */
+    public Game(Level level, Board board, List<Player.Setup> entered, Dice dice,
+                Dice bonusDice, Question.Source questions, Supplier<Surprise> surprises,
+                RandomGenerator rng, Clock clock, Mode mode) {
+        boolean teams = Objects.requireNonNull(mode) == Mode.TEAMS;
+        if (teams && entered.size() != TEAM_PLAYERS) {
+            throw new IllegalArgumentException("Two teams need " + TEAM_PLAYERS + " players");
+        }
+        List<Player.Setup> setups = teams ? inTeamColors(entered) : entered;
+        List<String> errors = Player.setupMessages(setups, teams);
         if (!errors.isEmpty()) {
             throw new IllegalArgumentException(String.join(" ", errors));
         }
+        this.mode = mode;
         this.level = level;
         this.board = board;
         this.dice = dice;
@@ -161,7 +199,7 @@ public final class Game {
         for (int i = 0; i < setups.size(); i++) {
             Player.Setup setup = setups.get(i);
             Board.Seat seat = seats.get(i);
-            ordered.add(new Player(setup.trimmedName(), setup.color(), seat, board.pathFor(seat)));
+            ordered.add(new Player(setup.trimmedName(), setup.color(), seat, board.pathFor(seat), setup.computer()));
         }
         ordered.sort(Comparator.comparing(Player::seat));
         this.players = Collections.unmodifiableList(ordered);
@@ -195,9 +233,23 @@ public final class Game {
     public static Game testGame(Level level, Board board, List<Player.Setup> setups, Dice dice, Dice bonusDice,
                                 Question.Source questions, Supplier<Surprise> surprises, RandomGenerator rng,
                                 Clock clock) {
+        return testGame(level, board, setups, dice, bonusDice, questions, surprises, rng, clock, Mode.CLASSIC);
+    }
+
+    /**
+     * Creates a test game of the admin's test mode that is played in the given way; see
+     * {@link #testGame(Level, Board, List, Dice, Dice, Question.Source, Supplier, RandomGenerator, Clock)}.
+     *
+     * @param mode how the match is played: the classic game, two teams, or elimination
+     * @return the test game, waiting for the first roll
+     * @throws IllegalArgumentException if a name or color is invalid, or two teams do not have four players
+     */
+    public static Game testGame(Level level, Board board, List<Player.Setup> setups, Dice dice, Dice bonusDice,
+                                Question.Source questions, Supplier<Surprise> surprises, RandomGenerator rng,
+                                Clock clock, Mode mode) {
         Deque<Dice.Roll> chosenRolls = new ArrayDeque<>();
         Game game = new Game(level, board, setups, new TestDice(dice, chosenRolls),
-                new TestDice(bonusDice, chosenRolls), questions, surprises, rng, clock);
+                new TestDice(bonusDice, chosenRolls), questions, surprises, rng, clock, mode);
         game.testControls = game.new TestControls(chosenRolls);
         return game;
     }
@@ -218,6 +270,192 @@ public final class Game {
             throw new IllegalStateException("Only a test game has test controls");
         }
         return testControls;
+    }
+
+    /**
+     * The ways a match can be played.
+     */
+    public enum Mode {
+        /** Every player for themselves; the match goes on until one player is left on the way. */
+        CLASSIC,
+        /**
+         * Two teams of two (2 vs 2): the first and third player against the second and fourth, who sit in opposite
+         * corners. Teammates do not eat each other, and the team whose two players brought all their panthers home
+         * first wins.
+         */
+        TEAMS,
+        /**
+         * Elimination: every {@link #ELIMINATION_INTERVAL} the player who walked the fewest squares goes out and
+         * their panthers leave the board. The last player left wins, or the first who brings all four panthers home.
+         */
+        ELIMINATION
+    }
+
+    /** In an elimination match a player goes out every four minutes of playing time. */
+    public static final Duration ELIMINATION_INTERVAL = Duration.ofMinutes(4);
+    /** A match of two teams has exactly this many players. */
+    public static final int TEAM_PLAYERS = 4;
+    /** The colors two teams start with: pink for the first and third player, blue for the second and fourth. */
+    private static final List<Player.Color> TEAM_COLORS = List.of(Player.Color.PRESETS.get(7),
+            Player.Color.PRESETS.get(2));
+
+    /**
+     * @param team 0 or 1
+     * @return the color the team starts with on the setup screen; the players may choose any other color for it
+     */
+    public static Player.Color defaultTeamColor(int team) {
+        return TEAM_COLORS.get(team);
+    }
+
+    /**
+     * Both partners of a team play in one color, the color of the team: the castles, the lanes and the panthers of a
+     * team are one color. The team's color is the color of its first player.
+     *
+     * @param setups the players of a match of two teams, in seat order
+     * @return the same players, each in the color of their team
+     */
+    public static List<Player.Setup> inTeamColors(List<Player.Setup> setups) {
+        List<Player.Setup> colored = new ArrayList<>();
+        for (int i = 0; i < setups.size(); i++) {
+            Player.Setup setup = setups.get(i);
+            colored.add(new Player.Setup(setup.name(), setups.get(i % 2).color(), setup.computer()));
+        }
+        return colored;
+    }
+
+    /**
+     * Chooses how the match is played. It is chosen once, before the first roll.
+     *
+     * @param chosen the mode
+     * @return this match
+     * @throws IllegalArgumentException if two teams are chosen for a match that does not have four players
+     * @throws IllegalStateException    if the match has already begun
+     */
+    public Game playing(Mode chosen) {
+        Objects.requireNonNull(chosen);
+        if (lastRoll != null || round > 1) {
+            throw new IllegalStateException("The mode is chosen before the first roll");
+        }
+        if (chosen == Mode.TEAMS && players.size() != TEAM_PLAYERS) {
+            throw new IllegalArgumentException("Two teams need " + TEAM_PLAYERS + " players");
+        }
+        mode = chosen;
+        return this;
+    }
+
+    /**
+     * @return how the match is played
+     */
+    public Mode mode() {
+        return mode;
+    }
+
+    /**
+     * @param player a player of the match
+     * @return the number of the player's team in a match of two teams: 0 for the first and third player, 1 for the
+     *         second and fourth; in any other match every player is a team of their own
+     */
+    public int team(Player player) {
+        int index = players.indexOf(player);
+        return mode == Mode.TEAMS ? index % 2 : index;
+    }
+
+    /**
+     * @param team 0 or 1
+     * @return the color of the team in a match of two teams: the color its two players play in
+     */
+    public Player.Color teamColor(int team) {
+        return players.get(team).color();
+    }
+
+    /**
+     * @return {@code true} if both players are on the same team (always for a player and themselves)
+     */
+    private boolean sameTeam(Player one, Player other) {
+        return team(one) == team(other);
+    }
+
+    /**
+     * @return the team that won a match of two teams: the team whose two players both brought all their panthers
+     *         home; empty while there is none, and in any other match
+     */
+    public Optional<Integer> winningTeam() {
+        if (mode != Mode.TEAMS) {
+            return Optional.empty();
+        }
+        for (int team = 0; team < 2; team++) {
+            int wanted = team;
+            if (players.stream().filter(p -> team(p) == wanted).allMatch(Player::hasFinishedAll)) {
+                return Optional.of(team);
+            }
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * @return the players who are out of an elimination match, in the order they went out
+     */
+    public List<Player> eliminated() {
+        return List.copyOf(eliminated);
+    }
+
+    /**
+     * @return the playing time left until the next player goes out of an elimination match (zero once it is due);
+     *         empty in any other match, after the match, and when only one player is left
+     */
+    public Optional<Duration> timeToNextElimination() {
+        if (mode != Mode.ELIMINATION || isOver() || unfinishedPlayers().size() <= 1) {
+            return Optional.empty();
+        }
+        Duration left = nextElimination.minus(elapsed());
+        return Optional.of(left.isNegative() ? Duration.ZERO : left);
+    }
+
+    /**
+     * The players still in an elimination match, from the one who is furthest from going out to the one who goes out
+     * next: by the squares they walked, then by the panthers they brought home, then by their place at the board.
+     *
+     * @return the players still playing, safest first; the last one is next out
+     */
+    public List<Player> eliminationOrder() {
+        List<Player> order = new ArrayList<>(unfinishedPlayers());
+        order.sort(Comparator.comparingInt((Player p) -> stats.squaresWalked(p)).reversed()
+                .thenComparing(Comparator.comparingLong((Player p) -> p.pieces().stream().filter(Piece::isFinished)
+                        .count()).reversed())
+                .thenComparingInt(players::indexOf));
+        return order;
+    }
+
+    /**
+     * Puts the next player out of an elimination match if the time has come: the player who walked the fewest
+     * squares (see {@link #eliminationOrder()}). Their panthers leave the board and their turns are skipped; if only
+     * one player is left, the match ends. Nothing happens in the middle of a move, a question or a surprise: the
+     * player then goes out as soon as the game waits for a roll again.
+     *
+     * @return the player who went out, or empty if nobody did
+     */
+    public Optional<Player> eliminateIfDue() {
+        if (mode != Mode.ELIMINATION || phase != Phase.AWAITING_ROLL || unfinishedPlayers().size() <= 1
+                || elapsed().compareTo(nextElimination) < 0) {
+            return Optional.empty();
+        }
+        record(SavedGame.Step.ELIMINATE, 0, 0);
+        List<Player> order = eliminationOrder();
+        Player out = order.get(order.size() - 1);
+        boolean wasCurrent = out == currentPlayer();
+        eliminated.add(out);
+        out.pieces().stream().filter(piece -> !piece.isFinished()).forEach(Piece::sendToCastle);
+        skipNextTurn.remove(out);
+        extraRollsNextTurn.remove(out);
+        // The next player goes out one interval after this one did.
+        nextElimination = elapsed().plus(ELIMINATION_INTERVAL);
+        listeners.forEach(l -> l.playerEliminated(out));
+        if (unfinishedPlayers().size() <= 1) {
+            finish();
+        } else if (wasCurrent) {
+            advanceTurn();
+        }
+        return Optional.of(out);
     }
 
     /**
@@ -249,6 +487,31 @@ public final class Game {
     }
 
     /**
+     * Keeps the actions of this match from now on, so it can be saved and continued later (F11).
+     *
+     * @param recorder told about every action just before it is performed
+     */
+    public void setRecorder(Recorder recorder) {
+        this.recorder = recorder;
+    }
+
+    /**
+     * @return what keeps the actions of this match, if anything does
+     */
+    public Optional<Recorder> recorder() {
+        return Optional.ofNullable(recorder);
+    }
+
+    /**
+     * Tells the recorder that an action is about to be performed.
+     */
+    private void record(SavedGame.Step step, int first, int second) {
+        if (recorder != null) {
+            recorder.before(step, first, second, elapsed());
+        }
+    }
+
+    /**
      * Stops notifying an observer, for example when the game screen is closed.
      *
      * @param listener the observer to remove
@@ -273,6 +536,7 @@ public final class Game {
      */
     public Dice.Roll roll() {
         requirePhase(Phase.AWAITING_ROLL);
+        record(SavedGame.Step.ROLL, 0, 0);
         Player player = currentPlayer();
         boolean bonus = bonusRollsOwed > 0;
         if (bonus) {
@@ -338,6 +602,7 @@ public final class Game {
                 .filter(m -> m.piece() == piece)
                 .findFirst()
                 .orElseThrow(() -> new IllegalArgumentException(piece + " cannot move with this roll"));
+        record(SavedGame.Step.MOVE, players.indexOf(piece.owner()), piece.number());
         legalMoves = List.of();
         Move.Result result = applyMove(move);
         // A release lands on the start square, which has no effect.
@@ -365,6 +630,7 @@ public final class Game {
         if (choice < 0 || choice >= question.answers().size()) {
             throw new IllegalArgumentException("No answer " + choice);
         }
+        record(SavedGame.Step.ANSWER, choice, 0);
         lastAnswer = new Answer(effectPiece.owner(), question, choice, choice == question.correctIndex());
         phase = Phase.SHOWING_ANSWER;
         Answer given = lastAnswer;
@@ -381,6 +647,7 @@ public final class Game {
      */
     public void continueAfterAnswer() {
         requirePhase(Phase.SHOWING_ANSWER);
+        record(SavedGame.Step.CONTINUE, 0, 0);
         Answer given = lastAnswer;
         question = null;
         lastAnswer = null;
@@ -401,6 +668,7 @@ public final class Game {
      */
     public void acknowledgeSurprise() {
         requirePhase(Phase.SHOWING_SURPRISE);
+        record(SavedGame.Step.SURPRISE, 0, 0);
         SurpriseEvent event = surprise;
         surprise = null;
         Piece piece = event.piece();
@@ -459,6 +727,7 @@ public final class Game {
         if (!surprise.victims().contains(victim)) {
             throw new IllegalArgumentException(victim + " cannot be moved back");
         }
+        record(SavedGame.Step.VICTIM, players.indexOf(victim.owner()), victim.number());
         surprise = null;
         int stepRoll = dice.roll().step();
         int steps = (stepRoll + 1) / 2;
@@ -492,6 +761,7 @@ public final class Game {
      */
     public void acknowledgeNotice() {
         requirePhase(Phase.SHOWING_NOTICE);
+        record(SavedGame.Step.NOTICE, 0, 0);
         notice = null;
         endAction();
     }
@@ -547,7 +817,9 @@ public final class Game {
         } else {
             piece.setProgress(move.to());
             if (move.changesPosition()) {
-                captured = List.copyOf(Move.capturedBy(piece, players));
+                // Teammates of a match of two teams do not eat each other.
+                captured = Move.capturedBy(piece, players).stream()
+                        .filter(victim -> !sameTeam(victim.owner(), owner)).toList();
                 captured.forEach(Piece::sendToCastle);
             }
         }
@@ -618,8 +890,11 @@ public final class Game {
      */
     private void showSurprise(Piece piece, Surprise drawn) {
         Player player = piece.owner();
+        // An opponent's panther is sent back: never a teammate's, and never one of a player who is out.
         List<Piece> victims = drawn == Surprise.OPPONENT_BACK
-                ? List.copyOf(Move.piecesThatCanGoBack(player, players)) : List.of();
+                ? Move.piecesThatCanGoBack(player, players).stream()
+                        .filter(victim -> !sameTeam(victim.owner(), player) && !eliminated.contains(victim.owner()))
+                        .toList() : List.of();
         surprise = new SurpriseEvent(player, piece, drawn, victims, player == currentPlayer());
         phase = Phase.SHOWING_SURPRISE;
         SurpriseEvent event = surprise;
@@ -647,7 +922,10 @@ public final class Game {
      */
     void endAction() {
         effectPiece = null;
-        if (unfinishedPlayers().size() <= 1) {
+        // The classic match goes on until one player is left; two teams play until one team is home; an elimination
+        // match also ends with the first player who brings all four panthers home.
+        if (unfinishedPlayers().size() <= 1 || winningTeam().isPresent()
+                || mode == Mode.ELIMINATION && !ranking.isEmpty()) {
             finish();
             return;
         }
@@ -678,7 +956,7 @@ public final class Game {
             if (currentIndex == firstPlayerIndex) {
                 round++;
             }
-        } while (currentPlayer().hasFinishedAll());
+        } while (isOut(currentPlayer()));
         if (skipNextTurn.remove(currentPlayer())) {
             extraRollsNextTurn.remove(currentPlayer());
             notice = createNotice(currentPlayer(), TurnNotice.Kind.LOST_TURN, Set.of());
@@ -703,7 +981,7 @@ public final class Game {
         int index = from;
         do {
             index = (index + 1) % players.size();
-        } while (players.get(index).hasFinishedAll() && index != from);
+        } while (isOut(players.get(index)) && index != from);
         return index;
     }
 
@@ -734,7 +1012,15 @@ public final class Game {
      */
     private void finish() {
         if (!quitEarly) {
+            // Every player who is home has a place, then the players still on the way.
+            players.stream().filter(p -> p.hasFinishedAll() && !ranking.contains(p)).forEach(ranking::add);
             unfinishedPlayers().stream().filter(p -> !ranking.contains(p)).forEach(ranking::add);
+            // The players who went out of an elimination match rank behind those who stayed, the last one out first.
+            for (int i = eliminated.size() - 1; i >= 0; i--) {
+                ranking.add(eliminated.get(i));
+            }
+            // The two players of the winning team rank first.
+            winningTeam().ifPresent(team -> ranking.sort(Comparator.comparingInt(p -> team(p) == team ? 0 : 1)));
         }
         endedAt = clock.instant();
         phase = Phase.GAME_OVER;
@@ -750,7 +1036,15 @@ public final class Game {
      * Players who still have panthers on the way.
      */
     private List<Player> unfinishedPlayers() {
-        return players.stream().filter(p -> !p.hasFinishedAll()).toList();
+        return players.stream().filter(p -> !isOut(p)).toList();
+    }
+
+    /**
+     * @return {@code true} if the player takes no more turns: all four panthers are home, or the player went out of an
+     *         elimination match
+     */
+    private boolean isOut(Player player) {
+        return player.hasFinishedAll() || eliminated.contains(player);
     }
 
     /**
@@ -773,6 +1067,18 @@ public final class Game {
      */
     public Optional<Player> winner() {
         return ranking.isEmpty() ? Optional.empty() : Optional.of(ranking.get(0));
+    }
+
+    /**
+     * @return the winners: in a 2 vs 2 match both players of the winning team, otherwise the winner alone; empty
+     *         while nobody has won
+     */
+    public List<Player> winners() {
+        if (mode == Mode.TEAMS && winningTeam().isPresent()) {
+            int team = winningTeam().get();
+            return ranking.stream().filter(p -> team(p) == team).toList();
+        }
+        return winner().map(List::of).orElse(List.of());
     }
 
     /**
@@ -1112,13 +1418,6 @@ public final class Game {
         }
 
         /**
-         * @return number of fixed arrow squares
-         */
-        public int arrowSquares() {
-            return arrowSquares;
-        }
-
-        /**
          * @return question squares per question difficulty (easy/medium/hard)
          */
         public int questionSquaresPerDifficulty() {
@@ -1137,13 +1436,6 @@ public final class Game {
          */
         public int surpriseSquares() {
             return surpriseSquares;
-        }
-
-        /**
-         * @return number of fixed start squares
-         */
-        public int startSquares() {
-            return startSquares;
         }
 
         /**
@@ -1179,6 +1471,23 @@ public final class Game {
         public String toString() {
             return displayName;
         }
+    }
+
+    /**
+     * Keeps the actions of a match, so it can be saved and played again from the same start to continue it later
+     * (F11).
+     */
+    public interface Recorder {
+
+        /**
+         * An action is about to be performed; nothing random has been drawn for it yet.
+         *
+         * @param step    the action
+         * @param first   its first value (a player, or the number of an answer), or 0
+         * @param second  its second value (the number of a panther), or 0
+         * @param elapsed the playing time of the match so far
+         */
+        void before(SavedGame.Step step, int first, int second, Duration elapsed);
     }
 
     /**
@@ -1262,6 +1571,14 @@ public final class Game {
          * @param steps    squares it goes back: half the roll, rounded up
          */
         default void victimRolled(Piece victim, int stepRoll, int steps) {
+        }
+
+        /**
+         * A player went out of an elimination match; their panthers have left the board.
+         *
+         * @param player the player who is out
+         */
+        default void playerEliminated(Player player) {
         }
 
         /**
@@ -1459,6 +1776,83 @@ public final class Game {
                 return Outcome.NO_PANTHER_ON_BOARD;
             }
             showSurprise(piece.get(), kind);
+            return Outcome.DONE;
+        }
+
+        /**
+         * Gives the turn to a player, who rolls next: each step of the tutorial starts with the turn of the player
+         * who learns, whatever the computer did before.
+         *
+         * @param player the player
+         * @return {@link Outcome#DONE}, or {@link Outcome#DOES_NOT_FIT} for a player who is not playing
+         */
+        public Outcome giveTurn(Player player) {
+            if (isOver() || !players.contains(player) || isOut(player)) {
+                return Outcome.DOES_NOT_FIT;
+            }
+            currentIndex = players.indexOf(player);
+            notice = null;
+            question = null;
+            lastAnswer = null;
+            surprise = null;
+            legalMoves = List.of();
+            consecutiveSixes = 0;
+            bonusSixes = 0;
+            regularRollOwed = false;
+            bonusRollsOwed = 0;
+            startRoll(true);
+            listeners.forEach(Listener::testChanged);
+            return Outcome.DONE;
+        }
+
+        /**
+         * Puts a panther of a player at home, as if it had walked all the way (the last step of the tutorial).
+         *
+         * @param piece the panther
+         * @return {@link Outcome#DONE}, or {@link Outcome#NOT_NOW} while the game does not wait for a roll
+         */
+        public Outcome placeHome(Piece piece) {
+            if (phase != Phase.AWAITING_ROLL) {
+                return Outcome.NOT_NOW;
+            }
+            if (!players.contains(piece.owner())) {
+                return Outcome.DOES_NOT_FIT;
+            }
+            piece.setProgress(piece.lastIndex());
+            listeners.forEach(Listener::testChanged);
+            return Outcome.DONE;
+        }
+
+        /**
+         * Changes a square of the shared track to another kind, so the admin can test what happens there: a question
+         * square of a difficulty, a surprise square, a star or a plain square. Start squares and arrows keep their
+         * kind. A panther standing on it stays; the new square works the next time a panther stops on it.
+         *
+         * @param square        a square of the shared track
+         * @param type          {@link Square.Type#QUESTION}, {@link Square.Type#SURPRISE}, {@link Square.Type#STAR} or
+         *                      {@link Square.Type#REGULAR}
+         * @param questionLevel the difficulty of a question square; ignored for the other kinds
+         * @return {@link Outcome#DONE}; {@link Outcome#NOT_NOW} if the game does not wait for a roll;
+         *         {@link Outcome#DOES_NOT_FIT} if the square is not on the shared track, is a start square or an arrow,
+         *         the kind is another one, a question square has no difficulty, or this level has no questions and
+         *         surprises
+         */
+        public Outcome changeSquare(Square square, Square.Type type, Level questionLevel) {
+            if (phase != Phase.AWAITING_ROLL) {
+                return Outcome.NOT_NOW;
+            }
+            boolean onTrack = board.sharedTrack().stream().anyMatch(s -> s == square);
+            boolean fixed = square.type() == Square.Type.START || square.type() == Square.Type.ARROW;
+            boolean kind = type == Square.Type.QUESTION || type == Square.Type.SURPRISE || type == Square.Type.STAR
+                    || type == Square.Type.REGULAR;
+            boolean special = type == Square.Type.QUESTION || type == Square.Type.SURPRISE;
+            if (!onTrack || fixed || !kind || type == Square.Type.QUESTION && questionLevel == null
+                    || special && level.questionSquares() == 0) {
+                return Outcome.DOES_NOT_FIT;
+            }
+            board.replaceSquare(square, Square.create(square.id(), type, square.position(), null,
+                    type == Square.Type.QUESTION ? questionLevel : null));
+            listeners.forEach(Listener::testChanged);
             return Outcome.DONE;
         }
 
@@ -1742,6 +2136,43 @@ public final class Game {
         Optional<Player> winner();
 
         /**
+         * @return how the match is played
+         */
+        Mode mode();
+
+        /**
+         * @param player a player of the match
+         * @return the number of the player's team (see {@link Game#team})
+         */
+        int team(Player player);
+
+        /**
+         * @param team 0 or 1
+         * @return the color of the team in a match of two teams
+         */
+        Player.Color teamColor(int team);
+
+        /**
+         * @return the team that won a match of two teams, or empty (see {@link Game#winningTeam})
+         */
+        Optional<Integer> winningTeam();
+
+        /**
+         * @return the players who are out of an elimination match, in the order they went out
+         */
+        List<Player> eliminated();
+
+        /**
+         * @return the playing time until the next player goes out, or empty (see {@link Game#timeToNextElimination})
+         */
+        Optional<Duration> timeToNextElimination();
+
+        /**
+         * @return the players still in an elimination match, safest first; the last one is next out
+         */
+        List<Player> eliminationOrder();
+
+        /**
          * Stops notifying an observer, for example when the game screen is closed.
          *
          * @param listener the observer to remove
@@ -1875,6 +2306,41 @@ public final class Game {
         @Override
         public Optional<Player> winner() {
             return Game.this.winner();
+        }
+
+        @Override
+        public Mode mode() {
+            return Game.this.mode();
+        }
+
+        @Override
+        public int team(Player player) {
+            return Game.this.team(player);
+        }
+
+        @Override
+        public Player.Color teamColor(int team) {
+            return Game.this.teamColor(team);
+        }
+
+        @Override
+        public Optional<Integer> winningTeam() {
+            return Game.this.winningTeam();
+        }
+
+        @Override
+        public List<Player> eliminated() {
+            return Game.this.eliminated();
+        }
+
+        @Override
+        public Optional<Duration> timeToNextElimination() {
+            return Game.this.timeToNextElimination();
+        }
+
+        @Override
+        public List<Player> eliminationOrder() {
+            return Game.this.eliminationOrder();
         }
 
         @Override

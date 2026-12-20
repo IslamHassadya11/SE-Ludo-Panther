@@ -31,7 +31,7 @@ public final class Assets {
     }
 
     /**
-     * Every text the screens show, in the chosen language (FR-06): English, Hebrew, Arabic or Russian. The texts are
+     * Every text the screens show, in the chosen language (FR-06): English, Hebrew, Arabic, Russian or Spanish. The texts are
      * kept in one file per language next to this class ({@code texts_en.properties}, {@code texts_he.properties},
      * ...). A text missing in a translation falls back to English, so a screen never shows an empty label.
      * <p>Hebrew and Arabic are written right to left: {@link #orientation()} tells the window to mirror its layout. The
@@ -60,6 +60,26 @@ public final class Assets {
         public static void setLanguage(Language newLanguage) {
             language = Objects.requireNonNull(newLanguage);
             current = newLanguage == Language.ENGLISH ? ENGLISH : load(newLanguage);
+        }
+
+        /**
+         * Makes a text in another language than the one of the screen, for example for a voice that does not speak it.
+         * Like all texts, only used on the Swing event thread.
+         *
+         * @param other the language
+         * @param text  makes the text
+         * @return the text in that language
+         */
+        static String inLanguage(Language other, java.util.function.Supplier<String> text) {
+            Language shown = language;
+            Properties shownTexts = current;
+            setLanguage(other);
+            try {
+                return text.get();
+            } finally {
+                language = shown;
+                current = shownTexts;
+            }
         }
 
         /**
@@ -173,9 +193,22 @@ public final class Assets {
         }
 
         /**
+         * @param color the color a team of a 2 vs 2 match plays in
+         * @param team  0 for the team of the first and third player, 1 for the other team
+         * @return the name of the team: after its color ("Team Pink"), or by its number for a color without a name
+         */
+        public static String team(Player.Color color, int team) {
+            String key = "teams.color." + color.name();
+            if (current.containsKey(key) || ENGLISH.containsKey(key)) {
+                return get(key);
+            }
+            return get("teams.number", team + 1);
+        }
+
+        /**
          * @param question a question of the bank
-         * @return the question with its texts in the current language: Hebrew, Arabic or Russian where it is
-         *         translated, otherwise English
+         * @return the question with its texts in the current language: Hebrew, Arabic, Russian or Spanish where it
+         *         is translated, otherwise English
          */
         public static Question question(Question question) {
             return question.in(language.code());
@@ -259,7 +292,8 @@ public final class Assets {
             ENGLISH("en", "English", false),
             HEBREW("he", "עברית", true),
             ARABIC("ar", "العربية", true),
-            RUSSIAN("ru", "Русский", false);
+            RUSSIAN("ru", "Русский", false),
+            SPANISH("es", "Español", false);
 
             private final String code;
             private final String nativeName;
@@ -305,7 +339,7 @@ public final class Assets {
          * @return opening prompt
          */
         public static String firstPlayer(Player first) {
-            return get("game.firstPlayer", first.name());
+            return get(first.isComputer() ? "game.firstComputer" : "game.firstPlayer", first.name());
         }
 
         /**
@@ -476,6 +510,9 @@ public final class Assets {
          * @return roll prompt
          */
         public static String turnStarted(Player player, boolean extraRoll, boolean bonus) {
+            if (player.isComputer()) {
+                return get("game.computerTurn", player.name());
+            }
             if (bonus) {
                 return get("game.bonusRoll", player.name());
             }
@@ -552,7 +589,7 @@ public final class Assets {
          * @return prompt for the "move an opponent back" surprise (FR-49)
          */
         public static String chooseVictim(Player player) {
-            return get("game.chooseVictim", player.name());
+            return get(player.isComputer() ? "game.computerVictim" : "game.chooseVictim", player.name());
         }
 
         /**
@@ -662,6 +699,41 @@ public final class Assets {
 
         private static volatile boolean effectsOn = true;
         private static volatile boolean musicOn = true;
+        /** How loud the sound effects are, 0 to 1. */
+        private static volatile double effectsVolume = 1;
+        /** How loud the music is, 0 to 1. */
+        private static volatile double musicVolume = 1;
+        /** Where the music comes from: the game's soundtrack, its themes, both, or nothing (F18). */
+        private static volatile Source source = Source.SOUNDTRACK;
+        /** The songs of the soundtrack. */
+        private static volatile List<SongList.Song> songs = List.of();
+        /** The track of the list that plays, or -1 for the theme of each screen. */
+        private static volatile int current = -1;
+        /** {@code true} while the music is paused with the music bar. */
+        private static volatile boolean paused;
+        /** The tracks play in a random order. */
+        private static volatile boolean shuffle;
+        /** A track plays again and again; when off, the next one follows. */
+        private static volatile boolean repeat;
+        /** How far the song that plays has come, and how long it is, in milliseconds. */
+        private static volatile long playedMillis;
+        private static volatile long lengthMillis;
+        /** The song that plays, or {@code null}. */
+        private static SongPlayer songPlayer;
+        /**
+         * Where a song stopped before its end (paused, music switched off, the game closed): the song and how far it had
+         * come. When that song plays again it goes on from there; {@code null} when there is no such place.
+         */
+        private static volatile SongList.Song stoppedSong;
+        private static volatile long stoppedMillis;
+        /** How many songs in a row could not be played. */
+        private static volatile int failures;
+        /** Told when what plays changes, so the music bar shows it. */
+        private static final List<Runnable> LISTENERS = new java.util.concurrent.CopyOnWriteArrayList<>();
+        /** {@code true} while something is read aloud: the music is then quieter. */
+        private static volatile boolean quiet;
+        /** How much quieter the music is while something is read aloud, in decibels. */
+        private static final float QUIET_DECIBELS = -18f;
         /** The music of the current screen, or {@code null} for silence. */
         private static volatile Music wanted;
         /** How intense the music of the current screen should be, 0 to {@link #MAX_INTENSITY}. */
@@ -779,6 +851,7 @@ public final class Assets {
             try {
                 clip.stop();
                 clip.setFramePosition(0);
+                setLoudness(clip, decibels(effectsVolume));
                 clip.start();
             } catch (RuntimeException ignored) {
                 // A sound that cannot play is simply not heard.
@@ -826,6 +899,13 @@ public final class Assets {
         }
 
         /**
+         * @param lower {@code true} to make the music quieter while something is read aloud
+         */
+        static void setQuiet(boolean lower) {
+            quiet = lower;
+        }
+
+        /**
          * @param on {@code true} to hear sound effects
          */
         public static void setEffectsOn(boolean on) {
@@ -837,6 +917,362 @@ public final class Assets {
          */
         public static boolean isEffectsOn() {
             return effectsOn;
+        }
+
+        /**
+         * @param volume how loud, 0 to 1
+         * @return the change of loudness in decibels; silent below 1%
+         */
+        static float decibels(double volume) {
+            return volume < 0.01 ? -80f : (float) Math.max(-80, 20 * Math.log10(volume));
+        }
+
+        /**
+         * Sets the loudness of a line or clip, within what it can do.
+         */
+        private static void setLoudness(javax.sound.sampled.Line line, float decibels) {
+            if (line.isControlSupported(javax.sound.sampled.FloatControl.Type.MASTER_GAIN)) {
+                javax.sound.sampled.FloatControl gain = (javax.sound.sampled.FloatControl) line.getControl(
+                        javax.sound.sampled.FloatControl.Type.MASTER_GAIN);
+                gain.setValue(Math.max(gain.getMinimum(), Math.min(gain.getMaximum(), decibels)));
+            }
+        }
+
+        /**
+         * Sets how loud the sound effects are; 0 switches them off.
+         *
+         * @param volume 0 to 1
+         */
+        public static void setEffectsVolume(double volume) {
+            effectsVolume = Math.max(0, Math.min(1, volume));
+            effectsOn = effectsVolume > 0;
+        }
+
+        /**
+         * @return how loud the sound effects are, 0 to 1
+         */
+        public static double effectsVolume() {
+            return effectsVolume;
+        }
+
+        /**
+         * Sets how loud the music is; 0 switches it off, more switches it on again.
+         *
+         * @param volume 0 to 1
+         */
+        public static void setMusicVolume(double volume) {
+            musicVolume = Math.max(0, Math.min(1, volume));
+            if ((musicVolume > 0) != musicOn) {
+                setMusicOn(musicVolume > 0);
+            }
+        }
+
+        /**
+         * @return how loud the music is, 0 to 1
+         */
+        public static double musicVolume() {
+            return musicVolume;
+        }
+
+        /**
+         * Where the music comes from (F18).
+         */
+        public enum Source {
+            /** The songs of the music folder. */
+            SOUNDTRACK,
+            /** The game's own themes, one for each screen. */
+            THEMES,
+            /** The songs, then the themes. */
+            BOTH,
+            /** No music. */
+            OFF
+        }
+
+        /**
+         * One track of the list: a song of the soundtrack, or one of the game's themes.
+         *
+         * @param title  its title
+         * @param artist who made it
+         * @param song   the song, or {@code null} for a theme
+         * @param theme  the theme, or {@code null} for a song
+         */
+        public record Track(String title, String artist, SongList.Song song, Music theme) {
+
+            /**
+             * @return the cover picture of the song, or {@code null} for a theme or a song without one
+             */
+            public java.nio.file.Path cover() {
+                return song == null ? null : song.cover();
+            }
+        }
+
+        /**
+         * @param list the songs of the soundtrack
+         */
+        public static void setSongs(List<SongList.Song> list) {
+            songs = List.copyOf(list);
+            current = -1;
+            LOADER.execute(Sound::updateMusic);
+        }
+
+        /**
+         * @param chosen where the music comes from; the list starts again from its first track
+         */
+        public static void setSource(Source chosen) {
+            source = chosen;
+            current = -1;
+            paused = false;
+            LOADER.execute(Sound::updateMusic);
+        }
+
+        /**
+         * @return where the music comes from
+         */
+        public static Source source() {
+            return source;
+        }
+
+        /**
+         * @return the tracks of the chosen source: the songs, the themes, or both
+         */
+        public static List<Track> tracks() {
+            List<Track> list = new ArrayList<>();
+            if (source == Source.SOUNDTRACK || source == Source.BOTH) {
+                for (SongList.Song song : songs) {
+                    list.add(new Track(song.title(), song.artist(), song, null));
+                }
+            }
+            if (source == Source.THEMES || source == Source.BOTH) {
+                for (Music theme : Music.values()) {
+                    list.add(new Track(Texts.get("song." + theme.name()), "Panther Ludo", null, theme));
+                }
+            }
+            return list;
+        }
+
+        /**
+         * Plays one track of the list. The paused track goes on from where it stopped; another one starts from its
+         * beginning.
+         *
+         * @param index its place in {@link #tracks()}
+         */
+        public static void playTrack(int index) {
+            if (index == current && paused) {
+                paused = false;
+                LOADER.execute(Sound::updateMusic);
+                return;
+            }
+            current = index;
+            paused = false;
+            restartSong();
+            LOADER.execute(Sound::updateMusic);
+        }
+
+        /**
+         * Where the music stopped: a place to keep when the game closes.
+         *
+         * @param file   the name of the song's file in the music folder
+         * @param millis how far the song had come, in milliseconds
+         */
+        public record Place(String file, long millis) {
+        }
+
+        /**
+         * @return the song of the list that plays or was stopped, and how far it has come; empty while no song of the
+         *         soundtrack is chosen
+         */
+        public static Optional<Place> place() {
+            List<Track> list = tracks();
+            if (current < 0 || current >= list.size() || list.get(current).song() == null) {
+                return Optional.empty();
+            }
+            SongList.Song song = list.get(current).song();
+            long at = song.equals(stoppedSong) ? stoppedMillis
+                    : songPlayer != null && song.equals(songPlayer.song) ? playedMillis : 0;
+            return Optional.of(new Place(song.file().getFileName().toString(), at));
+        }
+
+        /**
+         * Goes on with a song from where it stopped the last time the game was open. Nothing changes when the song is
+         * not in the list any more.
+         *
+         * @param place the song's file and how far it had come
+         */
+        public static void goOnFrom(Place place) {
+            List<Track> list = tracks();
+            for (int i = 0; i < list.size(); i++) {
+                SongList.Song song = list.get(i).song();
+                if (song != null && song.file().getFileName().toString().equals(place.file())) {
+                    current = i;
+                    stoppedSong = song;
+                    stoppedMillis = Math.max(0, place.millis());
+                    LOADER.execute(Sound::updateMusic);
+                    return;
+                }
+            }
+        }
+
+        /**
+         * @return what plays now, for the music bar: the track of the list, or the theme of the screen
+         */
+        public static Optional<Track> nowPlaying() {
+            List<Track> list = tracks();
+            if (source == Source.OFF || !musicOn) {
+                return Optional.empty();
+            }
+            if (current >= 0 && current < list.size()) {
+                return Optional.of(list.get(current));
+            }
+            Music theme = wanted;
+            return theme == null ? Optional.empty()
+                    : Optional.of(new Track(Texts.get("song." + theme.name()), "Panther Ludo", null, theme));
+        }
+
+        /**
+         * @return how far the song that plays has come, 0 to 1; 0 for a theme
+         */
+        public static double progress() {
+            long length = lengthMillis;
+            if (length <= 0) {
+                return 0;
+            }
+            if (songPlayer != null) {
+                return Math.min(1, playedMillis / (double) length);
+            }
+            // Paused: the bar stays where the song stopped.
+            return stoppedSong != null ? Math.min(1, stoppedMillis / (double) length) : 0;
+        }
+
+        /**
+         * @return {@code true} while the music is paused
+         */
+        public static boolean isPaused() {
+            return paused;
+        }
+
+        /**
+         * Pauses the music, or goes on with it.
+         */
+        public static void togglePause() {
+            paused = !paused;
+            LOADER.execute(Sound::updateMusic);
+        }
+
+        /**
+         * The next track of the list (a random one with Shuffle).
+         */
+        public static void next() {
+            step(1);
+        }
+
+        /**
+         * The track before in the list.
+         */
+        public static void previous() {
+            step(-1);
+        }
+
+        /**
+         * Moves through the list.
+         */
+        private static void step(int by) {
+            int count = tracks().size();
+            if (count == 0) {
+                return;
+            }
+            int from = Math.max(0, current);
+            current = shuffle && by > 0 ? randomOther(from, count, new Random()) : Math.floorMod(from + by, count);
+            paused = false;
+            restartSong();
+            LOADER.execute(Sound::updateMusic);
+        }
+
+        /**
+         * @return a random place of the list other than {@code from}
+         */
+        static int randomOther(int from, int count, Random random) {
+            if (count < 2) {
+                return 0;
+            }
+            int pick = random.nextInt(count - 1);
+            return pick >= from ? pick + 1 : pick;
+        }
+
+        /**
+         * @param on {@code true} to play the tracks in a random order
+         */
+        public static void setShuffle(boolean on) {
+            shuffle = on;
+        }
+
+        /**
+         * @return {@code true} while the tracks play in a random order
+         */
+        public static boolean isShuffle() {
+            return shuffle;
+        }
+
+        /**
+         * @param on {@code true} to play a track again and again
+         */
+        public static void setRepeat(boolean on) {
+            repeat = on;
+        }
+
+        /**
+         * @return {@code true} while a track plays again and again
+         */
+        public static boolean isRepeat() {
+            return repeat;
+        }
+
+        /**
+         * @param listener told when what plays changes
+         */
+        public static void whenPlayingChanges(Runnable listener) {
+            LISTENERS.add(listener);
+        }
+
+        /**
+         * A track of the list came to its end: the same again with Repeat, a random one with Shuffle, otherwise the
+         * next one.
+         */
+        private static void trackEnded() {
+            int count = tracks().size();
+            if (count == 0 || current < 0) {
+                return;
+            }
+            if (!repeat) {
+                current = shuffle ? randomOther(current, count, new Random()) : (current + 1) % count;
+            }
+            restartSong();
+            LOADER.execute(Sound::updateMusic);
+        }
+
+        /**
+         * Stops the song that plays, so the next update starts the chosen one from its beginning.
+         */
+        private static void restartSong() {
+            stoppedSong = null;
+            LOADER.execute(() -> {
+                stoppedSong = null;
+                if (songPlayer != null) {
+                    songPlayer.stopPlaying();
+                    songPlayer = null;
+                }
+            });
+        }
+
+        /**
+         * Stops the song that plays and keeps where it stopped, so it goes on from there when it plays again.
+         */
+        private static void stopKeepingPlace() {
+            if (songPlayer != null) {
+                stoppedSong = songPlayer.song;
+                stoppedMillis = playedMillis;
+                songPlayer.stopPlaying();
+                songPlayer = null;
+            }
         }
 
         /**
@@ -860,7 +1296,32 @@ public final class Assets {
          * Runs on the loader thread: plays the theme of the current screen when music is on, and stops it otherwise.
          */
         private static void updateMusic() {
-            Music target = musicOn && available ? wanted : null;
+            boolean on = musicOn && available && source != Source.OFF && !paused;
+            List<Track> list = tracks();
+            if (on && current < 0 && source != Source.THEMES && !list.isEmpty()) {
+                current = 0;
+            }
+            Track track = on && current >= 0 && current < list.size() ? list.get(current) : null;
+            if (track != null && track.song() != null) {
+                // A song of the soundtrack: the theme stops, the song plays (or goes on).
+                if (playing != null) {
+                    playing.stopPlaying();
+                    playing = null;
+                }
+                if (songPlayer == null || !songPlayer.isAlive() || !songPlayer.song.equals(track.song())) {
+                    if (songPlayer != null) {
+                        songPlayer.stopPlaying();
+                    }
+                    songPlayer = new SongPlayer(track.song());
+                    songPlayer.start();
+                }
+                LISTENERS.forEach(Runnable::run);
+                return;
+            }
+            // Paused, the music switched off, or no song any more: the song keeps where it stopped.
+            stopKeepingPlace();
+            LISTENERS.forEach(Runnable::run);
+            Music target = on ? (track != null ? track.theme() : wanted) : null;
             int intensity = target == Music.MENU ? 0 : wantedIntensity;
             if (playing != null && playing.music == target && playing.isAlive()) {
                 if (playing.intensity != intensity) {
@@ -904,6 +1365,99 @@ public final class Assets {
                      | java.io.IOException e) {
                 available = false;
                 return null;
+            }
+        }
+
+        /**
+         * Plays one MP3 song of the soundtrack on its own thread, a frame at a time, so it can pause and stop at once.
+         * The free JLayer library turns the MP3 frames into sound.
+         */
+        private static final class SongPlayer extends Thread {
+
+            private final SongList.Song song;
+            private volatile boolean running = true;
+
+            SongPlayer(SongList.Song song) {
+                super("song");
+                setDaemon(true);
+                this.song = song;
+            }
+
+            void stopPlaying() {
+                running = false;
+            }
+
+            @Override
+            public void run() {
+                SourceDataLine out = null;
+                playedMillis = 0;
+                lengthMillis = 0;
+                // The song goes on from where it stopped the last time, if it did not reach its end.
+                long goOnFrom = song.equals(stoppedSong) ? stoppedMillis : 0;
+                stoppedSong = null;
+                try (InputStream in = new BufferedInputStream(java.nio.file.Files.newInputStream(song.file()))) {
+                    long size = java.nio.file.Files.size(song.file());
+                    javazoom.jl.decoder.Bitstream bits = new javazoom.jl.decoder.Bitstream(in);
+                    javazoom.jl.decoder.Decoder decoder = new javazoom.jl.decoder.Decoder();
+                    javazoom.jl.decoder.Header header;
+                    while (running && (header = bits.readFrame()) != null) {
+                        if (lengthMillis == 0 && header.bitrate() > 0) {
+                            lengthMillis = size * 8000L / header.bitrate();
+                        }
+                        if (playedMillis < goOnFrom) {
+                            // Before the place where the song stopped: passed over without being played.
+                            playedMillis += Math.round(header.ms_per_frame());
+                            bits.closeFrame();
+                            continue;
+                        }
+                        while (paused && running) {
+                            Thread.sleep(40);
+                        }
+                        javazoom.jl.decoder.SampleBuffer samples =
+                                (javazoom.jl.decoder.SampleBuffer) decoder.decodeFrame(header, bits);
+                        int rate = decoder.getOutputFrequency();
+                        int channels = decoder.getOutputChannels();
+                        if (out == null) {
+                            AudioFormat format = new AudioFormat(rate, 16, channels, true, false);
+                            out = AudioSystem.getSourceDataLine(format);
+                            out.open(format);
+                            out.start();
+                        }
+                        setLoudness(out, (quiet ? QUIET_DECIBELS : 0f) + decibels(musicVolume));
+                        short[] buffer = samples.getBuffer();
+                        int length = samples.getBufferLength();
+                        byte[] bytes = new byte[length * 2];
+                        for (int k = 0; k < length; k++) {
+                            bytes[2 * k] = (byte) buffer[k];
+                            bytes[2 * k + 1] = (byte) (buffer[k] >> 8);
+                        }
+                        out.write(bytes, 0, bytes.length);
+                        playedMillis += length * 1000L / Math.max(1, rate * channels);
+                        bits.closeFrame();
+                    }
+                    if (running) {
+                        out.drain();
+                    }
+                    failures = 0;
+                } catch (LineUnavailableException | IllegalArgumentException | SecurityException e) {
+                    // This computer cannot play sound: the music stays silent.
+                    available = false;
+                    running = false;
+                } catch (Exception e) {
+                    // A song that cannot be read or played is skipped; when none can, the music stops.
+                    if (++failures >= Math.max(1, tracks().size())) {
+                        running = false;
+                    }
+                } finally {
+                    if (out != null) {
+                        out.stop();
+                        out.close();
+                    }
+                }
+                if (running) {
+                    running = false;
+                    trackEnded();
+                }
             }
         }
 
@@ -964,6 +1518,9 @@ public final class Assets {
                     out.open(format, 8820);
                     line = out;
                     out.start();
+                    javax.sound.sampled.FloatControl volume = out.isControlSupported(
+                            javax.sound.sampled.FloatControl.Type.MASTER_GAIN) ? (javax.sound.sampled.FloatControl)
+                            out.getControl(javax.sound.sampled.FloatControl.Type.MASTER_GAIN) : null;
                     while (running) {
                         for (int at = 0; at < data.length && running; at += 4410) {
                             byte[] change = next;
@@ -974,7 +1531,14 @@ public final class Assets {
                                 next = null;
                                 at = (int) (place * data.length / 4410) * 4410;
                             }
+                            if (volume != null) {
+                                volume.setValue(Math.max(volume.getMinimum(),
+                                        (quiet ? QUIET_DECIBELS : 0f) + decibels(musicVolume)));
+                            }
                             out.write(data, at, Math.min(4410, data.length - at));
+                        }
+                        if (running && current >= 0) {
+                            trackEnded();
                         }
                     }
                 } catch (LineUnavailableException | IllegalArgumentException | SecurityException e) {
@@ -1475,6 +2039,50 @@ public final class Assets {
          */
         public static synchronized java.awt.image.BufferedImage get(String path) {
             return CACHE.computeIfAbsent(path, Images::read);
+        }
+
+        /** The covers of the songs, read once each; a missing one is kept as {@code null}. */
+        private static final java.util.Map<java.nio.file.Path, java.util.Optional<java.awt.image.BufferedImage>>
+                COVERS = new java.util.HashMap<>();
+
+        /**
+         * Reads the cover of a song, from the music folder next to the game, the first time it is asked for.
+         *
+         * @param file the cover's picture, or {@code null}
+         * @return the picture, or {@code null} if there is none or it cannot be read
+         */
+        public static synchronized java.awt.image.BufferedImage cover(java.nio.file.Path file) {
+            if (file == null) {
+                return null;
+            }
+            return COVERS.computeIfAbsent(file, at -> {
+                try (java.io.InputStream in = java.nio.file.Files.newInputStream(at)) {
+                    return java.util.Optional.ofNullable(javax.imageio.ImageIO.read(in));
+                } catch (java.io.IOException | RuntimeException e) {
+                    return java.util.Optional.empty();
+                }
+            }).orElse(null);
+        }
+
+        /** The sizes (in pixels) in which the program's icon ships, from small to large. */
+        public static final java.util.List<Integer> APP_ICON_SIZES = java.util.List.of(16, 32, 48, 64, 128, 256);
+
+        /**
+         * The program's own icon, the pink and blue panther, in every size of {@link #APP_ICON_SIZES}. A window that
+         * is given all of them lets the system pick the right one for the title bar, the taskbar and the window
+         * switcher.
+         *
+         * @return the icon pictures from small to large; a size that cannot be read is left out
+         */
+        public static java.util.List<java.awt.Image> appIcons() {
+            java.util.List<java.awt.Image> icons = new java.util.ArrayList<>();
+            for (int size : APP_ICON_SIZES) {
+                java.awt.image.BufferedImage icon = get("images/app/icon_" + size + ".png");
+                if (icon != null) {
+                    icons.add(icon);
+                }
+            }
+            return java.util.List.copyOf(icons);
         }
     }
 }
