@@ -19,6 +19,12 @@
     </properties>
 
     <dependencies>
+        <!-- Plays the MP3 songs of the music folder (free, LGPL); the shade plugin packs it into the JAR. -->
+        <dependency>
+            <groupId>javazoom</groupId>
+            <artifactId>jlayer</artifactId>
+            <version>1.0.1</version>
+        </dependency>
         <!-- The question bank's database: Apache Derby, embedded in the game, so nothing has to be
              installed. The JAR of the game carries it (maven-shade-plugin below). -->
         <dependency>
@@ -30,6 +36,13 @@
             <groupId>org.junit.jupiter</groupId>
             <artifactId>junit-jupiter</artifactId>
             <version>${junit.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <!-- Runs the four unit test classes of iteration 3 together (test/model/UnitTestSuite.java). -->
+        <dependency>
+            <groupId>org.junit.platform</groupId>
+            <artifactId>junit-platform-suite</artifactId>
+            <version>1.10.2</version>
             <scope>test</scope>
         </dependency>
     </dependencies>
