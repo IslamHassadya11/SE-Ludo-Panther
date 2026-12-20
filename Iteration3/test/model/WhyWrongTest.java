@@ -74,7 +74,7 @@ class WhyWrongTest {
     @Test
     void everyDefaultQuestionExplainsEveryWrongAnswer() {
         List<Question> defaults = QuestionBank.DefaultQuestions.all();
-        assertEquals(81, defaults.size());
+        assertEquals(85, defaults.size());
         for (Question q : defaults) {
             assertTrue(q.explainsEveryWrongAnswer(), "question " + q.id());
             assertEquals("", q.whyWrong(q.correctIndex()));
