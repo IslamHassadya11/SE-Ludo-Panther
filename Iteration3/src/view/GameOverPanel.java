@@ -33,14 +33,15 @@ public final class GameOverPanel extends Widgets.Background {
         void menuChosen();
 
         /**
-         * Game History was pressed.
-         */
-        void historyChosen();
-
-        /**
          * AWARDS! was pressed.
          */
         void awardsChosen();
+
+        /**
+         * REVIEW THE QUESTIONS was pressed.
+         */
+        default void reviewChosen() {
+        }
     }
 
     /** Colors of the podium steps: gold, silver, bronze and purple. */
@@ -50,15 +51,29 @@ public final class GameOverPanel extends Widgets.Background {
     private final FactTile levelChip = new FactTile("tile_dice", Theme.neonPurple());
     private final FactTile timeChip = new FactTile(null, Theme.neonCyan());
     private final FactTile playersChip = new FactTile("icon_players", Theme.Brand.PINK);
+    /** The mode of a match of the additional game modes: 2 vs 2 or Elimination. */
+    private final FactTile modeChip = new FactTile("icon_ranking", Theme.Brand.PURPLE);
     private final FactTile gameChip = new FactTile("icon_game_number", Theme.neonCyan());
     private final FactTile savedChip = new FactTile(null, Theme.success());
     private int gameId = -1;
+    /** The number of the game as it is shown. */
+    private String gameLabel = "";
     private final PodiumArea stage = new PodiumArea();
     private final StatsTable stats = new StatsTable();
-    private final Widgets.Button newGame = new Widgets.Button(Assets.Texts.get("menu.newGame"), Theme.neonPurple(), true);
-    private final Widgets.Button menu = new Widgets.Button(Assets.Texts.get("admin.mainMenu"), Theme.neonCyan(), false);
-    private final Widgets.Button history = new Widgets.Button(Assets.Texts.get("menu.history"), Theme.neonCyan(), false);
-    private final JButton awards = AwardsPage.awardsButton();
+    /** Main Menu and New Game: in the comic shape of AWARDS!, each in its own colors with its picture. */
+    private final AwardsPage.ComicKey newGame = AwardsPage.barButton(Assets.Texts.get("menu.newGame"),
+            Theme.Brand.PURPLE, Theme.Brand.PINK, "feature_dice_king");
+    private final AwardsPage.ComicKey menu = AwardsPage.barButton(Assets.Texts.get("over.bar.menu"),
+            Theme.Brand.CYAN, Theme.Brand.PURPLE, "square_home");
+    private final AwardsPage.ComicKey awards = AwardsPage.awardsButton();
+    /** Opens the review of the questions of the match; shown only after a match in which a question was answered. */
+    private final AwardsPage.ComicKey review = AwardsPage.reviewButton();
+    /** The top bar: the facts of the game where reading starts, the buttons at the other end, all on one row. */
+    private final JPanel top = new JPanel(new BorderLayout());
+    private final JPanel infos = new JPanel(new FlowLayout(FlowLayout.LEADING, 8, 4));
+    private final JPanel buttons = new JPanel(new FlowLayout(FlowLayout.TRAILING, 8, 0));
+    /** The sizes the top bar tries, from full size down, until its facts and buttons fit on one row. */
+    private static final double[] BAR_SIZES = {1, 0.95, 0.9, 0.85, 0.8, 0.76, 0.72, 0.68, 0.64, 0.6, 0.57};
 
     /**
      * Builds the screen.
@@ -67,30 +82,21 @@ public final class GameOverPanel extends Widgets.Background {
         super(new BorderLayout(0, 6));
         setBorder(BorderFactory.createEmptyBorder(12, 16, 14, 16));
 
-        JPanel top = new JPanel(new BorderLayout());
         top.setOpaque(false);
         // The facts of the game as a row of neon chips: level, time, players, game number and "saved".
-        // In a narrow window the chips go on to a second row, and the top bar grows for it.
-        JPanel infos = new JPanel(new Widgets.WrapLayout(FlowLayout.LEADING, 8, 4));
+        // In a narrow window the chips and the buttons become smaller, so all of them stay on one row.
         infos.setOpaque(false);
-        for (FactTile chip : new FactTile[]{levelChip, timeChip, playersChip, gameChip, savedChip}) {
+        for (FactTile chip : new FactTile[]{levelChip, timeChip, playersChip, modeChip, gameChip, savedChip}) {
             infos.add(chip);
         }
         savedChip.setVisible(false);
+        modeChip.setVisible(false);
         top.add(infos, BorderLayout.CENTER);
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.TRAILING, 8, 0));
         buttons.setOpaque(false);
         buttons.add(awards);
-        history.setIconName("icon_history");
-        menu.setIconName("square_home");
-        // The same comic gradient style as New Game.
-        menu.setGradient(Theme.Brand.CYAN, Theme.Brand.PURPLE);
-        history.setGradient(Theme.Brand.BLUE, Theme.Brand.CYAN);
-        newGame.setGradient(Theme.Brand.PURPLE, Theme.Brand.PINK);
-        newGame.setIconName("feature_dice_king");
-        for (Widgets.Button button : new Widgets.Button[]{menu, history, newGame}) {
-            button.setFont(Theme.Fonts.BOLD);
-            button.setBorder(BorderFactory.createEmptyBorder(10, 22, 10, 22));
+        buttons.add(review);
+        review.setVisible(false);
+        for (AwardsPage.ComicKey button : new AwardsPage.ComicKey[]{menu, newGame}) {
             buttons.add(button);
         }
         // Room for the Settings gear that floats in this corner.
@@ -100,8 +106,93 @@ public final class GameOverPanel extends Widgets.Background {
         add(stage, BorderLayout.CENTER);
         add(stats, BorderLayout.SOUTH);
         Theme.Motion.subscribe(stage);
+        top.addComponentListener(new java.awt.event.ComponentAdapter() {
+            @Override
+            public void componentResized(java.awt.event.ComponentEvent e) {
+                fitTopBar();
+            }
+        });
     }
 
+    /**
+     * Keeps the top bar on one row: the facts and the buttons are shown at the biggest of the sizes at which all of
+     * them fit the width of the window.
+     */
+    void fitTopBar() {
+        int room = top.getWidth();
+        if (room <= 0) {
+            return;
+        }
+        // First with the names of the facts; if even the smallest size is too wide (a long language in a narrow
+        // window), the facts that have a picture are shown without their name.
+        // Then the line that says the game was saved shows its tick alone.
+        boolean fits = false;
+        for (int detail = FactTile.FULL; detail >= FactTile.TICK_ONLY; detail--) {
+            for (double size : BAR_SIZES) {
+                if (detail < FactTile.FULL && size > 0.8) {
+                    continue;
+                }
+                barSize = size;
+                for (Component fact : infos.getComponents()) {
+                    ((FactTile) fact).setScale(size, detail);
+                }
+                for (Component button : buttons.getComponents()) {
+                    if (button instanceof AwardsPage.ComicKey key) {
+                        key.setScale(size);
+                    }
+                }
+                fits = infos.getPreferredSize().width + buttons.getPreferredSize().width <= room;
+                if (fits) {
+                    break;
+                }
+            }
+            if (fits) {
+                break;
+            }
+        }
+        top.revalidate();
+        top.repaint();
+    }
+
+    /**
+     * @return the size the top bar is shown at: 1 at full size, less in a narrow window
+     */
+    double barSize() {
+        return barSize;
+    }
+
+    /** The size the top bar is shown at now. */
+    private double barSize = 1;
+
+
+    /** The achievements unlocked in the match that just ended, shown once the screen is on view. */
+    private java.util.List<NewAchievementsWindow.Line> newAchievements = java.util.List.of();
+
+    /**
+     * Gives the screen the achievements unlocked in the match that just ended: NEW ACHIEVEMENTS! opens over the screen
+     * once it is on view, if there are any.
+     *
+     * @param lines one line for each achievement, in the order of the players
+     */
+    public void setNewAchievements(java.util.List<NewAchievementsWindow.Line> lines) {
+        newAchievements = java.util.List.copyOf(lines);
+        // A moment after the screen opens, so VICTORY! is seen first.
+        javax.swing.Timer wait = new javax.swing.Timer(700, e -> showNewAchievements());
+        wait.setRepeats(false);
+        wait.start();
+    }
+
+    /**
+     * Opens NEW ACHIEVEMENTS! once, while the screen is on view.
+     */
+    private void showNewAchievements() {
+        if (newAchievements.isEmpty() || !isShowing()) {
+            return;
+        }
+        java.util.List<NewAchievementsWindow.Line> lines = newAchievements;
+        newAchievements = java.util.List.of();
+        NewAchievementsWindow.show(this, lines);
+    }
 
     /**
      * Says whether the finished game was saved to the game history.
@@ -110,12 +201,25 @@ public final class GameOverPanel extends Widgets.Background {
      * @param saved  {@code false} if the history file could not be written
      */
     public void showSaved(int gameId, boolean saved) {
+        showSaved(gameId, Integer.toString(gameId), saved);
+    }
+
+    /**
+     * Says whether the finished game was saved to the game history, with its number as the history shows it.
+     *
+     * @param gameId the game's number in its history file
+     * @param label  the number as it is shown, A and the number for a game of the additional game modes
+     * @param saved  {@code false} if the history file could not be written
+     */
+    public void showSaved(int gameId, String label, boolean saved) {
         this.gameId = gameId;
+        gameLabel = label;
         gameChip.setVisible(true);
-        savedChip.setFact(null, Assets.Texts.get(saved ? "over.savedShort" : "over.notSaved", gameId),
+        savedChip.setFact(null, Assets.Texts.get(saved ? "over.savedShort" : "over.notSaved", label),
                 saved ? Theme.success() : Theme.error(), saved ? FactTile.CHECK : FactTile.CROSS);
         savedChip.setVisible(true);
-        gameChip.setFact(Assets.Texts.get("over.chip.game"), "#" + gameId, null, 0);
+        gameChip.setFact(Assets.Texts.get("over.chip.game"), "#" + label, null, 0);
+        fitTopBar();
     }
 
     /**
@@ -124,6 +228,16 @@ public final class GameOverPanel extends Widgets.Background {
     public void showTestGame() {
         gameId = -1;
         savedChip.setFact(null, Assets.Texts.get("test.notSaved"), Theme.error(), FactTile.CROSS);
+        savedChip.setVisible(true);
+        gameChip.setVisible(false);
+    }
+
+    /**
+     * Says that the match was the tutorial, which is not saved to the game history.
+     */
+    public void showTutorial() {
+        gameId = -1;
+        savedChip.setFact(null, Assets.Texts.get("tutorial.notSaved"), Theme.error(), FactTile.CROSS);
         savedChip.setVisible(true);
         gameChip.setVisible(false);
     }
@@ -139,6 +253,22 @@ public final class GameOverPanel extends Widgets.Background {
     }
 
     /**
+     * @param game the finished match
+     * @return the line above the podium: who won the match (a team in a 2 vs 2 match), or that nobody finished
+     */
+    static String caption(Game.State game) {
+        String level = Assets.Texts.level(game.level()).toUpperCase(Locale.ROOT);
+        // A match of two teams is won by a team, not by one player.
+        if (game.winningTeam().isPresent() && !game.wasQuitEarly()) {
+            return Assets.Texts.get("over.teamWins", GamePanel.TeamsCard.name(game, game.winningTeam().get()), level);
+        }
+        return game.winner()
+                .map(winner -> Assets.Texts.get(game.wasQuitEarly() ? "over.winsQuit" : "over.winsLevel", winner.name(),
+                        level))
+                .orElse(Assets.Texts.get("over.nobodyFinished", level));
+    }
+
+    /**
      * Shows the result of a finished match: burst, podium, who ate who, statistics and game time. A match that was
      * quit before anybody finished shows "No winner" and every panther side by side, without places.
      *
@@ -149,14 +279,19 @@ public final class GameOverPanel extends Widgets.Background {
         levelChip.setFact(Assets.Texts.get("over.chip.level"), Assets.Texts.level(game.level()), null, 0);
         timeChip.setFact(Assets.Texts.get("over.chip.time"), Assets.Texts.formatDuration(game.elapsed()), null, FactTile.CLOCK);
         playersChip.setFact(Assets.Texts.get("over.chip.players"), String.valueOf(game.players().size()), null, 0);
+        // A 2 vs 2 or an Elimination match says its mode in a chip of its own, in the style of the others.
+        boolean ownMode = game.mode() != Game.Mode.CLASSIC;
+        modeChip.setVisible(ownMode);
+        if (ownMode) {
+            modeChip.setFact(Assets.Texts.get("over.chip.mode"), Assets.Texts.get(game.mode() == Game.Mode.TEAMS
+                    ? "history.mode.TEAMS" : "history.mode.ELIMINATION"), null, 0);
+        }
         gameChip.setVisible(gameId > 0);
-        gameChip.setFact(Assets.Texts.get("over.chip.game"), gameId < 0 ? "-" : "#" + gameId, null, 0);
-        String caption = game.winner()
-                .map(winner -> Assets.Texts.get(game.wasQuitEarly() ? "over.winsQuit" : "over.winsLevel", winner.name(),
-                        level))
-                .orElse(Assets.Texts.get("over.nobodyFinished", level));
-        stage.show(game, caption);
+        gameChip.setFact(Assets.Texts.get("over.chip.game"), gameId < 0 ? "-" : "#" + gameLabel, null, 0);
+        stage.show(game, caption(game));
         stats.show(game);
+        review.setVisible(!game.stats().answers().isEmpty());
+        fitTopBar();
         revalidate();
         repaint();
     }
@@ -169,15 +304,8 @@ public final class GameOverPanel extends Widgets.Background {
     public void setListener(Listener listener) {
         setOnNewGame(listener::newGameChosen);
         setOnMenu(listener::menuChosen);
-        setOnHistory(listener::historyChosen);
         awards.addActionListener(e -> listener.awardsChosen());
-    }
-
-    /**
-     * @param handler called when Game History is pressed
-     */
-    private void setOnHistory(Runnable handler) {
-        history.addActionListener(e -> handler.run());
+        review.addActionListener(e -> listener.reviewChosen());
     }
 
     /**
@@ -244,13 +372,22 @@ public final class GameOverPanel extends Widgets.Background {
     // ------------------------------------------------------------------ the stage
 
     /**
+     * @param game a finished match
+     * @return {@code true} for a 2 vs 2 match that a pair won: the pair shares 1st place and the other pair 2nd
+     */
+    static boolean playsInPairs(Game.State game) {
+        return game.mode() == Game.Mode.TEAMS && game.ranking().size() == 4;
+    }
+
+    /**
      * The upper part: confetti, the VICTORY! burst, the podium on the left and the food chain on the right.
      */
     private static final class PodiumArea extends JComponent {
-
         private static final int CONFETTI = 90;
         private final double[][] confetti = new double[CONFETTI][5];
         private List<Player> ranking = List.of();
+        /** {@code true} for a 2 vs 2 match with a winning pair: both winners on the gold step, both others on silver. */
+        private boolean pairs;
         private List<Player> players = List.of();
         private GameStats stats;
         private String caption = "";
@@ -277,6 +414,7 @@ public final class GameOverPanel extends Widgets.Background {
          */
         void show(Game.State game, String caption) {
             this.ranking = List.copyOf(game.ranking());
+            this.pairs = playsInPairs(game);
             this.players = List.copyOf(game.players());
             this.stats = game.stats();
             this.caption = caption;
@@ -311,6 +449,10 @@ public final class GameOverPanel extends Widgets.Background {
         /**
          * Draws the falling confetti.
          */
+        @Override
+        public void doLayout() {
+}
+
         private void paintConfetti(Graphics2D g2, int w, int h) {
             Color[] colors = {Theme.neonPurple(), Theme.neonCyan(), Theme.pantherGold(), Theme.error(),
                     Theme.success()};
@@ -397,6 +539,10 @@ public final class GameOverPanel extends Widgets.Background {
          * 3D podium boxes (4th, 2nd, 1st, 3rd from the left) with each player's panther, name bubble and the crown.
          */
         private void paintPodium(Graphics2D g2, double x, double y, double width, double height) {
+            if (pairs) {
+                paintPairPodium(g2, x, y, width, height);
+                return;
+            }
             int[] order = {4, 2, 1, 3};
             // Lower steps and figures leave room under the VICTORY! burst, so the winner's name stays visible.
             double[] heights = {0, 0.31, 0.24, 0.18, 0.13};
@@ -463,6 +609,72 @@ public final class GameOverPanel extends Widgets.Background {
                     bubbleY -= 28;
                 }
                 paintNameBubble(g2, player, cx, bubbleY);
+                left += stepW + depth + gap;
+            }
+        }
+
+        /**
+         * The podium of a 2 vs 2 match: two wide steps, 2nd and 1st, with the two panthers of each pair side by side,
+         * each with its name bubble, and the crown over the winning pair.
+         */
+        private void paintPairPodium(Graphics2D g2, double x, double y, double width, double height) {
+            int[] order = {2, 1};
+            double[] heights = {0, 0.31, 0.24};
+            double depth = Math.min(22, width * 0.02);
+            double gap = width * 0.04;
+            double stepW = Math.min(300, (width - gap * 3 - depth * 2) / 2);
+            double left = x + (width - 2 * (stepW + depth) - gap) / 2;
+            double floor = y + height - 4;
+            for (int place : order) {
+                Color color = STEP_COLORS[place - 1];
+                double h = height * heights[place];
+                double top = floor - h;
+                Path2D side = new Path2D.Double();
+                side.moveTo(left + stepW, top);
+                side.lineTo(left + stepW + depth, top - depth);
+                side.lineTo(left + stepW + depth, floor - depth);
+                side.lineTo(left + stepW, floor);
+                side.closePath();
+                Path2D cap = new Path2D.Double();
+                cap.moveTo(left, top);
+                cap.lineTo(left + depth, top - depth);
+                cap.lineTo(left + stepW + depth, top - depth);
+                cap.lineTo(left + stepW, top);
+                cap.closePath();
+                Rectangle2D front = new Rectangle2D.Double(left, top, stepW, h);
+                g2.setColor(Theme.mix(color, Color.BLACK, 0.62));
+                g2.fill(side);
+                g2.setColor(Theme.mix(color, Color.WHITE, 0.72));
+                g2.fill(cap);
+                g2.setPaint(new GradientPaint(0, (float) top, color, 0, (float) floor,
+                        Theme.mix(color, Color.BLACK, 0.82)));
+                g2.fill(front);
+                g2.setColor(Color.BLACK);
+                g2.setStroke(new BasicStroke(3f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                g2.draw(side);
+                g2.draw(cap);
+                g2.draw(front);
+                comicText(g2, String.valueOf(place), left + stepW / 2, top + h * 0.52, Math.min(h * 0.62, 70),
+                        Color.WHITE, stepW);
+                double middle = left + stepW / 2 + depth / 2;
+                double figure = Math.min(stepW * 0.34, height * (place == 1 ? 0.27 : 0.23));
+                double feet = top - depth / 2;
+                if (place == 1) {
+                    Theme.Glow.paintHalo(g2, middle, feet - figure * 0.5, figure * 1.6, Theme.pantherGold(), 0.5);
+                }
+                double highest = feet;
+                for (int k = 0; k < 2; k++) {
+                    Player player = ranking.get((place - 1) * 2 + k);
+                    double cx = middle + (k == 0 ? -1 : 1) * stepW * 0.23;
+                    Theme.Panther.paintPanther(g2, cx, feet, figure, Theme.colorOf(player.color()),
+                            Theme.Panther.Pose.SIT, k == 1, 0);
+                    double bubbleY = feet - figure - 14;
+                    paintNameBubble(g2, player, cx, bubbleY);
+                    highest = Math.min(highest, bubbleY);
+                }
+                if (place == 1) {
+                    paintCrown(g2, middle, highest - 18);
+                }
                 left += stepW + depth + gap;
             }
         }
@@ -546,14 +758,19 @@ public final class GameOverPanel extends Widgets.Background {
             double radius = Math.min(width * 0.3, areaHeight * 0.32);
             double avatar = Math.min(60, areaHeight * 0.2);
             Point2D[] at = new Point2D[n];
+            // The panthers at the sides stand clear of the PEACEFUL GAME! burst in the middle, so the burst never
+            // touches them.
+            double burstWidth = Math.min(width * 0.5, 290);
+            double side = Math.max(radius * 1.25, burstWidth / 2 + avatar / 2 + 22);
             for (int i = 0; i < n; i++) {
                 double a = -Math.PI / 2 + i * 2 * Math.PI / n;
-                at[i] = new Point2D.Double(cx + Math.cos(a) * radius * 1.25, cy + Math.sin(a) * radius);
+                at[i] = new Point2D.Double(cx + Math.cos(a) * side, cy + Math.sin(a) * radius);
             }
             int eats = paintEatArrows(g2, at, avatar);
             if (eats == 0) {
                 // Nobody was eaten: a green "PEACEFUL GAME!" burst in the free middle of the ring.
-                Theme.Comic.paintBurst(g2, cx, cy, Math.min(width * 0.5, 290), Math.min(areaHeight * 0.3, 100),
+                Theme.Comic.paintBurst(g2, cx, cy, burstWidth,
+                        Math.min(areaHeight * 0.3, 100),
                         Theme.success(), Assets.Texts.get("over.peaceful").toUpperCase(Locale.ROOT), 28f, -0.05);
             }
             for (int i = 0; i < n; i++) {
@@ -691,7 +908,8 @@ public final class GameOverPanel extends Widgets.Background {
             g2.setFont(Theme.Fonts.comicFont(20f, name));
             FontMetrics nf = g2.getFontMetrics();
             g2.setColor(Theme.text());
-            g2.setFont(Theme.Fonts.SMALL);
+            Font lineFont = Theme.Fonts.SMALL;
+            g2.setFont(lineFont);
             FontMetrics lf = g2.getFontMetrics();
             double textWidth = Math.max(nf.stringWidth(name), lf.stringWidth(line));
             double tx = rightSide ? at.getX() + avatar / 2 + 10 : at.getX() - avatar / 2 - 10 - textWidth;
@@ -706,7 +924,7 @@ public final class GameOverPanel extends Widgets.Background {
             g2.setFont(Theme.Fonts.comicFont(20f, name));
             double nameX = tx + (textWidth - nf.stringWidth(name)) * (rtl ? 1 : 0);
             g2.drawString(name, (float) nameX, (float) nameY);
-            g2.setFont(Theme.Fonts.SMALL);
+            g2.setFont(lineFont);
             g2.setColor(Theme.textMuted());
             double lineX = tx + (textWidth - lf.stringWidth(line)) * (rtl ? 1 : 0);
             g2.drawString(line, (float) lineX, (float) lineY);
@@ -831,6 +1049,8 @@ public final class GameOverPanel extends Widgets.Background {
         private List<Player> ranking = List.of();
         /** How many of the rows have a place. */
         private int places;
+        /** {@code true} for a 2 vs 2 match with a winning pair: the pair shares 1st place, the other pair 2nd. */
+        private boolean pairs;
         private GameStats stats;
 
         /**
@@ -841,18 +1061,27 @@ public final class GameOverPanel extends Widgets.Background {
         }
 
         /**
+         * Asks for the height of the heading and the rows.
+         */
+        private void sizeToRows() {
+            int rows = Math.max(1, ranking.size());
+            setPreferredSize(new Dimension(1000, 40 + rows * ROW + 14));
+            revalidate();
+            repaint();
+        }
+
+        /**
          * @param game the finished match whose statistics are shown
          */
         void show(Game.State game) {
             // Players with a place first, best first; in a match that was quit, the others follow without a place.
             List<Player> rows = new java.util.ArrayList<>(game.ranking());
             places = rows.size();
+            pairs = playsInPairs(game);
             game.players().stream().filter(p -> !rows.contains(p)).forEach(rows::add);
             ranking = List.copyOf(rows);
             stats = game.stats();
-            setPreferredSize(new Dimension(1000, 40 + ranking.size() * ROW + 14));
-            revalidate();
-            repaint();
+            sizeToRows();
         }
 
         @Override
@@ -941,14 +1170,15 @@ public final class GameOverPanel extends Widgets.Background {
          */
         private void paintPlace(Graphics2D g2, int r, double mx, double mid) {
             if (r < places) {
-                Color medal = STEP_COLORS[Math.min(r, 3)];
+                int shared = pairs ? r / 2 : r;
+                Color medal = STEP_COLORS[Math.min(shared, 3)];
                 g2.setPaint(new RadialGradientPaint(new Point2D.Double(mx - 5, mid - 6), 22f, new float[]{0f, 1f},
                         new Color[]{Theme.mix(medal, Color.WHITE, 0.6), medal.darker()}));
                 g2.fill(new java.awt.geom.Ellipse2D.Double(mx - 17, mid - 17, 34, 34));
                 g2.setColor(Theme.Comic.inkColor());
                 g2.setStroke(new BasicStroke(2.5f));
                 g2.draw(new java.awt.geom.Ellipse2D.Double(mx - 17, mid - 17, 34, 34));
-                String place = String.valueOf(r + 1);
+                String place = String.valueOf(shared + 1);
                 g2.setFont(Theme.Fonts.comicFont(20f, place));
                 FontMetrics pm = g2.getFontMetrics();
                 g2.drawString(place, (float) (mx - pm.stringWidth(place) / 2.0),
@@ -1006,6 +1236,41 @@ public final class GameOverPanel extends Widgets.Background {
         private String caption = "";
         private String value = " ";
         private int symbol;
+        /** 1 at full size, less when the top bar is made smaller to stay on one row. */
+        private double scale = 1;
+        /** How much a chip shows: everything, no name next to a picture, or also a tick without its words. */
+        static final int FULL = 2;
+        static final int NO_NAMES = 1;
+        static final int TICK_ONLY = 0;
+        private int detail = FULL;
+
+        /**
+         * @param share 1 for the full size, less for a smaller chip
+         * @param shown {@link #FULL}, {@link #NO_NAMES} or {@link #TICK_ONLY}, to save room in a narrow window
+         */
+        void setScale(double share, int shown) {
+            if (share != scale || shown != detail) {
+                scale = share;
+                detail = shown;
+                setToolTipText(shown == FULL ? null : (caption + " " + value).strip());
+                revalidate();
+                repaint();
+            }
+        }
+
+        /**
+         * @return the name of the fact as it is shown: empty when it is left out to save room
+         */
+        private String shownCaption() {
+            return detail == FULL || icon == null && symbol == 0 ? caption : "";
+        }
+
+        /**
+         * @return the value as it is shown: empty when a tick or a cross stands for its words to save room
+         */
+        private String shownValue() {
+            return detail == TICK_ONLY && symbol >= CHECK && caption.isEmpty() ? "" : value;
+        }
 
         /**
          * @param icon   icon name
@@ -1065,8 +1330,9 @@ public final class GameOverPanel extends Widgets.Background {
          */
         private Font chipFont(float size) {
             String all = caption + value;
-            Font comic = Theme.Fonts.comicFont(size * 1.25f);
-            return comic.canDisplayUpTo(all) == -1 ? comic : Theme.Fonts.baseFont(size, true);
+            Font comic = Theme.Fonts.comicFont((float) (size * 1.25f * scale));
+            return comic.canDisplayUpTo(all) == -1 ? comic
+                    : Theme.Fonts.baseFont(size, true).deriveFont((float) (size * scale));
         }
 
         /**
@@ -1080,9 +1346,12 @@ public final class GameOverPanel extends Widgets.Background {
         public Dimension getPreferredSize() {
             FontMetrics cm = getFontMetrics(captionFont());
             FontMetrics vm = getFontMetrics(valueFont());
-            int lead = icon != null || symbol != 0 ? 36 : 14;
-            int text = caption.isEmpty() ? vm.stringWidth(value) : cm.stringWidth(caption) + 8 + vm.stringWidth(value);
-            return new Dimension(lead + text + 16, 40);
+            int lead = (int) Math.round((icon != null || symbol != 0 ? 36 : 14) * scale);
+            String name = shownCaption();
+            String words = shownValue();
+            int text = name.isEmpty() ? vm.stringWidth(words) : cm.stringWidth(name) + 8 + vm.stringWidth(words);
+            return new Dimension(lead + text + (int) Math.round((words.isEmpty() ? 4 : 16) * scale),
+                    (int) Math.round(40 * scale));
         }
 
         @Override
@@ -1109,26 +1378,32 @@ public final class GameOverPanel extends Widgets.Background {
             g2.setStroke(new BasicStroke(1.6f));
             g2.draw(pill);
             double cy = getHeight() / 2.0;
-            double x = 14;
+            double x = 14 * scale;
             // In Hebrew and Arabic the icon is on the right and the text runs to the left of it.
-            double iconX = Widgets.startX(this, 24, 0);
+            double iconX = Widgets.startX(this, 24 * scale, 0);
             if (icon != null) {
-                Theme.drawIcon(g2, icon, iconX, cy, 24);
-                x = 40;
+                Theme.drawIcon(g2, icon, iconX, cy, 24 * scale);
+                x = 40 * scale;
             } else if (symbol != 0) {
-                paintSymbol(g2, iconX, cy);
-                x = 40;
+                java.awt.geom.AffineTransform before = g2.getTransform();
+                g2.translate(iconX, cy);
+                g2.scale(scale, scale);
+                paintSymbol(g2, 0, 0);
+                g2.setTransform(before);
+                x = 40 * scale;
             }
             FontMetrics cm = g2.getFontMetrics(captionFont());
             FontMetrics vm = g2.getFontMetrics(valueFont());
-            if (!caption.isEmpty()) {
+            String name = shownCaption();
+            if (!name.isEmpty()) {
                 g2.setFont(captionFont());
-                shadowed(g2, caption, Widgets.startX(this, x, cm.stringWidth(caption)),
+                shadowed(g2, name, Widgets.startX(this, x, cm.stringWidth(name)),
                         cy + (cm.getAscent() - cm.getDescent()) / 2.0, new Color(255, 255, 255, 225));
-                x += cm.stringWidth(caption) + 8;
+                x += cm.stringWidth(name) + 8;
             }
             g2.setFont(valueFont());
-            shadowed(g2, value, Widgets.startX(this, x, vm.stringWidth(value)),
+            String words = shownValue();
+            shadowed(g2, words, Widgets.startX(this, x, vm.stringWidth(words)),
                     cy + (vm.getAscent() - vm.getDescent()) / 2.0, Color.WHITE);
             g2.dispose();
         }

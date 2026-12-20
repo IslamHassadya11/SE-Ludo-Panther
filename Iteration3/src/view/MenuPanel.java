@@ -36,6 +36,13 @@ public final class MenuPanel extends Widgets.Background {
     public interface Listener {
 
         /**
+         * Activity Log was pressed (admin only): every admin action on this computer, newest first.
+         */
+        default void activityLogChosen() {
+        }
+
+
+        /**
          * Back (guest) or Log Out (admin) was pressed.
          */
         void logOutChosen();
@@ -54,6 +61,21 @@ public final class MenuPanel extends Widgets.Background {
          * Game History was pressed.
          */
         void historyChosen();
+
+        /**
+         * Continue Game was pressed: the game saved with Save and quit goes on.
+         */
+        void continueChosen();
+
+        /**
+         * How to Play was pressed: the tutorial opens.
+         */
+        void howToPlayChosen();
+
+        /**
+         * Achievements was pressed: the achievements and the leaderboard open.
+         */
+        void achievementsChosen();
 
         /**
          * Question Management was pressed (admin only).
@@ -83,8 +105,20 @@ public final class MenuPanel extends Widgets.Background {
     private final Widgets.Button profile = new Widgets.Button(Assets.Texts.get("menu.profile"), Theme.neonCyan(), false);
     private final Widgets.Button testGame = new Widgets.Button(Assets.Texts.get("menu.testGame"), Theme.error(), false);
     private final Widgets.Button exit = new Widgets.Button(Assets.Texts.get("common.exit"), Theme.error(), false);
+    /** Goes on with the game that was saved with Save and quit; not shown while there is none. */
+    private final Widgets.Button continueGame = new Widgets.Button(Assets.Texts.get("menu.continue"), Theme.neonCyan(),
+            false);
+    /** Opens the tutorial: how to play, step by step. */
+    private final Widgets.Button howToPlay = new Widgets.Button(Assets.Texts.get("menu.howToPlay"), Theme.neonCyan(),
+            false);
+    /** Opens the achievements and the leaderboard. */
+    private final Widgets.Button achievements = new Widgets.Button(Assets.Texts.get("menu.achievements"),
+            Theme.neonCyan(), false);
     private final Widgets.PillLabel userPill = new Widgets.PillLabel(Assets.Texts.get("menu.guest"), Theme.neonCyan());
     private final Widgets.Button leave = new Widgets.Button(Assets.Texts.get("common.back"), Theme.neonCyan(), false);
+    /** The admin's Activity Log, under Question Management; not shown to guests. */
+    private final Widgets.Button activityLog = new Widgets.Button(Assets.Texts.get("admin.activityLog"), Theme.neonCyan(),
+            false);
     private final JLabel manageCaption = caption(Assets.Texts.get("menu.manage"));
     private final NewsSlideshow news = new NewsSlideshow();
     /** The logo, title and subtitle above the menu; they become smaller in a low window. */
@@ -108,7 +142,12 @@ public final class MenuPanel extends Widgets.Background {
     private final JPanel bottom = new JPanel(new BorderLayout());
     /** The size the menu is drawn at now: 1 in a high window, smaller in a low one. */
     private double scale = 1;
-
+    /** The middle of the screen: the menu, and beside it the Panther News. */
+    private final JPanel center = new JPanel(new GridBagLayout());
+    private JPanel newsSide;
+    /** The music bar right under the menu. */
+    private final MusicBar music = new MusicBar();
+    private final Component musicGap = Box.createVerticalStrut(12);
     /** Size of the logo in a window high enough for everything. */
     private static final int LOGO_SIZE = 128;
     /** Size of the title in a window high enough for everything. */
@@ -118,6 +157,15 @@ public final class MenuPanel extends Widgets.Background {
     private static final int BUTTON = 48;
     /** The smallest size the menu is drawn at; below it the screen would be hard to read. */
     private static final double MIN_SCALE = 0.55;
+    /** At this size or smaller the logo would be hidden: the short-window layout is used instead. */
+    private static final double LOGO_HIDDEN_SCALE = 0.62;
+    /**
+     * {@code true} in a window too short for the menu: the logo stands beside the title, and the keys of MORE and
+     * MANAGE stand two in a row, so the logo, every key and the music bar still fit.
+     */
+    private boolean compact;
+    /** The keys that stand two in a row in a short window, with a slightly smaller font. */
+    private final java.util.Set<JButton> halfKeys = new java.util.HashSet<>();
 
     /**
      * Builds the screen: who is signed in and Back or Log Out at the top, the menu and Panther News in the center.
@@ -136,7 +184,6 @@ public final class MenuPanel extends Widgets.Background {
         topBar.add(user, BorderLayout.LINE_START);
         add(topBar, BorderLayout.NORTH);
 
-        JPanel center = new JPanel(new GridBagLayout());
         center.setOpaque(false);
         add(center, BorderLayout.CENTER);
 
@@ -147,13 +194,11 @@ public final class MenuPanel extends Widgets.Background {
         title.setAlignmentX(Component.CENTER_ALIGNMENT);
         subtitle.setAlignmentX(Component.CENTER_ALIGNMENT);
 
-        column.add(logo);
-        column.add(title);
-        column.add(subtitle);
-        column.add(Box.createVerticalStrut(12));
         JPanel menu = buildMenuCard();
         menu.setAlignmentX(Component.CENTER_ALIGNMENT);
-        column.add(menu);
+        // The music bar right under the menu (Round 11, option A).
+        music.setAlignmentX(Component.CENTER_ALIGNMENT);
+        layoutColumn();
 
         GridBagConstraints c = new GridBagConstraints();
         c.gridx = 0;
@@ -165,7 +210,22 @@ public final class MenuPanel extends Widgets.Background {
         c.weightx = 1;
         c.fill = GridBagConstraints.BOTH;
         c.insets = new Insets(10, 12, 10, 26);
-        center.add(buildNewsSide(), c);
+        newsSide = buildNewsSide();
+        center.add(newsSide, c);
+        // The news is measured again whenever the music bar under the menu moves or changes its size.
+        music.addComponentListener(new java.awt.event.ComponentAdapter() {
+            @Override
+            public void componentMoved(java.awt.event.ComponentEvent e) {
+                newsSide.doLayout();
+                newsSide.repaint();
+            }
+
+            @Override
+            public void componentResized(java.awt.event.ComponentEvent e) {
+                newsSide.doLayout();
+                newsSide.repaint();
+            }
+        });
 
         JLabel footer = mutedLabel(Assets.Texts.get("app.team"));
         footer.setFont(Theme.Fonts.SMALL);
@@ -213,51 +273,122 @@ public final class MenuPanel extends Widgets.Background {
      * step until the logo, the title and the whole menu card fit in the height of the window.
      */
     private void fitToWindow() {
-        int available = getHeight() - topBar.getPreferredSize().height - bottom.getPreferredSize().height - 12;
+        int available = getHeight() - topBar.getPreferredSize().height
+                - (bottom.isVisible() ? bottom.getPreferredSize().height : 0) - 12;
         if (available <= 0) {
             return;
         }
+        boolean wasCompact = compact;
+        useCompact(false);
+        double fitting = shrinkToFit(available);
+        if (fitting <= LOGO_HIDDEN_SCALE || column.getPreferredSize().height > available) {
+            // Only when the menu starts being cut: the short-window layout, which keeps the logo.
+            useCompact(true);
+            fitting = shrinkToFit(available);
+        }
+        if (fitting != scale || compact != wasCompact) {
+            scale = fitting;
+            revalidate();
+            repaint();
+            if (newsSide != null) {
+                // The news reaches down to the music bar: it is measured again once the menu has its new layout.
+                SwingUtilities.invokeLater(() -> {
+                    newsSide.doLayout();
+                    newsSide.repaint();
+                });
+            }
+        }
+    }
+
+    /**
+     * @param available the height the column may take
+     * @return the largest scale, step by step from full size, at which the column fits (or the smallest scale)
+     */
+    private double shrinkToFit(int available) {
         double fitting = 1;
         applyScale(fitting);
         while (fitting > MIN_SCALE && column.getPreferredSize().height > available) {
             fitting = Math.max(MIN_SCALE, fitting - 0.05);
             applyScale(fitting);
         }
-        if (fitting != scale) {
-            scale = fitting;
-            revalidate();
-            repaint();
+        return fitting;
+    }
+
+    /**
+     * Switches between the normal layout and the short-window layout of the logo, the title and the menu keys.
+     */
+    private void useCompact(boolean on) {
+        if (compact == on) {
+            return;
         }
+        compact = on;
+        layoutColumn();
+        layoutMenuCard();
+    }
+
+    /**
+     * Puts the logo, the title, the subtitle, the menu card and the music bar in the column: the logo above the title,
+     * or beside it in a short window.
+     */
+    private void layoutColumn() {
+        column.removeAll();
+        if (compact) {
+            JPanel head = new JPanel(new FlowLayout(FlowLayout.CENTER, 10, 0));
+            head.setOpaque(false);
+            head.add(logo);
+            head.add(title);
+            head.setAlignmentX(Component.CENTER_ALIGNMENT);
+            head.setMaximumSize(new Dimension(Integer.MAX_VALUE, LOGO_SIZE + 20));
+            column.add(head);
+        } else {
+            column.add(logo);
+            column.add(title);
+        }
+        column.add(subtitle);
+        column.add(Box.createVerticalStrut(12));
+        column.add(menuCard);
+        column.add(musicGap);
+        column.add(music);
     }
 
     /**
      * Sizes the logo, the title and the menu buttons for a scale (1 = full size).
      */
     private void applyScale(double s) {
-        logo.setLogoSize((int) Math.round(LOGO_SIZE * s));
-        title.setTitleSize((float) (TITLE_SIZE * Math.max(0.7, s)));
+        logo.setLogoSize((int) Math.round((LOGO_SIZE) * s));
+        title.setTitleSize((float) ((TITLE_SIZE) * Math.max(0.7, s)));
         // The subtitle is the first thing to go when room is short, then the logo (the title still names the game).
         subtitle.setVisible(s > 0.85);
-        logo.setVisible(s > 0.62);
-        if (menuCard != null) {
-            menuCard.setBorder(BorderFactory.createEmptyBorder((int) Math.round(26 * s), 44, (int) Math.round(28 * s),
-                    44));
-            GridBagLayout layout = (GridBagLayout) menuCard.getLayout();
-            for (java.util.Map.Entry<Component, Insets> row : fullSpacing.entrySet()) {
-                GridBagConstraints c = layout.getConstraints(row.getKey());
-                Insets full = row.getValue();
-                c.insets = new Insets((int) Math.round(full.top * s), full.left, (int) Math.round(full.bottom * s),
-                        full.right);
-                layout.setConstraints(row.getKey(), c);
+        for (Component part : subtitle.getComponents()) {
+            if (part instanceof JLabel more) {
+                more.setFont(Theme.Fonts.baseFont(14, true));
             }
         }
-        setButtonHeight(newGame, (int) Math.round(MAIN_BUTTON * s));
-        for (JButton button : new JButton[]{online, history, questions, testGame, profile, exit}) {
-            setButtonHeight(button, (int) Math.round(BUTTON * s));
+        logo.setVisible(compact || s > LOGO_HIDDEN_SCALE);
+        if (menuCard != null) {
+            menuCard.setBorder(BorderFactory.createEmptyBorder((int) Math.round(26 * s), 44,
+                        (int) Math.round(28 * s), 44));
+            GridBagLayout layout = (GridBagLayout) menuCard.getLayout();
+            for (Component part : menuCard.getComponents()) {
+                Insets full = fullSpacing.get(part);
+                if (full == null) {
+                    continue;
+                }
+                GridBagConstraints c = layout.getConstraints(part);
+                c.insets = new Insets((int) Math.round(full.top * s), full.left, (int) Math.round(full.bottom * s),
+                            full.right);
+                layout.setConstraints(part, c);
+            }
+        }
+        setButtonHeight(newGame, (int) Math.round((MAIN_BUTTON) * s));
+        for (JButton button : new JButton[]{continueGame, online, howToPlay, achievements, history, questions,
+                activityLog, testGame, profile, exit}) {
+            setButtonHeight(button, (int) Math.round((BUTTON) * s));
         }
         float font = (float) (Theme.Fonts.BUTTON.getSize2D() * Math.max(0.75, s));
-        for (JButton button : new JButton[]{newGame, online, history, questions, testGame, profile, exit}) {
-            button.setFont(Theme.Fonts.BUTTON.deriveFont(font));
+        for (JButton button : new JButton[]{newGame, continueGame, online, howToPlay, achievements, history,
+                questions, activityLog, testGame, profile, exit}) {
+            button.setFont(Theme.Fonts.BUTTON.deriveFont(halfKeys.contains(button) ? font * 0.86f : font));
         }
         // The layouts keep the sizes they measured last; they must measure the new sizes now.
         if (menuCard != null) {
@@ -276,9 +407,18 @@ public final class MenuPanel extends Widgets.Background {
         JPanel right = new JPanel(null) {
             @Override
             public void doLayout() {
+                if (news.getParent() != this) {
+                    return;
+                }
                 int w = (int) Math.min(getWidth() * 0.78, getHeight() * 1.15);
                 int h = (int) Math.min(getHeight() * 0.8, w * 0.9);
-                news.setBounds((getWidth() - w) / 2, (getHeight() - h) / 2, w, h);
+                int top = (getHeight() - h) / 2;
+                if (music.isShowing()) {
+                    // The news reaches down to the bottom of the music bar, so both sides end on one line.
+                    Rectangle bar = SwingUtilities.convertRectangle(music.getParent(), music.getBounds(), this);
+                    h = Math.max(h, Math.min(getHeight() - top, bar.y + bar.height - top));
+                }
+                news.setBounds((getWidth() - w) / 2, top, w, h);
             }
         };
         right.setOpaque(false);
@@ -301,34 +441,62 @@ public final class MenuPanel extends Widgets.Background {
     private JPanel buildMenuCard() {
         JPanel card = new Widgets.GlowCard(new GridBagLayout(), 70);
         // Every menu button has its own colors, like the Panther Ludo logo.
-        newGame.setGradient(Theme.Brand.PURPLE, Theme.Brand.PINK);
-        online.setGradient(Theme.Brand.PURPLE, Theme.Brand.BLUE);
-        history.setGradient(Theme.Brand.BLUE, Theme.Brand.CYAN);
-        questions.setGradient(new Color(0xFF9F1C), Theme.Brand.GOLD);
-        profile.setGradient(new Color(0x14B8A6), new Color(0x2EE66B));
-        testGame.setGradient(new Color(0xF97316), new Color(0xFDBA74));
-        exit.setGradient(Theme.Brand.RED, new Color(0xFF7AA8));
+        newGame.setGradient(Theme.Brand.PINK, Theme.Brand.DEEP_PINK);
+        continueGame.setGradient(new Color(0x34D399), new Color(0x16A34A));
+        online.setGradient(new Color(0xA78BFA), Theme.Brand.DEEP_PURPLE);
+        howToPlay.setGradient(Theme.Brand.GOLD, new Color(0xF59E0B));
+        achievements.setGradient(new Color(0xFF8A4C), Theme.Brand.GOLD);
+        history.setGradient(Theme.Brand.BLUE, new Color(0x1D6FD1));
+        // The MANAGE keys in colours none of the other keys use: teal, indigo and slate grey.
+        questions.setGradient(new Color(0x2DD4BF), new Color(0x0F9488));
+        profile.setGradient(new Color(0xA3B1C6), new Color(0x5B6B82));
+        testGame.setGradient(new Color(0x8B93F8), new Color(0x4F46E5));
+        activityLog.setGradient(new Color(0xA3E635), new Color(0x4D7C0F));
+        exit.setGradient(Theme.Brand.RED, new Color(0xE11D48));
         leave.setGradient(Theme.Brand.CYAN, Theme.Brand.PURPLE);
         menuCard = card;
-        GridBagConstraints c = new GridBagConstraints();
-        c.gridx = 0;
-        c.fill = GridBagConstraints.HORIZONTAL;
-        c.insets = new Insets(2, 0, 2, 0);
 
         newGame.setIconName("feature_dice_king");
         online.setIconName("icon_players");
         online.setToolTipText(Assets.Texts.get("menu.onlineTip"));
         history.setIconName("icon_history");
+        continueGame.setSymbol("play");
+        howToPlay.setIconName("square_question");
+        achievements.setIconName("icon_win");
         questions.setIconName("feature_quiz_master");
         profile.setIconName("tile_block");
         testGame.setIconName("feature_game_bot");
         testGame.setToolTipText(Assets.Texts.get("admin.testModeTip"));
+        activityLog.setIconName("icon_ranking");
+        activityLog.setToolTipText(Assets.Texts.get("admin.activityLogTip"));
         leave.setSymbol("back");
+        layoutMenuCard();
+        return card;
+    }
+
+    /**
+     * Puts the keys in the menu card: one key per row, or in a short window the keys of MORE and MANAGE two in a row.
+     */
+    private void layoutMenuCard() {
+        JPanel card = menuCard;
+        card.removeAll();
+        fullSpacing.clear();
+        halfKeys.clear();
+        GridBagConstraints c = new GridBagConstraints();
+        c.gridx = 0;
+        c.gridwidth = compact ? 2 : 1;
+        c.fill = GridBagConstraints.HORIZONTAL;
+        c.insets = new Insets(2, 0, 2, 0);
         c.gridy = 0;
         card.add(caption(Assets.Texts.get("menu.play")), c);
         c.gridy++;
         setButtonHeight(newGame, 58);
         card.add(newGame, c);
+        // Continue Game right under New Game; the glow of New Game already leaves room above it.
+        c.gridy++;
+        c.insets = new Insets(-4, 0, 1, 0);
+        setButtonHeight(continueGame, 48);
+        card.add(continueGame, c);
         // Play Online: the same game with friends on other computers.
         c.gridy++;
         c.insets = new Insets(5, 0, 1, 0);
@@ -338,19 +506,43 @@ public final class MenuPanel extends Widgets.Background {
         c.gridy++;
         c.insets = new Insets(12, 0, 2, 0);
         card.add(caption(Assets.Texts.get("menu.more")), c);
-        c.insets = new Insets(1, 0, 1, 0);
-        c.gridy++;
-        setButtonHeight(history, 48);
-        card.add(history, c);
+        if (compact) {
+            // How to Play and Achievements share one row; Game History has a row of its own.
+            c.gridy++;
+            addPair(card, c, howToPlay, achievements, 2);
+            c.insets = new Insets(5, 0, 1, 0);
+            c.gridy++;
+            setButtonHeight(history, 48);
+            card.add(history, c);
+        } else {
+            c.insets = new Insets(2, 0, 1, 0);
+            c.gridy++;
+            setButtonHeight(howToPlay, 48);
+            card.add(howToPlay, c);
+            c.insets = new Insets(5, 0, 1, 0);
+            c.gridy++;
+            setButtonHeight(achievements, 48);
+            card.add(achievements, c);
+            c.gridy++;
+            setButtonHeight(history, 48);
+            card.add(history, c);
+        }
 
         c.gridy++;
         c.insets = new Insets(12, 0, 2, 0);
         card.add(manageCaption, c);
         c.insets = new Insets(1, 0, 1, 0);
-        for (JButton button : new JButton[]{questions, testGame, profile}) {
+        if (compact) {
             c.gridy++;
-            setButtonHeight(button, 48);
-            card.add(button, c);
+            addPair(card, c, questions, activityLog, 4);
+            c.gridy++;
+            addPair(card, c, testGame, profile, 4);
+        } else {
+            for (JButton button : new JButton[]{questions, activityLog, testGame, profile}) {
+                c.gridy++;
+                setButtonHeight(button, 48);
+                card.add(button, c);
+            }
         }
         // Exit stands on its own under a black line.
         c.gridy++;
@@ -369,14 +561,45 @@ public final class MenuPanel extends Widgets.Background {
         for (Component part : card.getComponents()) {
             fullSpacing.put(part, layout.getConstraints(part).insets);
         }
-        return card;
+        card.revalidate();
+    }
+
+    /**
+     * Adds two keys side by side in the row of {@code c}, in a short window; {@code c} is left for full rows again.
+     *
+     * @param top the space above the row
+     */
+    private void addPair(JPanel card, GridBagConstraints c, JButton first, JButton second, int top) {
+        halfKeys.add(first);
+        halfKeys.add(second);
+        c.gridwidth = 1;
+        c.weightx = 0.5;
+        c.gridx = 0;
+        c.insets = new Insets(top, 0, 1, 5);
+        setButtonHeight(first, 48);
+        card.add(first, c);
+        c.gridx = 1;
+        c.insets = new Insets(top, 5, 1, 0);
+        setButtonHeight(second, 48);
+        card.add(second, c);
+        c.gridx = 0;
+        c.gridwidth = 2;
+        c.weightx = 0;
+    }
+
+    /**
+     * @param listener told when a key of the music bar under the menu is pressed
+     */
+    public void setMusicListener(MusicBar.Listener listener) {
+        music.setListener(listener);
     }
 
     /**
      * Gives a menu button its full width and the given height.
      */
-    private static void setButtonHeight(JButton button, int height) {
-        button.setPreferredSize(new Dimension(360, Math.max(30, height)));
+    private void setButtonHeight(JButton button, int height) {
+        // A key that shares its row in a short window is half as wide, so the menu card keeps its width.
+        button.setPreferredSize(new Dimension(halfKeys.contains(button) ? 175 : 360, Math.max(30, height)));
     }
 
     /**
@@ -409,9 +632,13 @@ public final class MenuPanel extends Widgets.Background {
         onNewGame(e -> listener.newGameChosen());
         online.addActionListener(e -> listener.onlineChosen());
         onHistory(e -> listener.historyChosen());
+        continueGame.addActionListener(e -> listener.continueChosen());
+        howToPlay.addActionListener(e -> listener.howToPlayChosen());
+        achievements.addActionListener(e -> listener.achievementsChosen());
         onQuestions(e -> listener.questionsChosen());
         profile.addActionListener(e -> listener.profileChosen());
         testGame.addActionListener(e -> listener.testGameChosen());
+        activityLog.addActionListener(e -> listener.activityLogChosen());
         onExit(e -> listener.exitChosen());
     }
 
@@ -425,6 +652,7 @@ public final class MenuPanel extends Widgets.Background {
         questions.setVisible(admin);
         profile.setVisible(admin);
         testGame.setVisible(admin);
+        activityLog.setVisible(admin);
         manageCaption.setVisible(admin);
         userPill.setText(admin ? Assets.Texts.get("menu.adminUser", username) : Assets.Texts.get("menu.guest"));
         if (admin) {
@@ -437,6 +665,17 @@ public final class MenuPanel extends Widgets.Background {
         leave.setSymbol(admin ? null : "back");
         leave.setIconName(admin ? "icon_players" : null);
         // The admin's Manage buttons make the menu taller: it is fitted to the window again.
+        scale = 0;
+        fitToWindow();
+        revalidate();
+        repaint();
+    }
+
+    /**
+     * @param saved {@code true} when a game was saved with Save and quit: Continue Game is shown only then
+     */
+    public void setCanContinue(boolean saved) {
+        continueGame.setVisible(saved);
         scale = 0;
         fitToWindow();
         revalidate();
@@ -501,7 +740,6 @@ public final class MenuPanel extends Widgets.Background {
         private double slideStart = Theme.Motion.secondsSinceStart();
         private int shown;
         private final List<Ellipse2D> dots = new ArrayList<>();
-
         /**
          * Builds the panel; it shows the slides as soon as it is on screen.
          */
@@ -512,7 +750,7 @@ public final class MenuPanel extends Widgets.Background {
                 @Override
                 public void mouseClicked(MouseEvent e) {
                     for (int i = 0; i < dots.size(); i++) {
-                        if (dots.get(i).getBounds2D().contains(e.getPoint())) {
+                        if (dots.get(i).getBounds2D().contains(e.getX(), e.getY())) {
                             go(i);
                             return;
                         }
@@ -576,6 +814,11 @@ public final class MenuPanel extends Widgets.Background {
             g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
             int w = getWidth();
             int h = getHeight();
+            if (w < 120 || h < 160) {
+                // Not laid out yet, or no room for the card: nothing to draw.
+                g2.dispose();
+                return;
+            }
             boolean light = Theme.mode() == Theme.Mode.LIGHT;
             RoundRectangle2D card = new RoundRectangle2D.Double(4, 4, w - 18, h - 20, 30, 30);
             Color ink = Theme.Comic.inkColor();

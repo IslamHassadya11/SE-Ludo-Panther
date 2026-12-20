@@ -18,6 +18,11 @@ import java.util.function.Consumer;
  * The "New Game" setup screen (FR-09–12). The players choose how many they are and the level, then each player types
  * a name and picks any color (TD-08). Picking a color another player already has swaps the two. Corners are assigned
  * automatically and shown under each player; two players always sit in opposite corners (TD-04).
+ * <p>The Additional content switch next to Start Game opens the row of extra modes inside the card. With "vs Computer"
+ * chosen, some players are computer opponents ("CPU Panthers"), so one person can play alone: the row under it says
+ * how many, and every player row gets a small Person / CPU switch in its name box. A CPU Panther has a name of its
+ * own that cannot be changed and one of three skills, chosen under its name. The number keys and the switches follow
+ * each other. Every player may be a CPU Panther: the people then only watch the game.
  *
  * <h2>When errors are shown</h2>
  * The rules themselves are checked by the model ({@link Player#setupMessages}); this screen only decides <i>when</i> to show
@@ -47,6 +52,17 @@ public final class SetupPanel extends Widgets.Background {
         void startChosen(Game.Level level, List<Player.Setup> setups);
 
         /**
+         * Start Game was pressed for a match that is played in the chosen way.
+         *
+         * @param level  the chosen level
+         * @param mode   the classic game, two teams, or elimination
+         * @param setups the names and colors, in seat order
+         */
+        default void startChosen(Game.Level level, Game.Mode mode, List<Player.Setup> setups) {
+            startChosen(level, setups);
+        }
+
+        /**
          * Back was pressed.
          */
         void setupClosed();
@@ -56,6 +72,15 @@ public final class SetupPanel extends Widgets.Background {
          * @return everything that prevents the game from starting
          */
         List<Player.SetupProblem> setupProblems(List<Player.Setup> setups);
+
+        /**
+         * @param mode   how the match will be played
+         * @param setups the names and colors typed so far
+         * @return everything that prevents a match of that kind from starting
+         */
+        default List<Player.SetupProblem> setupProblems(Game.Mode mode, List<Player.Setup> setups) {
+            return setupProblems(setups);
+        }
 
         /**
          * @param name a typed name
@@ -70,6 +95,11 @@ public final class SetupPanel extends Widgets.Background {
 
     /** Default color per row: Green, Blue, Yellow, Red. */
     private static final int[] DEFAULT_PRESETS = {0, 2, 1, 3};
+    /**
+     * Default colors in the color-blind mode: Blue, Orange, White, Black. They differ in lightness and between blue and
+     * orange, which every common kind of color blindness can tell apart.
+     */
+    private static final int[] COLOR_HELP_PRESETS = {2, 6, 10, 11};
 
     private final Map<Integer, Keys.Chip> countChips = new LinkedHashMap<>();
     private final Map<Game.Level, Keys.Chip> levelChips = new EnumMap<>(Game.Level.class);
@@ -79,12 +109,51 @@ public final class SetupPanel extends Widgets.Background {
     /** Explains why only Easy can be chosen when the question bank cannot be read (NFR-27). */
     private final Widgets.Paragraph levelNote = new Widgets.Paragraph(" ", Theme.Fonts.SMALL, Theme.warning(), 620);
     /** Says that the admin is setting up a test game, which is not saved to the history (NFR-30). */
-    private final JLabel testNote = new JLabel(Assets.Texts.get("test.setupNote"), SwingConstants.CENTER);
+    /** The bar of a test game, blue to pink, with white letters. */
+    private final JLabel testNote = new JLabel(Assets.Texts.get("test.setupNote"), SwingConstants.CENTER) {
+        @Override
+        protected void paintComponent(Graphics g) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setPaint(new GradientPaint(0, 0, new Color(0x2E9BFF), getWidth(), 0, new Color(0xFF4FB8)));
+            g2.fillRect(0, 0, getWidth(), getHeight());
+            g2.dispose();
+            super.paintComponent(g);
+        }
+    };
     private final Widgets.Button back = Widgets.PageLayout.backButton();
-    /** START GAME: a big raised key in comic letters, purple to pink. */
-    private final Keys.Push start = new Keys.Push(Assets.Texts.get("setup.start"), Theme.Brand.PURPLE,
-            Theme.Brand.PINK, new Color(0x6D28D9), 26f);
+    /**
+     * START GAME: a big raised key in white comic letters on the colors of the game's stripe, pink to purple to cyan.
+     * When every player is a CPU Panther it reads SPECTATE GAME.
+     */
+    private final Keys.Push start = new Keys.Push(Assets.Texts.get("setup.start"), Theme.Brand.PINK,
+            Theme.Brand.CYAN, new Color(0x6D28D9), 26f);
+    /** The title of the screen, in the letters of the PANTHER LUDO title of the main screen. */
+    private final Decor.ComicTitle title = new Decor.ComicTitle(Assets.Texts.get("setup.title"), 46);
     private BiConsumer<Game.Level, List<Player.Setup>> onStart = (l, s) -> { };
+    /** The extra mode of two teams of two (2 vs 2); it needs four players. */
+    private final Keys.Chip teamsMode = new Keys.Chip(Assets.Texts.get("setup.mode.teams"), new Color(0xB98BFF),
+            new Color(0x7C3AED));
+    /** The extra mode in which the slowest player goes out every few minutes. */
+    private final Keys.Chip eliminationMode = new Keys.Chip(Assets.Texts.get("setup.mode.elimination"),
+            new Color(0xB98BFF), new Color(0x7C3AED));
+    /** Opens the row of extra modes inside the card; off, the game is a plain game of people. */
+    private final Keys.Toggle additional = new Keys.Toggle(Assets.Texts.get("setup.additional"));
+    /** The extra mode of playing against computer opponents. */
+    private final Keys.Chip versusComputer = new Keys.Chip(Assets.Texts.get("setup.mode.computer"),
+            new Color(0xB98BFF), new Color(0x7C3AED));
+    /** How many CPU Panthers play, one key per number; shown while "vs Computer" is chosen. */
+    private final Map<Integer, Keys.Chip> computerChips = new LinkedHashMap<>();
+    private final ButtonGroup computerGroup = new ButtonGroup();
+    /** The keys of the number of CPU Panthers, and the row that shows them under their caption. */
+    private final JPanel computerKeys = computerKeys();
+    private JPanel computerRow = new JPanel();
+    /** The keys of the extra modes. */
+    private final JPanel modeKeys = keys();
+    /** The keys of the player count and of the level. */
+    private final JPanel countKeys = playerCountKeys();
+    private final JPanel levelKeys = levelKeys();
+    /** The box of extra modes, shown while Additional content is on. */
+    private final JPanel modes = modesBox();
     /** {@code true} after Enter was pressed on an incomplete setup: from then on every problem is shown. */
     private boolean showAllProblems;
 
@@ -93,6 +162,64 @@ public final class SetupPanel extends Widgets.Background {
      */
     public SetupPanel() {
         super(new GridBagLayout());
+        start.setMiddle(Theme.Brand.PURPLE);
+        testNote.setOpaque(false);
+        testNote.setForeground(Color.WHITE);
+        testNote.setFont(Theme.Fonts.BOLD);
+        testNote.setBorder(BorderFactory.createEmptyBorder(5, 8, 5, 8));
+        testNote.setVisible(false);
+        levelNote.setFont(Theme.Fonts.SMALL);
+        levelNote.setForeground(Theme.warning());
+        levelNote.setVisible(false);
+        seatingHint.setFont(Theme.Fonts.SMALL);
+        seatingHint.setForeground(Theme.neonCyan());
+        messages.setFont(Theme.Fonts.BASE);
+        additional.setToolTipText(Assets.Texts.get("setup.additionalTip"));
+        additional.addActionListener(e -> additionalChanged());
+        versusComputer.addActionListener(e -> modeChanged());
+        for (int i = 0; i < Player.MAX_PLAYERS; i++) {
+            rows.add(new PlayerSetupRow(i));
+        }
+        start.addActionListener(e -> {
+            if (start.isEnabled()) {
+                onStart.accept(selectedLevel(), collectSetups());
+            }
+        });
+        build();
+        reset();
+    }
+
+    /**
+     * Arranges the screen: one card in the middle with the back key in the corner.
+     */
+    private void build() {
+        removeAll();
+        title.setTitleSize(46f);
+        title.setMinimumSize(null);
+        seatingHint.setForeground(Theme.neonCyan());
+        seatingHint.setFont(Theme.Fonts.SMALL);
+        additional.setMinimumSize(null);
+        countChips.forEach((n, chip) -> chip.setText(Assets.Texts.get("setup.playerCount", n)));
+        for (Widgets.Paragraph text : List.of(seatingHint, messages, levelNote)) {
+            text.setFlexible(false);
+        }
+        countKeys.setLayout(keysLayout());
+        levelKeys.setLayout(keysLayout());
+        modeKeys.setLayout(keysLayout());
+        computerKeys.setLayout(keysLayout());
+        arrangeModes(modes);
+        for (PlayerSetupRow row : rows) {
+            row.arrange();
+        }
+        buildForComputer();
+        revalidate();
+        repaint();
+    }
+
+    /**
+     * The screen on a computer: one card in the middle of the window.
+     */
+    private void buildForComputer() {
         // A card with the pink-purple-cyan stripe along its top and down both sides, in every language.
         JPanel card = new Keys.StripedCard(new GridBagLayout(), true, true, true, new Insets(20, 30, 22, 30));
         GridBagConstraints c = new GridBagConstraints();
@@ -102,65 +229,58 @@ public final class SetupPanel extends Widgets.Background {
         c.insets = new Insets(4, 0, 4, 0);
 
         c.anchor = GridBagConstraints.CENTER;
-        card.add(new Widgets.Title(Assets.Texts.get("setup.title"), 34), c);
+        card.add(title, c);
         // A short line in the stripe colors under the title.
         c.gridy++;
         c.insets = new Insets(0, 0, 8, 0);
         card.add(new Keys.Underline(150), c);
         c.insets = new Insets(4, 0, 4, 0);
         c.anchor = GridBagConstraints.WEST;
-        testNote.setOpaque(true);
-        testNote.setBackground(Theme.error());
-        testNote.setForeground(Color.WHITE);
-        testNote.setFont(Theme.Fonts.BOLD);
-        testNote.setBorder(BorderFactory.createEmptyBorder(5, 8, 5, 8));
-        testNote.setVisible(false);
         c.gridy++;
         card.add(testNote, c);
 
         c.gridy++;
-        card.add(keysRow(label(Assets.Texts.get("setup.players")), playerCountKeys()), c);
+        card.add(keysRow(label(Assets.Texts.get("setup.players")), countKeys), c);
         c.gridy++;
-        card.add(keysRow(label(Assets.Texts.get("setup.level")), levelKeys()), c);
-        levelNote.setFont(Theme.Fonts.SMALL);
-        levelNote.setForeground(Theme.warning());
-        levelNote.setVisible(false);
+        card.add(keysRow(label(Assets.Texts.get("setup.level")), levelKeys), c);
         c.gridy++;
         card.add(levelNote, c);
+        c.gridy++;
+        c.insets = new Insets(8, 0, 2, 0);
+        card.add(modes, c);
+        c.insets = new Insets(4, 0, 4, 0);
 
-        seatingHint.setFont(Theme.Fonts.SMALL);
-        seatingHint.setForeground(Theme.neonCyan());
         c.gridy++;
         c.insets = new Insets(10, 6, 2, 0);
         card.add(seatingHint, c);
         c.insets = new Insets(2, 0, 2, 0);
 
-        for (int i = 0; i < Player.MAX_PLAYERS; i++) {
-            PlayerSetupRow row = new PlayerSetupRow(i);
-            rows.add(row);
+        for (PlayerSetupRow row : rows) {
             c.gridy++;
             card.add(row.panel, c);
         }
 
-        messages.setFont(Theme.Fonts.BASE);
         c.gridy++;
         c.insets = new Insets(10, 6, 6, 0);
         card.add(messages, c);
 
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.TRAILING, 6, 0));
+        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.TRAILING, 14, 0));
         buttons.setOpaque(false);
+        start.setPreferredSize(null);
+        buttons.add(additional);
         buttons.add(start);
         c.gridy++;
         c.insets = new Insets(4, 0, 0, 0);
         card.add(buttons, c);
 
         Widgets.PageLayout.centerWithBack(this, back, card);
-        start.addActionListener(e -> {
-            if (start.isEnabled()) {
-                onStart.accept(selectedLevel(), collectSetups());
-            }
-        });
-        reset();
+    }
+
+    /**
+     * @return the layout of a row of keys: together in the middle
+     */
+    private static LayoutManager keysLayout() {
+        return new FlowLayout(FlowLayout.CENTER, 10, 4);
     }
 
     /**
@@ -198,16 +318,269 @@ public final class SetupPanel extends Widgets.Background {
     }
 
     /**
-     * Restores the defaults: two players, Easy level, empty names, default colors and no errors shown.
+     * @return the keys of the number of CPU Panthers: 1 up to all the players of the largest game
+     */
+    private JPanel computerKeys() {
+        JPanel keys = keys();
+        for (int n = 1; n <= Player.MAX_PLAYERS; n++) {
+            int wanted = n;
+            Keys.Chip chip = new Keys.Chip(String.valueOf(n), new Color(0xB98BFF), new Color(0x7C3AED));
+            chip.getAccessibleContext().setAccessibleName(Assets.Texts.get("setup.cpuPanthers") + " " + n);
+            computerGroup.add(chip);
+            computerChips.put(n, chip);
+            keys.add(chip);
+            chip.addActionListener(e -> {
+                setComputers(wanted);
+                refreshComputers();
+            });
+        }
+        return keys;
+    }
+
+    /**
+     * @return the box of extra modes: a lightly tinted panel with the modes and, under them, the number of CPU Panthers
+     */
+    private JPanel modesBox() {
+        JPanel box = new JPanel(new GridBagLayout()) {
+            @Override
+            protected void paintComponent(Graphics g) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                // A light wash from purple to cyan, the colors of the game's stripe.
+                Color from = new Color(0x8B, 0x5C, 0xF6, Keys.dark() ? 60 : 32);
+                Color to = new Color(0x2C, 0xE5, 0xFF, Keys.dark() ? 60 : 32);
+                g2.setPaint(new GradientPaint(0, 0, from, getWidth(), 0, to));
+                g2.fill(new RoundRectangle2D.Double(0, 0, getWidth(), getHeight(), 22, 22));
+                g2.dispose();
+            }
+        };
+        box.setOpaque(false);
+        box.setBorder(BorderFactory.createEmptyBorder(8, 12, 8, 12));
+        teamsMode.setToolTipText(Assets.Texts.get("setup.teamsHint"));
+        eliminationMode.setToolTipText(Assets.Texts.get("setup.eliminationHint"));
+        teamsMode.addActionListener(e -> gameModeChanged(teamsMode));
+        eliminationMode.addActionListener(e -> gameModeChanged(eliminationMode));
+        modeKeys.add(teamsMode);
+        modeKeys.add(eliminationMode);
+        modeKeys.add(versusComputer);
+        arrangeModes(box);
+        box.setVisible(false);
+        return box;
+    }
+
+    /**
+     * Puts the two rows into the box of extra modes, each caption before its keys.
+     *
+     * @param box      the box of extra modes
+     */
+    private void arrangeModes(JPanel box) {
+        boolean shown = computerRow.isVisible() && computerRow.getParent() != null;
+        box.removeAll();
+        GridBagConstraints c = new GridBagConstraints();
+        c.gridx = 0;
+        c.gridy = 0;
+        c.weightx = 1;
+        c.fill = GridBagConstraints.HORIZONTAL;
+        String modesCaption = Assets.Texts.get("setup.moreModes");
+        String computersCaption = Assets.Texts.get("setup.cpuPanthers");
+        box.add(modeRow(modesCaption, modeKeys), c);
+        c.gridy++;
+        computerRow = modeRow(computersCaption, computerKeys);
+        computerRow.setVisible(shown);
+        box.add(computerRow, c);
+        box.setBorder(BorderFactory.createEmptyBorder(8, 12, 8, 12));
+    }
+
+    /**
+     * A row of the box of extra modes: a small purple caption where reading starts and its keys in the middle, in
+     * line with the keys of the player count and the level.
+     */
+    private static JPanel modeRow(String caption, JPanel keys) {
+        JLabel label = new JLabel(caption);
+        label.setFont(Theme.Fonts.SMALL);
+        label.setForeground(Keys.dark() ? Theme.neonPurple() : Theme.Brand.DEEP_PURPLE);
+        JPanel panel = new JPanel(new BorderLayout());
+        panel.setOpaque(false);
+        Dimension size = new Dimension(Math.max(120, label.getPreferredSize().width + 8), 30);
+        label.setPreferredSize(size);
+        panel.add(label, BorderLayout.LINE_START);
+        panel.add(keys, BorderLayout.CENTER);
+        panel.add(javax.swing.Box.createRigidArea(size), BorderLayout.LINE_END);
+        return panel;
+    }
+
+    /**
+     * Additional content was switched on or off. Off, the extra modes close and the game is a plain game of people.
+     */
+    private void additionalChanged() {
+        modes.setVisible(additional.isSelected());
+        if (!additional.isSelected()) {
+            versusComputer.setSelected(false);
+            teamsMode.setSelected(false);
+            eliminationMode.setSelected(false);
+            gameModeChanged(null);
+        }
+        modeChanged();
+    }
+
+    /**
+     * @return how the match will be played: two teams or elimination if that key is pressed, otherwise the classic game
+     */
+    private Game.Mode gameMode() {
+        return teamsMode.isSelected() ? Game.Mode.TEAMS : eliminationMode.isSelected() ? Game.Mode.ELIMINATION
+                : Game.Mode.CLASSIC;
+    }
+
+    /**
+     * "2 vs 2" or "Elimination" was pressed. Only one of the two can be chosen. Two teams need four players, so the
+     * player count goes to four and stays there, and both partners of a team get the color of their team.
+     *
+     * @param pressed the key that was pressed, or {@code null} when both were dropped
+     */
+    private void gameModeChanged(Keys.Chip pressed) {
+        if (pressed != null && pressed.isSelected()) {
+            (pressed == teamsMode ? eliminationMode : teamsMode).setSelected(false);
+        }
+        boolean teams = teamsMode.isSelected();
+        countChips.forEach((count, chip) -> chip.setEnabled(!teams || count == Game.TEAM_PLAYERS));
+        if (teams) {
+            countChips.get(Game.TEAM_PLAYERS).setSelected(true);
+            for (int i = 0; i < Game.TEAM_PLAYERS; i++) {
+                rows.get(i).setColor(Game.defaultTeamColor(i % 2));
+            }
+        }
+        playerCountChanged();
+    }
+
+    /**
+     * "vs Computer" was chosen or dropped: chosen, the last player becomes a CPU Panther; dropped, everybody is a
+     * person again.
+     */
+    private void modeChanged() {
+        if (versusComputer.isSelected()) {
+            setComputers(Math.max(1, computerCount()));
+        } else {
+            rows.forEach(row -> row.setComputer(false));
+        }
+        refreshComputers();
+    }
+
+    /**
+     * @return how many of the players in use are CPU Panthers
+     */
+    private int computerCount() {
+        int count = 0;
+        for (int i = 0; i < playerCount(); i++) {
+            count += rows.get(i).computer ? 1 : 0;
+        }
+        return count;
+    }
+
+    /**
+     * Makes the wanted number of players CPU Panthers: more are added from the last player upward, fewer by turning
+     * the first CPU Panthers back into people.
+     *
+     * @param wanted how many CPU Panthers should play
+     */
+    private void setComputers(int wanted) {
+        int count = playerCount();
+        int target = Math.min(wanted, count);
+        for (int i = count - 1; i >= 0 && computerCount() < target; i--) {
+            rows.get(i).setComputer(true);
+        }
+        for (int i = 0; i < count && computerCount() > target; i++) {
+            rows.get(i).setComputer(false);
+        }
+    }
+
+    /**
+     * Shows the state of "vs Computer" everywhere: the row with the number of CPU Panthers and its chosen key, the
+     * Person / CPU switch of every player, and the hint above the players.
+     */
+    private void refreshComputers() {
+        boolean on = versusComputer.isSelected();
+        int count = playerCount();
+        int computers = computerCount();
+        computerRow.setVisible(on);
+        computerGroup.clearSelection();
+        for (Map.Entry<Integer, Keys.Chip> entry : computerChips.entrySet()) {
+            entry.getValue().setEnabled(entry.getKey() <= count);
+            if (entry.getKey() == computers) {
+                entry.getValue().setSelected(true);
+            }
+        }
+        for (PlayerSetupRow row : rows) {
+            row.showKind(on);
+        }
+        String seating = Assets.Texts.get(count == 2 ? "setup.seatingTwo" : "setup.seatingMore");
+        // The corner line of every player also names the team in a match of two teams.
+        List<Board.Seat> seats = Board.Seat.forPlayers(count);
+        for (int i = 0; i < count; i++) {
+            String corner = Assets.Texts.get("setup.corner", Assets.Texts.seat(seats.get(i)));
+            // With a team the line is kept short: the team, then the corner by its name alone.
+            rows.get(i).showSeat(teamsMode.isSelected()
+                    ? Assets.Texts.team(rows.get(i % 2).color, i % 2) + " · "
+                            + Assets.Texts.seat(seats.get(i)).replace("\u200f", "")
+                    : corner);
+        }
+        String modeHint = teamsMode.isSelected() ? Assets.Texts.get("setup.teamsHint",
+                Assets.Texts.team(rows.get(0).color, 0), Assets.Texts.team(rows.get(1).color, 1))
+                : eliminationMode.isSelected() ? Assets.Texts.get("setup.eliminationHint") : null;
+        if (on) {
+            int people = count - computers;
+            String who = people == 0 ? Assets.Texts.get("setup.cpuHint.all", computers) : people == 1
+                    ? computers == 1 ? Assets.Texts.get("setup.cpuHint.youOne")
+                            : Assets.Texts.get("setup.cpuHint.youMany", computers)
+                    : computers == 1 ? Assets.Texts.get("setup.cpuHint.playersOne", people)
+                            : Assets.Texts.get("setup.cpuHint.playersMany", people, computers);
+            seatingHint.setText((modeHint == null ? "" : modeHint + " ") + who + " "
+                    + Assets.Texts.get("setup.pickColor"));
+        } else {
+            seatingHint.setText(modeHint == null ? seating : modeHint);
+        }
+        revalidate();
+        repaint();
+        refreshProblems();
+    }
+
+    /**
+     * The Person / CPU switch of a player was used. Without any CPU Panther left, "vs Computer" is dropped.
+     *
+     * @param row the player's row
+     */
+    private void kindSwitched(PlayerSetupRow row) {
+        row.setComputer(row.kind.secondChosen());
+        if (computerCount() == 0) {
+            versusComputer.setSelected(false);
+        }
+        refreshComputers();
+    }
+
+    /**
+     * Restores the defaults: two players, Easy level, empty names, default colors, no extra mode and no errors shown.
      */
     public void reset() {
         countChips.get(Player.MIN_PLAYERS).setSelected(true);
         levelChips.get(Game.Level.EASY).setSelected(true);
+        additional.setSelected(false);
+        versusComputer.setSelected(false);
+        teamsMode.setSelected(false);
+        eliminationMode.setSelected(false);
+        countChips.values().forEach(chip -> chip.setEnabled(true));
+        modes.setVisible(false);
         for (int i = 0; i < rows.size(); i++) {
-            rows.get(i).clear(Player.Color.PRESETS.get(DEFAULT_PRESETS[i]));
+            rows.get(i).clear(defaultColor(i));
         }
         showAllProblems = false;
         playerCountChanged();
+    }
+
+    /**
+     * @param row a player row, from 0
+     * @return the color it starts with
+     */
+    private static Player.Color defaultColor(int row) {
+        return Player.Color.PRESETS.get((Theme.colorHelp() ? COLOR_HELP_PRESETS : DEFAULT_PRESETS)[row]);
     }
 
     /**
@@ -245,9 +618,9 @@ public final class SetupPanel extends Widgets.Background {
      * @param listener receives what the user does on this screen
      */
     public void setListener(Listener listener) {
-        setOnStart(listener::startChosen);
+        setOnStart((level, setups) -> listener.startChosen(level, gameMode(), setups));
         setOnBack(listener::setupClosed);
-        setSetupChecks(listener::setupProblems, listener::isValidName);
+        setSetupChecks(setups -> listener.setupProblems(gameMode(), setups), listener::isValidName);
     }
 
     /**
@@ -281,32 +654,54 @@ public final class SetupPanel extends Widgets.Background {
     }
 
     /**
-     * Shows only the rows in use, tells each player their corner and makes sure no two rows share a color.
+     * Shows only the rows in use, tells each player their corner and makes sure no two rows share a color. In a match
+     * of two teams the two partners share the color of their team.
      */
     private void playerCountChanged() {
         int count = playerCount();
+        boolean teams = teamsMode.isSelected();
         List<Board.Seat> seats = Board.Seat.forPlayers(count);
         for (int i = 0; i < rows.size(); i++) {
             PlayerSetupRow row = rows.get(i);
             row.panel.setVisible(i < count);
             if (i < count) {
-                row.seat.setText(Assets.Texts.get("setup.corner", Assets.Texts.seat(seats.get(i))));
-                if (usedByOtherRow(i, row.color, count)) {
+                row.showSeat(Assets.Texts.get("setup.corner", Assets.Texts.seat(seats.get(i))));
+                if (!teams && usedByOtherRow(i, row.color, count)) {
                     row.setColor(firstFreePreset(count));
                 }
             }
         }
-        seatingHint.setText(Assets.Texts.get(count == 2 ? "setup.seatingTwo" : "setup.seatingMore"));
-        revalidate();
-        refreshProblems();
+        // A row that is not in use is a person again; against the computer at least one CPU Panther and one person
+        // stay.
+        for (int i = count; i < rows.size(); i++) {
+            rows.get(i).setComputer(false);
+        }
+        if (versusComputer.isSelected()) {
+            setComputers(Math.max(1, computerCount()));
+        }
+        refreshComputers();
     }
 
     /**
-     * A player picked a color; if another player had it, that player gets this player's old color (a swap).
+     * A player picked a color; if another player had it, that player gets this player's old color (a swap). In a
+     * match of two teams the color is picked for the whole team.
      */
     private void colorPicked(int index, Player.Color color) {
         int count = playerCount();
         Player.Color previous = rows.get(index).color;
+        if (teamsMode.isSelected()) {
+            // Two teams: the color is the team's, so the partner gets it too; a color of the other team is swapped.
+            for (int j = 0; j < count; j++) {
+                boolean partner = j % 2 == index % 2;
+                if (partner) {
+                    rows.get(j).setColor(color);
+                } else if (rows.get(j).color.rgb() == color.rgb()) {
+                    rows.get(j).setColor(previous);
+                }
+            }
+            modeChanged();
+            return;
+        }
         for (int j = 0; j < count; j++) {
             if (j != index && rows.get(j).color.rgb() == color.rgb()) {
                 rows.get(j).setColor(previous);
@@ -359,12 +754,20 @@ public final class SetupPanel extends Widgets.Background {
     }
 
     /**
+     * @return {@code true} if every player of the game being set up is a CPU Panther, so the game is only watched
+     */
+    boolean onlyWatching() {
+        List<Player.Setup> setups = collectSetups();
+        return !setups.isEmpty() && setups.stream().allMatch(setup -> setup.computer() != null);
+    }
+
+    /**
      * The names and colors of the visible rows, as the model expects them.
      */
     private List<Player.Setup> collectSetups() {
         List<Player.Setup> setups = new ArrayList<>();
         for (int i = 0; i < playerCount(); i++) {
-            setups.add(new Player.Setup(rows.get(i).name.getText(), rows.get(i).color));
+            setups.add(new Player.Setup(rows.get(i).name.getText(), rows.get(i).color, rows.get(i).computer()));
         }
         return setups;
     }
@@ -374,8 +777,16 @@ public final class SetupPanel extends Widgets.Background {
      * name fields in red and lists the problems that should be visible now (see the class comment).
      */
     private void refreshProblems() {
+        String before = messages.getText();
         List<Player.SetupProblem> problems = setupChecker.apply(collectSetups());
         start.setEnabled(problems.isEmpty());
+        // With only CPU Panthers the game is watched, and the key says so.
+        boolean watching = onlyWatching();
+        String startText = Assets.Texts.get(watching ? "setup.spectate" : "setup.start");
+        if (!startText.equals(start.getText())) {
+            start.setText(startText);
+            start.revalidate();
+        }
 
         List<Player.SetupProblem> visible = problems.stream().filter(this::shouldShow).toList();
         for (int i = 0; i < rows.size(); i++) {
@@ -386,7 +797,7 @@ public final class SetupPanel extends Widgets.Background {
 
         if (problems.isEmpty()) {
             messages.setForeground(Theme.neonCyan());
-            messages.setText(Assets.Texts.get("setup.ready"));
+            messages.setText(Assets.Texts.get(watching ? "setup.readySpectate" : "setup.ready"));
         } else if (visible.isEmpty()) {
             messages.setForeground(Theme.textMuted());
             messages.setText(Assets.Texts.get("setup.typeNames"));
@@ -395,6 +806,9 @@ public final class SetupPanel extends Widgets.Background {
             StringBuilder text = new StringBuilder();
             visible.forEach(p -> text.append("• ").append(Assets.Texts.problem(p)).append('\n'));
             messages.setText(text.toString().strip());
+        }
+        if (isShowing() && !messages.getText().equals(before)) {
+            Speech.say(messages::getText);
         }
     }
 
@@ -412,7 +826,29 @@ public final class SetupPanel extends Widgets.Background {
      * @return an empty row of keys, which keeps them together in its middle
      */
     private static JPanel keys() {
-        JPanel keys = new JPanel(new FlowLayout(FlowLayout.CENTER, 10, 4));
+        JPanel keys = new JPanel(new FlowLayout(FlowLayout.CENTER, 10, 4)) {
+            @Override
+            public Dimension getPreferredSize() {
+                Dimension size = super.getPreferredSize();
+                // Keys that wrap take the width they are given and only ask for their height.
+                return getLayout() instanceof Widgets.WrapLayout ? new Dimension(60, size.height) : size;
+            }
+
+            @Override
+            public Dimension getMinimumSize() {
+                return getLayout() instanceof Widgets.WrapLayout ? getPreferredSize() : super.getMinimumSize();
+            }
+
+            @Override
+            public void setBounds(int x, int y, int width, int height) {
+                boolean changed = width != getWidth();
+                super.setBounds(x, y, width, height);
+                if (changed && getLayout() instanceof Widgets.WrapLayout) {
+                    // A new width may mean another number of rows: the keys measure their height again.
+                    SwingUtilities.invokeLater(this::revalidate);
+                }
+            }
+        };
         keys.setOpaque(false);
         return keys;
     }
@@ -442,52 +878,103 @@ public final class SetupPanel extends Widgets.Background {
         return label;
     }
 
-    /** Widgets of one player row: 3D panther preview, "Player n" + corner, the name field and the color picker. */
+    /**
+     * Widgets of one player row: 3D panther preview, "Player n" + corner, the name field and the color picker. Against
+     * the computer the name box also holds the small Person / CPU switch, and a CPU Panther shows its locked name, a
+     * CPU badge on its picture and the keys of its skill under the name.
+     */
     private final class PlayerSetupRow {
-        private final JPanel panel = new JPanel(new FlowLayout(FlowLayout.LEADING, 8, 4));
+        /** The row. */
+        private final JPanel panel = new JPanel() {
+            @Override
+            protected void paintComponent(Graphics g) {
+}
+        };
+        private final JPanel line = new JPanel(new FlowLayout(FlowLayout.LEADING, 8, 4));
+        /** "Player n" and, under it or after it, the corner of the board. */
+        private final JPanel caption = new JPanel(new GridBagLayout());
+        private final JLabel playerLabel;
+        /** The name field on its pink side. */
+        private final JComponent nameBox;
+        /** The size of the name field on a computer. */
+        private final Dimension boxSize;
+        /** The room before the skill keys on a computer, so they start under the name box. */
+        private final Component skillIndent = javax.swing.Box.createRigidArea(new Dimension(48 + 8 + 180, 1));
         private final PantherAvatar avatar = new PantherAvatar(null, 48);
         private final JLabel seat = new JLabel(" ");
-        private final Widgets.TextField name = new Widgets.TextField(14, Assets.Texts.get("setup.namePlaceholder"));
+        private final Widgets.TextField name = new Widgets.TextField(23, Assets.Texts.get("setup.namePlaceholder"));
         private final ColorPickerButton picker;
         private Player.Color color;
         /** {@code true} once the player typed in or left this name field; only then are its errors shown. */
         private boolean touched;
         /** {@code true} while the program itself changes the text, so that change does not count as typing. */
         private boolean settingText;
+        /** Who plays in this row: a person or a CPU Panther; it sits inside the name box. */
+        private final Keys.TwoWay kind = new Keys.TwoWay(Assets.Texts.get("setup.who.PERSON"),
+                Assets.Texts.get("setup.who.CPU"), new Color(0xC4B5FD));
+        /** The small lock after the name of a CPU Panther, whose name cannot be changed. */
+        private final LockMark lock = new LockMark();
+        /** The skill of the CPU Panther of this row, one key per skill, under the name. */
+        private final Map<ComputerPlayer.Skill, Keys.Chip> skillChips = new EnumMap<>(ComputerPlayer.Skill.class);
+        private final JPanel skillLine = keys();
+        /** {@code true} if a CPU Panther plays in this row. */
+        private boolean computer;
+        /** The player's number, from 1. */
+        private final int number;
+        /** The corner line as the screen gave it. */
+        private String seatText = " ";
+
+        /**
+         * Shows the corner of the player (and the team in a match of two teams).
+         *
+         * @param text the corner line
+         */
+        void showSeat(String text) {
+            seatText = text;
+            seat.setText(text);
+        }
+
+        /** The name of the person who was typed here before the row became a computer. */
+        private String personName = "";
 
         /**
          * @param index the player's index, from 0
          */
         PlayerSetupRow(int index) {
             panel.setOpaque(false);
-            color = Player.Color.PRESETS.get(DEFAULT_PRESETS[index]);
+            panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
+            line.setOpaque(false);
+            number = index + 1;
+            color = defaultColor(index);
             picker = new ColorPickerButton(color);
             picker.setOnPick(picked -> colorPicked(index, picked));
 
             // "Player n" and the corner under it both start next to the panther picture, also in Hebrew and Arabic.
-            JPanel caption = new JPanel(new GridBagLayout());
             caption.setOpaque(false);
-            GridBagConstraints cc = new GridBagConstraints();
-            cc.gridx = 0;
-            cc.gridy = 0;
-            cc.weightx = 1;
-            cc.anchor = GridBagConstraints.LINE_START;
-            caption.add(label(Assets.Texts.get("setup.player", index + 1)), cc);
+            playerLabel = label(Assets.Texts.get("setup.player", index + 1));
             seat.setFont(Theme.Fonts.SMALL);
             seat.setForeground(Theme.textMuted());
             seat.setHorizontalAlignment(SwingConstants.LEADING);
-            Dimension seatSize = new Dimension(180, 20);
-            seat.setPreferredSize(seatSize);
-            seat.setMaximumSize(seatSize);
-            cc.gridy++;
-            caption.add(seat, cc);
-            caption.setPreferredSize(new Dimension(180, 44));
-
-            panel.add(avatar);
-            panel.add(caption);
             // The name field stands on a pink side, like the other keys of the screen.
-            panel.add(Keys.raised(name, Theme.Brand.PINK));
-            panel.add(picker);
+            nameBox = Keys.raised(name, Theme.Brand.PINK);
+            panel.add(line);
+            panel.add(skillLine());
+            // The switch and the lock live inside the name box: the switch at its end, the lock after the name.
+            // The box keeps one size, whatever it shows: a typed name, the switch, or the bold name of a CPU Panther.
+            boxSize = name.getPreferredSize();
+            name.setColumns(0);
+            name.setPreferredSize(boxSize);
+            name.setLayout(new NameBoxLayout());
+            name.add(lock);
+            name.setDisabledTextColor(Theme.text());
+            kind.setVisible(false);
+            lock.setVisible(false);
+            kind.setToolTipText(Assets.Texts.get("setup.whoTip"));
+            kind.getAccessibleContext().setAccessibleName(Assets.Texts.get("setup.player", number) + ", "
+                    + Assets.Texts.get("setup.whoTip"));
+            kind.setOnChange(() -> kindSwitched(this));
+            name.getAccessibleContext().setAccessibleName(Assets.Texts.get("setup.player", number) + ", "
+                    + Assets.Texts.get("setup.namePlaceholder"));
 
             // Typing: a name only counts as "touched" when it is wrong, so a correct first letter shows no error,
             // while typing a 16th letter or deleting the whole name shows it immediately.
@@ -530,6 +1017,55 @@ public final class SetupPanel extends Widgets.Background {
         }
 
         /**
+         * Arranges the row: the picture, "Player n" with the corner under it, the name and the color in one line.
+         */
+        void arrange() {
+            line.removeAll();
+            caption.removeAll();
+            showSeat(seatText);
+            playerLabel.setText(Assets.Texts.get("setup.player", number));
+            Color captionColor = null;
+            playerLabel.setFont(Theme.Fonts.BOLD);
+            playerLabel.setForeground(captionColor != null ? captionColor : Theme.text());
+            seat.setFont(Theme.Fonts.SMALL);
+            seat.setForeground(captionColor != null ? captionColor : Theme.textMuted());
+            // The name field stands on its pink side.
+            nameBox.add(name, BorderLayout.CENTER);
+            picker.revalidate();
+            skillIndent.setVisible(true);
+            // The Person / CPU switch sits inside the name box.
+            skillLine.removeAll();
+            skillLine.setLayout(new FlowLayout(FlowLayout.LEADING, 8, 0));
+            skillLine.add(skillIndent);
+            for (ComputerPlayer.Skill skill : ComputerPlayer.Skill.values()) {
+                    skillLine.add(skillChips.get(skill));
+                }
+            name.add(kind);
+            refreshSkillLine();
+            GridBagConstraints cc = new GridBagConstraints();
+            cc.gridx = 0;
+            cc.gridy = 0;
+            cc.anchor = GridBagConstraints.LINE_START;
+            cc.weightx = 1;
+            caption.add(playerLabel, cc);
+            Dimension seatSize = new Dimension(180, 20);
+            seat.setMinimumSize(null);
+            seat.setPreferredSize(seatSize);
+            seat.setMaximumSize(seatSize);
+            cc.gridy++;
+            caption.add(seat, cc);
+            caption.setPreferredSize(new Dimension(180, 44));
+            name.setPreferredSize(boxSize);
+            line.setLayout(new FlowLayout(FlowLayout.LEADING, 8, 4));
+            line.add(avatar);
+            line.add(caption);
+            line.add(nameBox);
+            line.add(picker);
+            panel.setBorder(null);
+            avatar.setPreferredSize(new Dimension(48, 48));
+        }
+
+        /**
          * Called after every change of the name text; decides whether its error may be shown now (see the class
          * comment).
          */
@@ -546,14 +1082,154 @@ public final class SetupPanel extends Widgets.Background {
         }
 
         /**
-         * Empties the name, forgets that it was touched and sets the default color.
+         * @return the line under the name with the three skills of a CPU Panther, starting under the name box
+         */
+        private JPanel skillLine() {
+            skillLine.setOpaque(false);
+            // As wide as the picture and the caption above it, so the keys start under the name box.
+            skillLine.add(skillIndent);
+            ButtonGroup group = new ButtonGroup();
+            Color[] faces = {new Color(0xBBF7D0), new Color(0xBFDBFE), new Color(0xFECACA)};
+            Color[] sides = {new Color(0x22C55E), new Color(0x2E8BFF), new Color(0xEF4444)};
+            for (ComputerPlayer.Skill skill : ComputerPlayer.Skill.values()) {
+                Keys.Chip chip = new Keys.Chip(Assets.Texts.get("setup.skill." + skill.name()),
+                        faces[skill.ordinal()], sides[skill.ordinal()], true);
+                chip.setToolTipText(Assets.Texts.get("setup.skillTip"));
+                chip.getAccessibleContext().setAccessibleName(Assets.Texts.get("setup.player", number) + ", "
+                        + Assets.Texts.get("setup.skillTip") + ": " + chip.getText());
+                group.add(chip);
+                skillChips.put(skill, chip);
+                skillLine.add(chip);
+            }
+            skillChips.get(ComputerPlayer.Skill.MEDIUM).setSelected(true);
+            skillLine.setVisible(false);
+            return skillLine;
+        }
+
+        /**
+         * Shows the line under the name when it has something to show: the skill keys of a CPU Panther.
+         */
+        private void refreshSkillLine() {
+            Color[] faces = {new Color(0xBBF7D0), new Color(0xBFDBFE), new Color(0xFECACA)};
+            skillChips.values().forEach(chip -> chip.setVisible(true));
+            skillLine.setVisible(computer);
+            skillLine.revalidate();
+        }
+
+        /**
+         * @return the skill of the CPU Panther in this row, or {@code null} for a person
+         */
+        ComputerPlayer.Skill computer() {
+            if (!computer) {
+                return null;
+            }
+            return skillChips.entrySet().stream().filter(e -> e.getValue().isSelected()).map(Map.Entry::getKey)
+                    .findFirst().orElse(ComputerPlayer.Skill.MEDIUM);
+        }
+
+        /**
+         * Makes this row a CPU Panther or a person. A CPU Panther gets a name of its own that cannot be changed, so
+         * the game can start at once, the CPU badge and the keys of its skill; a person gets back the name that was
+         * typed before.
+         *
+         * @param on {@code true} for a CPU Panther
+         */
+        void setComputer(boolean on) {
+            if (computer == on) {
+                return;
+            }
+            computer = on;
+            settingText = true;
+            if (on) {
+                personName = name.getText();
+                // The name follows the rules of every name (FR-10), so the invisible direction mark is taken off.
+                name.setText(Assets.Texts.get("setup.computerName", number).replace("\u200f", ""));
+            } else {
+                name.setText(personName);
+            }
+            settingText = false;
+            touched = false;
+            name.setEnabled(!on);
+            name.setFont(on ? Theme.Fonts.BOLD : Theme.Fonts.BASE);
+            lock.setVisible(on);
+            refreshSkillLine();
+            avatar.setBadge(on ? Assets.Texts.get("setup.who.CPU") : null);
+            kind.showChoice(on);
+            name.revalidate();
+        }
+
+        /**
+         * Shows or hides the Person / CPU switch of this row.
+         *
+         * @param visible {@code true} while the game is played against the computer
+         */
+        void showKind(boolean visible) {
+            kind.setVisible(visible);
+            refreshSkillLine();
+            name.revalidate();
+            name.repaint();
+        }
+
+        /**
+         * Empties the name, forgets that it was touched, sets the default color and makes the player a person again.
          */
         void clear(Player.Color defaultColor) {
+            setComputer(false);
+            skillChips.get(ComputerPlayer.Skill.MEDIUM).setSelected(true);
+            personName = "";
             settingText = true;
             name.setText("");
             settingText = false;
             touched = false;
             setColor(defaultColor);
+        }
+
+        /**
+         * Places the Person / CPU switch at the end of the name box and the lock right after the name, and keeps the
+         * typed name clear of the switch.
+         */
+        private final class NameBoxLayout implements LayoutManager {
+
+            @Override
+            public void addLayoutComponent(String key, Component component) {
+                // Nothing to remember: the two parts are known.
+            }
+
+            @Override
+            public void removeLayoutComponent(Component component) {
+                // Nothing to forget.
+            }
+
+            @Override
+            public Dimension preferredLayoutSize(Container parent) {
+                return parent.getSize();
+            }
+
+            @Override
+            public Dimension minimumLayoutSize(Container parent) {
+                return new Dimension(0, 0);
+            }
+
+            @Override
+            public void layoutContainer(Container parent) {
+                boolean leftToRight = name.getComponentOrientation().isLeftToRight();
+                Dimension switchSize = kind.getPreferredSize();
+                boolean inside = kind.getParent() == name;
+                int room = inside && kind.isVisible() ? switchSize.width + 12 : 0;
+                Insets wanted = new Insets(10, 14 + (leftToRight ? 0 : room), 10, 14 + (leftToRight ? room : 0));
+                if (!wanted.equals(name.getInsets())) {
+                    name.setBorder(BorderFactory.createEmptyBorder(wanted.top, wanted.left, wanted.bottom,
+                            wanted.right));
+                }
+                if (inside) {
+                    kind.setBounds(leftToRight ? name.getWidth() - 9 - switchSize.width : 9,
+                            (name.getHeight() - switchSize.height) / 2, switchSize.width, switchSize.height);
+                }
+                int text = name.getFontMetrics(name.getFont()).stringWidth(name.getText());
+                Dimension lockSize = lock.getPreferredSize();
+                int x = leftToRight ? wanted.left + text + 7 : name.getWidth() - wanted.right - text - 7 - lockSize.width;
+                lock.setBounds(x, (name.getHeight() - lockSize.height) / 2, lockSize.width, lockSize.height);
+            }
         }
 
         /**
@@ -568,6 +1244,31 @@ public final class SetupPanel extends Widgets.Background {
     }
 
     /**
+     * A small padlock, drawn after a name that cannot be changed.
+     */
+    private static final class LockMark extends JComponent {
+
+        /**
+         * Creates the mark in its fixed size.
+         */
+        LockMark() {
+            setOpaque(false);
+            setPreferredSize(new Dimension(12, 15));
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g2.setColor(Theme.textMuted());
+            g2.setStroke(new BasicStroke(1.8f));
+            g2.draw(new Arc2D.Double(2.5, 1.5, 7, 9, 0, 180, Arc2D.OPEN));
+            g2.fill(new RoundRectangle2D.Double(1, 6.5, 10, 7.5, 3, 3));
+            g2.dispose();
+        }
+    }
+
+    /**
      * Pill button showing a player's color (dot + name, NFR-05). Clicking opens a palette of named colors plus
      * "Custom color…", which accepts any color at all (TD-08).
      */
@@ -575,7 +1276,6 @@ public final class SetupPanel extends Widgets.Background {
 
         private Player.Color color;
         private Consumer<Player.Color> onPick = c -> { };
-
         /**
          * @param color initial color
          */
@@ -651,16 +1351,9 @@ public final class SetupPanel extends Widgets.Background {
             custom.setFont(Theme.Fonts.SMALL);
             custom.addActionListener(e -> {
                 popup.setVisible(false);
-                JColorChooser chooser = new JColorChooser(Theme.colorOf(color));
-                Color[] chosen = {null};
-                JDialog dialog = JColorChooser.createDialog(this, Assets.Texts.get("color.pickAny"), true, chooser,
-                        ok -> chosen[0] = chooser.getColor(), null);
-                keepAboveTaskbar(dialog);
-                dialog.setVisible(true);
-                dialog.dispose();
-                if (chosen[0] != null) {
-                    pick(Player.Color.of(chosen[0].getRGB()));
-                }
+                // PICK ANY COLOR in the look of the game.
+                ColorPickerWindow.show(this, Theme.colorOf(color))
+                        .ifPresent(chosen -> pick(Player.Color.of(chosen.getRGB())));
             });
             content.add(custom, BorderLayout.SOUTH);
             popup.add(content);
@@ -708,24 +1401,9 @@ public final class SetupPanel extends Widgets.Background {
         }
 
         /**
-         * Moves a window so it is completely on the usable screen, never behind the taskbar.
-         */
-        private void keepAboveTaskbar(Window window) {
-            GraphicsConfiguration screen = getGraphicsConfiguration();
-            if (screen == null) {
-                return;
-            }
-            Rectangle usable = usableScreen(screen);
-            Rectangle r = window.getBounds();
-            int x = Math.max(usable.x, Math.min(r.x, usable.x + usable.width - r.width));
-            int y = Math.max(usable.y, Math.min(r.y, usable.y + usable.height - r.height));
-            window.setLocation(x, y);
-        }
-
-        /**
          * Shows the chosen color and tells the setup screen.
          */
-        private void pick(Player.Color picked) {
+        void pick(Player.Color picked) {
             setColor(picked);
             onPick.accept(picked);
         }
@@ -844,6 +1522,8 @@ public final class SetupPanel extends Widgets.Background {
 
         private Color color;
         private final int size;
+        /** A short word on a small tag at the bottom corner, e.g. "CPU"; {@code null} for none. */
+        private String badge;
 
         /**
          * @param color fur color, or {@code null} for the black logo panther
@@ -866,11 +1546,35 @@ public final class SetupPanel extends Widgets.Background {
             repaint();
         }
 
+        /**
+         * @param badge a short word shown on a small tag at the bottom corner of the picture, or {@code null} for none
+         */
+        public void setBadge(String badge) {
+            this.badge = badge;
+            repaint();
+        }
+
         @Override
         protected void paintComponent(Graphics g) {
             Graphics2D g2 = (Graphics2D) g.create();
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             Theme.Panther.paintAvatar(g2, getWidth() / 2.0, getHeight() / 2.0, size * 0.9, color, GLOW * 0.6);
+            if (badge != null) {
+                g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+                g2.setFont(Theme.Fonts.SMALL.deriveFont(9.5f));
+                FontMetrics fm = g2.getFontMetrics();
+                double w = fm.stringWidth(badge) + 7;
+                double h = fm.getAscent() + 3;
+                double x = getComponentOrientation().isLeftToRight() ? getWidth() - w - 1 : 1;
+                double y = getHeight() - h - 1;
+                RoundRectangle2D tag = new RoundRectangle2D.Double(x, y, w, h, 6, 6);
+                g2.setColor(Theme.Brand.CYAN);
+                g2.fill(tag);
+                g2.setColor(Theme.Brand.INK);
+                g2.setStroke(new BasicStroke(1.6f));
+                g2.draw(tag);
+                g2.drawString(badge, (float) (x + 3.5), (float) (y + fm.getAscent() + 0.5));
+            }
             g2.dispose();
         }
     }
