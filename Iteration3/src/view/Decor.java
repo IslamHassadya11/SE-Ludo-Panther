@@ -57,6 +57,60 @@ final class Decor {
      * A screen title: white comic letters with an ink outline and a hard shadow, pink under the first word and blue
      * under the rest.
      */
+    /**
+     * Paints the cover of a song in its rounded tile, filling the tile and cut to its corners.
+     *
+     * @param g2    where to paint
+     * @param cover the cover's picture
+     * @param tile  the tile of the cover
+     */
+    static void paintCover(Graphics2D g2, Image cover, RoundRectangle2D tile) {
+        Graphics2D g = (Graphics2D) g2.create();
+        g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+        g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
+        g.clip(tile);
+        Rectangle2D at = tile.getBounds2D();
+        g.drawImage(cover, (int) Math.floor(at.getX()), (int) Math.floor(at.getY()), (int) Math.ceil(at.getWidth()) + 1,
+                (int) Math.ceil(at.getHeight()) + 1, null);
+        g.dispose();
+    }
+
+    /**
+     * The sign of the Question Magnifier, as in the approved statistics page: a magnifying glass in a white circle.
+     *
+     * @param size the width and height of the circle
+     * @return the sign
+     */
+    static JComponent magnifierBadge(int size) {
+        JComponent badge = new JComponent() {
+            @Override
+            protected void paintComponent(Graphics g) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                smooth(g2);
+                double d = Math.min(getWidth(), getHeight()) - 3;
+                g2.setColor(Color.WHITE);
+                g2.fill(new Ellipse2D.Double(1.5, 1.5, d, d));
+                g2.setColor(new Color(0xC4B5FD));
+                g2.setStroke(new BasicStroke(2f));
+                g2.draw(new Ellipse2D.Double(1.5, 1.5, d, d));
+                double c = 1.5 + d / 2;
+                double r = d * 0.2;
+                double lx = c - d * 0.07;
+                double ly = c - d * 0.07;
+                g2.setColor(new Color(0x7B3FE4));
+                g2.setStroke(new BasicStroke((float) (d * 0.075), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                g2.draw(new Ellipse2D.Double(lx - r, ly - r, 2 * r, 2 * r));
+                double edge = r / Math.sqrt(2);
+                g2.setStroke(new BasicStroke((float) (d * 0.11), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                g2.draw(new java.awt.geom.Line2D.Double(lx + edge + 1, ly + edge + 1, lx + edge + d * 0.17,
+                        ly + edge + d * 0.17));
+                g2.dispose();
+            }
+        };
+        badge.setPreferredSize(new Dimension(size, size));
+        return badge;
+    }
+
     static final class ComicTitle extends JComponent {
         private String text;
         private float size;
@@ -144,6 +198,374 @@ final class Decor {
     }
 
     /**
+     * A word in comic letters filled with a color of its own, with an ink outline and a hard ink shadow, as the
+     * ADDED! and EXPORTED! titles.
+     */
+    static final class ComicWord extends JComponent {
+        private final String text;
+        private final float size;
+        private final Color fill;
+
+        /**
+         * @param text the word
+         * @param size font size
+         * @param fill the color of the letters
+         */
+        ComicWord(String text, float size, Color fill) {
+            this.text = text;
+            this.size = size;
+            this.fill = fill;
+            setOpaque(false);
+        }
+
+        /**
+         * Gives the drawn word a name that screen readers can read.
+         */
+        @Override
+        public javax.accessibility.AccessibleContext getAccessibleContext() {
+            if (accessibleContext == null) {
+                accessibleContext = new AccessibleJComponent() {
+                    @Override
+                    public javax.accessibility.AccessibleRole getAccessibleRole() {
+                        return javax.accessibility.AccessibleRole.LABEL;
+                    }
+
+                    @Override
+                    public String getAccessibleName() {
+                        return text;
+                    }
+                };
+            }
+            return accessibleContext;
+        }
+
+        private Font font() {
+            return Theme.Fonts.comicFont(size, text);
+        }
+
+        @Override
+        public Dimension getPreferredSize() {
+            Rectangle2D b = textBounds(text, font());
+            return new Dimension((int) b.getWidth() + 16, (int) b.getHeight() + 14);
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            smooth(g2);
+            TextLayout layout = new TextLayout(text, font(), g2.getFontRenderContext());
+            Rectangle2D b = layout.getBounds();
+            boolean rightToLeft = !getComponentOrientation().isLeftToRight();
+            double x = rightToLeft ? getWidth() - b.getWidth() - b.getX() - 10 : 4 - b.getX();
+            double y = (getHeight() - b.getHeight()) / 2 - b.getY() - 3;
+            Shape letters = layout.getOutline(AffineTransform.getTranslateInstance(x, y));
+            float line = Math.max(2.5f, size / 14f);
+            g2.setColor(Theme.Comic.inkColor());
+            g2.fill(AffineTransform.getTranslateInstance(3, 3.5).createTransformedShape(letters));
+            g2.setStroke(new BasicStroke(line, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            g2.draw(letters);
+            g2.setColor(fill);
+            g2.fill(letters);
+            g2.dispose();
+        }
+    }
+
+    /**
+     * The red round close button of the message cards: a white X on red, with an ink line, in both looks.
+     */
+    static final class RedClose extends JButton {
+
+        /**
+         * @param size width and height of the circle
+         */
+        RedClose(int size) {
+            setContentAreaFilled(false);
+            setBorderPainted(false);
+            setFocusPainted(false);
+            setOpaque(false);
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            setPreferredSize(new Dimension(size, size));
+            setToolTipText(Assets.Texts.get("common.close"));
+            getAccessibleContext().setAccessibleName(Assets.Texts.get("common.close"));
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            smooth(g2);
+            int d = Math.min(getWidth(), getHeight()) - 3;
+            g2.setColor(getModel().isRollover() ? new Color(0xFF7A88) : new Color(0xFF4D5E));
+            g2.fillOval(1, 1, d, d);
+            g2.setColor(Theme.Comic.inkColor());
+            g2.setStroke(new BasicStroke(2.4f));
+            g2.drawOval(1, 1, d, d);
+            double m = d / 2.0 + 1;
+            double arm = d * 0.18;
+            g2.setColor(Color.WHITE);
+            g2.setStroke(new BasicStroke(2.8f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            g2.draw(new java.awt.geom.Line2D.Double(m - arm, m - arm, m + arm, m + arm));
+            g2.draw(new java.awt.geom.Line2D.Double(m - arm, m + arm, m + arm, m - arm));
+            g2.dispose();
+        }
+    }
+
+    /**
+     * A scroll bar in the look of the game's ribbon: a white track with a dark frame, and on it a handle that runs
+     * from pink through purple to cyan, with a dark frame of its own. It has no arrow keys.
+     */
+    static final class RibbonScrollBar extends javax.swing.plaf.basic.BasicScrollBarUI {
+
+        /** The width of the bar, with the room that keeps it off the edge. */
+        static final int WIDTH = 22;
+        private static final int INSET = 3;
+
+        /**
+         * Gives the vertical scroll bar of a scroll pane this look.
+         *
+         * @param pane the scroll pane
+         */
+        static void on(JScrollPane pane) {
+            JScrollBar bar = pane.getVerticalScrollBar();
+            bar.setUI(new RibbonScrollBar());
+            bar.setOpaque(false);
+        }
+
+        @Override
+        public Dimension getPreferredSize(JComponent c) {
+            return new Dimension(WIDTH, 10);
+        }
+
+        private static JButton noKey() {
+            JButton none = new JButton();
+            Dimension zero = new Dimension(0, 0);
+            none.setPreferredSize(zero);
+            none.setMinimumSize(zero);
+            none.setMaximumSize(zero);
+            return none;
+        }
+
+        @Override
+        protected JButton createDecreaseButton(int orientation) {
+            return noKey();
+        }
+
+        @Override
+        protected JButton createIncreaseButton(int orientation) {
+            return noKey();
+        }
+
+        @Override
+        protected Dimension getMinimumThumbSize() {
+            return new Dimension(WIDTH, 36);
+        }
+
+        @Override
+        protected void paintTrack(Graphics g, JComponent c, Rectangle track) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            smooth(g2);
+            double inset = INSET;
+            RoundRectangle2D shape = new RoundRectangle2D.Double(track.x + inset, track.y + inset,
+                    track.width - 2 * inset - 1, track.height - 2 * inset - 1, 8, 8);
+            g2.setColor(face());
+            g2.fill(shape);
+            g2.setColor(Theme.Comic.inkColor());
+            g2.setStroke(new BasicStroke(2f));
+            g2.draw(shape);
+            g2.dispose();
+        }
+
+        @Override
+        protected void paintThumb(Graphics g, JComponent c, Rectangle thumb) {
+            if (thumb.isEmpty() || !c.isEnabled()) {
+                return;
+            }
+            Graphics2D g2 = (Graphics2D) g.create();
+            smooth(g2);
+            double inset = INSET;
+            double gap = 2.5;
+            double x = thumb.x + inset + gap;
+            double y = thumb.y + inset + gap;
+            double w = thumb.width - 2 * inset - 2 * gap - 1;
+            double h = thumb.height - 2 * inset - 2 * gap - 1;
+            RoundRectangle2D shape = new RoundRectangle2D.Double(x, y, w, h, 6, 6);
+            g2.setPaint(new LinearGradientPaint(0, (float) y, 0, (float) (y + h), new float[]{0f, 0.52f, 1f},
+                    new Color[]{Theme.Brand.PINK, Theme.Brand.PURPLE, Theme.Brand.CYAN}));
+            g2.fill(shape);
+            g2.setColor(Theme.Comic.inkColor());
+            g2.setStroke(new BasicStroke(1.6f));
+            g2.draw(shape);
+            g2.dispose();
+        }
+    }
+
+    /**
+     * The title of a window on the ribbon of the game: white comic letters with an ink outline and a hard shadow,
+     * pink under the first word and blue under the rest (the letters of {@link ComicTitle}), on a band that runs
+     * from pink through purple to cyan with a folded end on each side. A short text, such as the number of a
+     * question, can sit on a yellow sticker at the top corner of the band where reading ends.
+     */
+    static final class RibbonTitle extends JComponent {
+
+        /** How far each folded end shows beyond the band, and how far it hangs under it. */
+        private static final int FOLD = 30;
+        private static final int HANG = 12;
+        /** The room the sticker takes above the band and beside it. */
+        private static final int STICKER_RISE = 16;
+        private static final int STICKER_OUT = 44;
+
+        private final String text;
+        private final float size;
+        private final String sticker;
+
+        /**
+         * @param text    the title
+         * @param size    font size
+         * @param sticker the words on the yellow sticker, or {@code null} for no sticker
+         */
+        RibbonTitle(String text, float size, String sticker) {
+            this.text = text;
+            this.size = size;
+            this.sticker = sticker == null || sticker.isBlank() ? null : sticker;
+            setOpaque(false);
+            setAlignmentX(CENTER_ALIGNMENT);
+        }
+
+        /**
+         * @return the title on the ribbon
+         */
+        String text() {
+            return text;
+        }
+
+        /**
+         * @return the words on the sticker, or {@code null} if the ribbon has none
+         */
+        String sticker() {
+            return sticker;
+        }
+
+        private Font font() {
+            return Theme.Fonts.comicFont(size, text);
+        }
+
+        /**
+         * @return the width and height of the band: the letters with room around them
+         */
+        private Dimension band() {
+            Rectangle2D b = textBounds(text, font());
+            return new Dimension((int) b.getWidth() + 84, (int) b.getHeight() + 30);
+        }
+
+        @Override
+        public Dimension getPreferredSize() {
+            Dimension band = band();
+            // The same room on both sides, so the band stays in the middle with or without a sticker.
+            int side = FOLD + (sticker == null ? 0 : STICKER_OUT);
+            return new Dimension(band.width + 2 * side, band.height + HANG + 4 + (sticker == null ? 0 : STICKER_RISE));
+        }
+
+        @Override
+        public Dimension getMaximumSize() {
+            return getPreferredSize();
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            smooth(g2);
+            Color ink = Theme.Comic.inkColor();
+            Dimension band = band();
+            double bx = (getWidth() - band.width) / 2.0;
+            double by = sticker == null ? 2 : STICKER_RISE;
+            boolean leftToRight = getComponentOrientation().isLeftToRight();
+
+            // The folded ends, behind the band: each a little lower, with a notch cut into its far side.
+            Color[] ends = {new Color(0xC2187A), new Color(0x128CA8)};
+            for (int k = 0; k < 2; k++) {
+                double near = k == 0 ? bx + 14 : bx + band.width - 14;
+                double far = k == 0 ? bx - FOLD : bx + band.width + FOLD;
+                double notch = k == 0 ? far + 16 : far - 16;
+                Path2D end = new Path2D.Double();
+                end.moveTo(near, by + HANG);
+                end.lineTo(far, by + HANG);
+                end.lineTo(notch, by + HANG + band.height / 2.0);
+                end.lineTo(far, by + HANG + band.height);
+                end.lineTo(near, by + HANG + band.height);
+                end.closePath();
+                g2.setColor(ends[k]);
+                g2.fill(end);
+                g2.setColor(ink);
+                g2.setStroke(new BasicStroke(2.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                g2.draw(end);
+            }
+            RoundRectangle2D bar = new RoundRectangle2D.Double(bx, by, band.width, band.height, 12, 12);
+            g2.setPaint(new LinearGradientPaint((float) bx, 0, (float) (bx + band.width), 0, new float[]{0f, 0.52f, 1f},
+                    new Color[]{Theme.Brand.PINK, Theme.Brand.PURPLE, Theme.Brand.CYAN}));
+            g2.fill(bar);
+            g2.setColor(ink);
+            g2.setStroke(new BasicStroke(2.8f));
+            g2.draw(bar);
+
+            // The letters: a hard shadow in two colors, an ink outline, white faces.
+            TextLayout layout = new TextLayout(text, font(), g2.getFontRenderContext());
+            Rectangle2D b = layout.getBounds();
+            double x = bx + (band.width - b.getWidth()) / 2 - b.getX() - 2;
+            double y = by + (band.height - b.getHeight()) / 2 - b.getY() - 2;
+            Shape letters = layout.getOutline(AffineTransform.getTranslateInstance(x, y));
+            double drop = Math.max(2.5, size / 11) * 1.1;
+            Shape shadow = AffineTransform.getTranslateInstance(drop, drop * 1.2).createTransformedShape(letters);
+            float line = Math.max(3f, size / 8f);
+            Rectangle r = letters.getBounds();
+            int cut = text.indexOf(' ');
+            double split = cut < 0 ? r.x + r.width / 2.0
+                    : x + new TextLayout(text.substring(0, cut + 1), font(), g2.getFontRenderContext()).getAdvance();
+            Shape clip = g2.getClip();
+            for (int k = 0; k < 2; k++) {
+                g2.setClip(clip);
+                g2.clip(k == 0 ? new Rectangle2D.Double(0, 0, split, getHeight())
+                        : new Rectangle2D.Double(split, 0, getWidth(), getHeight()));
+                g2.setColor(k == 0 ? new Color(0xEC4899) : new Color(0x2563EB));
+                g2.fill(shadow);
+                g2.setColor(ink);
+                g2.setStroke(new BasicStroke(line * 0.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                g2.draw(shadow);
+            }
+            g2.setClip(clip);
+            g2.setStroke(new BasicStroke(line, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            g2.setColor(ink);
+            g2.draw(letters);
+            g2.setColor(Color.WHITE);
+            g2.fill(letters);
+
+            if (sticker != null) {
+                // The yellow sticker: a little turned, on the top corner where reading ends.
+                Font small = Theme.Fonts.comicFont(size * 0.56f, sticker);
+                TextLayout words = new TextLayout(sticker, small, g2.getFontRenderContext());
+                Rectangle2D wb = words.getBounds();
+                double w = wb.getWidth() + 24;
+                double h = wb.getHeight() + 14;
+                double cx = leftToRight ? bx + band.width + 6 : bx - 6;
+                double cy = by + 4;
+                AffineTransform before = g2.getTransform();
+                g2.rotate(Math.toRadians(leftToRight ? 7 : -7), cx, cy);
+                RoundRectangle2D back = new RoundRectangle2D.Double(cx - w / 2 + 3, cy - h / 2 + 3, w, h, 12, 12);
+                g2.setColor(ink);
+                g2.fill(back);
+                RoundRectangle2D face = new RoundRectangle2D.Double(cx - w / 2, cy - h / 2, w, h, 12, 12);
+                g2.setColor(new Color(0xFDE047));
+                g2.fill(face);
+                g2.setColor(ink);
+                g2.setStroke(new BasicStroke(2.6f));
+                g2.draw(face);
+                g2.setColor(new Color(0x1B143A));
+                words.draw(g2, (float) (cx - wb.getCenterX()), (float) (cy - wb.getCenterY()));
+                g2.setTransform(before);
+            }
+            g2.dispose();
+        }
+    }
+
+    /**
      * White comic letters on a pink to blue ribbon with folded tails.
      */
     static final class Ribbon extends JComponent {
@@ -160,12 +582,61 @@ final class Decor {
             setAlignmentX(CENTER_ALIGNMENT);
         }
 
+        /** The two colors of the band of the ribbon, or {@code null} for the usual ribbon. */
+        private Color[] bandColors;
+
+        /**
+         * Gives the ribbon one band in two colors with a notch cut in both ends, an ink line and white letters on an
+         * ink shadow, as the title of the question statistics has.
+         *
+         * @param colors the two colors of the band, or {@code null} for the usual ribbon
+         */
+        void setBand(Color[] colors) {
+            bandColors = colors;
+            revalidate();
+            repaint();
+        }
+
+        /**
+         * Paints the ribbon with its band in two colors (see {@link #setBand}).
+         */
+        private void paintBand(Graphics2D g2) {
+            double w = getWidth() - 1;
+            double h = getHeight() - 1;
+            Path2D band = new Path2D.Double();
+            band.moveTo(0.5, 0.5);
+            band.lineTo(w, 0.5);
+            band.lineTo(w * 0.96, h / 2);
+            band.lineTo(w, h);
+            band.lineTo(0.5, h);
+            band.lineTo(w * 0.04, h / 2);
+            band.closePath();
+            g2.setPaint(new GradientPaint(0, 0, bandColors[0], (float) w, 0, bandColors[1]));
+            g2.fill(band);
+            g2.setColor(Theme.Comic.inkColor());
+            g2.setStroke(new BasicStroke(3f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            g2.draw(band);
+            Font f = Keys.ComicLook.comic(size, text, 2);
+            FontMetrics fm = g2.getFontMetrics(f);
+            double baseline = h / 2 - new TextLayout(text, f, g2.getFontRenderContext()).getBounds().getCenterY();
+            double x = (w - fm.stringWidth(text)) / 2;
+            g2.setFont(f);
+            g2.setColor(Theme.Comic.inkColor());
+            g2.drawString(text, (float) (x + 2), (float) (baseline + 2));
+            g2.setColor(Color.WHITE);
+            g2.drawString(text, (float) x, (float) baseline);
+        }
+
         private Font font() {
             return Theme.Fonts.comicFont(size, text);
         }
 
         @Override
         public Dimension getPreferredSize() {
+            if (bandColors != null) {
+                FontMetrics fm = getFontMetrics(Keys.ComicLook.comic(size, text, 2));
+                return new Dimension(fm.stringWidth(text) + 44 + 6, (int) Math.ceil(size * 1.15) + 8 + 6);
+            }
             FontMetrics fm = getFontMetrics(font());
             return new Dimension(fm.stringWidth(text) + 120, (int) (size * 1.9) + 14);
         }
@@ -179,6 +650,11 @@ final class Decor {
         protected void paintComponent(Graphics g) {
             Graphics2D g2 = (Graphics2D) g.create();
             smooth(g2);
+            if (bandColors != null) {
+                paintBand(g2);
+                g2.dispose();
+                return;
+            }
             Color ink = Theme.Comic.inkColor();
             double w = getWidth();
             double bandHeight = size * 1.6;
@@ -291,6 +767,8 @@ final class Decor {
      */
     static final class Counter extends JComponent {
         private final JTable table;
+        /** Which rows of the table's model are counted at all; the rows of the other games are left out. */
+        private java.util.function.IntPredicate counted = row -> true;
 
         /**
          * @param table the table whose games are counted; the counter is drawn again when its contents change, and
@@ -302,15 +780,27 @@ final class Decor {
             table.getModel().addTableModelListener(e -> repaint());
         }
 
+        /**
+         * @param rows which rows of the table's model are counted at all
+         */
+        void setCounted(java.util.function.IntPredicate rows) {
+            counted = rows;
+            repaint();
+        }
+
         @Override
         protected void paintComponent(Graphics g) {
             Graphics2D g2 = (Graphics2D) g.create();
             smooth(g2);
             Color ink = Theme.Comic.inkColor();
             int shown = table.getRowCount();
-            int total = table.getModel().getRowCount();
+            int total = 0;
             int[] perLevel = new int[Game.Level.values().length];
-            for (int r = 0; r < total; r++) {
+            for (int r = 0; r < table.getModel().getRowCount(); r++) {
+                if (!counted.test(r)) {
+                    continue;
+                }
+                total++;
                 if (table.getModel().getValueAt(r, 1) instanceof Game.Level level) {
                     perLevel[level.ordinal()]++;
                 }
@@ -352,6 +842,47 @@ final class Decor {
      * pill of its color, the date, a medal with the place before each player's name, and the duration with a clock.
      */
     static final class HistoryCell extends DefaultTableCellRenderer {
+
+        /**
+         * The names of one place of a game: one name, or the two players of a pair in 2 vs 2.
+         *
+         * @param names the players who have this place
+         * @param place the place, from 1
+         */
+        record Places(java.util.List<String> names, int place) {
+
+            @Override
+            public String toString() {
+                return String.join(" & ", names);
+            }
+        }
+
+        /**
+         * Draws the mode of a game as a pill in its own color.
+         */
+        private static void paintMode(Graphics2D g2, model.GameHistory.Mode mode, double w, double mid, Color ink) {
+            String t = Assets.Texts.get("history.mode." + mode.name());
+            g2.setFont(Theme.Fonts.baseFont(12, true));
+            FontMetrics fm = g2.getFontMetrics();
+            double pw = fm.stringWidth(t) + 22;
+            double ph = 22;
+            double px = (w - pw) / 2;
+            double py = mid - ph / 2;
+            RoundRectangle2D pill = new RoundRectangle2D.Double(px, py, pw, ph, ph, ph);
+            g2.setColor(switch (mode) {
+                case TEAMS -> new Color(0xFFB3E6);
+                case ELIMINATION -> new Color(0xFFC58F);
+                case COMPUTER -> new Color(0xA9ECFF);
+                default -> Color.WHITE;
+            });
+            g2.fill(pill);
+            g2.setColor(ink);
+            g2.setStroke(new BasicStroke(1.6f));
+            g2.draw(pill);
+            g2.setColor(new Color(0x1E1B3A));
+            g2.drawString(t, (float) (px + 11), (float) (py + (ph + fm.getAscent() - fm.getDescent()) / 2));
+        }
+
         private static final DateTimeFormatter WHEN = DateTimeFormatter.ofPattern("dd/MM/yyyy  HH:mm");
         /** Gold, silver, bronze and a light violet for the fourth place. */
         private static final Color[] MEDALS = {new Color(0xFFD23F), new Color(0xD6DCE5), new Color(0xF59E5B),
@@ -368,7 +899,7 @@ final class Decor {
             super.getTableCellRendererComponent(t, "", false, false, r, c);
             value = v;
             row = r;
-            column = c;
+            column = t.convertColumnIndexToModel(c);
             setOpaque(false);
             return this;
         }
@@ -380,7 +911,7 @@ final class Decor {
             int w = getWidth();
             int h = getHeight();
             boolean light = Theme.mode() == Theme.Mode.LIGHT;
-            Color stripe = light ? new Color(0xF6F0FF) : Theme.mix(Theme.surface(), Color.WHITE, 0.05);
+            Color stripe = light ? new Color(0xF6F0FF) : Theme.mix(Color.WHITE, Theme.surface(), 0.05);
             g2.setColor(row % 2 == 0 ? face() : stripe);
             g2.fillRect(0, 0, w, h);
             g2.setColor(light ? new Color(0xE4DAF7) : Theme.gridColor());
@@ -390,10 +921,21 @@ final class Decor {
             Font bold = Theme.Fonts.baseFont(15, true);
             Font plain = Theme.Fonts.baseFont(15, false);
             g2.setColor(Theme.text());
-            if (value instanceof Integer id) {
-                String t = "#" + id;
+            if (value instanceof Integer || column == 0 && value instanceof String) {
+                String t = "#" + value;
                 g2.setFont(Theme.Fonts.comicFont(20f, t));
                 centered(g2, t, w, mid);
+            } else if (value instanceof model.GameHistory.Mode mode) {
+                paintMode(g2, mode, w, mid, ink);
+            } else if (value instanceof Places places) {
+                if (places.names().size() == 1) {
+                    paintPlace(g2, places.place() - 1, places.names().get(0), w, mid, bold);
+                } else {
+                    // The two players of a pair, one over the other, with the place they share.
+                    Font small = Theme.Fonts.baseFont(13, true);
+                    paintPlace(g2, places.place() - 1, places.names().get(0), w, mid - 10, small);
+                    paintPlace(g2, places.place() - 1, places.names().get(1), w, mid + 10, small);
+                }
             } else if (value instanceof Game.Level level) {
                 String t = Assets.Texts.level(level);
                 g2.setFont(Theme.Fonts.baseFont(13, true));
