@@ -1,5 +1,10 @@
 package model;
 
+import java.io.IOException;
+import java.io.StringReader;
+import java.io.StringWriter;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -22,11 +27,20 @@ import java.util.Set;
  * history, so only finished games count: not quit games and not the admin's test games.
  * <p>The leaderboard is built from the game history that is already saved: the wins, the games and the win rate of
  * every name in it.</p>
+ * <p>The file {@value #FILE_NAME} is encrypted with AES-256-GCM, so an achievement cannot be given by hand. A file that
+ * was changed outside the game is kept aside as {@code achievements.dat.damaged}, and new achievements are counted from
+ * then.</p>
  */
 public final class Achievements {
 
     /** Name of the file of the achievements in the data folder. */
-    public static final String FILE_NAME = "achievements.properties";
+    public static final String FILE_NAME = "achievements.dat";
+    /** The readable file of earlier versions; it is moved into the encrypted file once. */
+    public static final String OLD_FILE_NAME = "achievements.properties";
+    /** Header of the encrypted file. */
+    private static final byte[] HEADER = "PLAC1".getBytes(StandardCharsets.US_ASCII);
+    /** What the key of the file is made from. */
+    private static final String KEY_PURPOSE = "achievements";
     /** The right answers in one game for Professor. */
     public static final int PROFESSOR_ANSWERS = 10;
     /** A win in less playing time than this is Speedy. */
@@ -68,6 +82,8 @@ public final class Achievements {
     }
 
     private final Path file;
+    /** What was done last with a file that had been changed outside the game, until it is taken. */
+    private FileProtection.Repair repair = FileProtection.Repair.NONE;
 
     /**
      * @param directory the data folder
@@ -77,23 +93,39 @@ public final class Achievements {
     }
 
     /**
+     * @return what the game did with the file if it had been changed outside the game since this was last asked, so it
+     *         can be told once
+     */
+    public FileProtection.Repair takeRepair() {
+        FileProtection.Repair done = repair;
+        repair = FileProtection.Repair.NONE;
+        return done;
+    }
+
+    /**
      * Checks the players of a finished game and keeps every achievement one of them unlocked for the first time.
+     * Computer players get none, and in 2 vs 2 both players of the winning pair count as winners.
      *
      * @param game a game that was played to the end
      * @param day  the day it ended
      * @return the achievements unlocked now, by player name
      */
     public Map<String, Set<Achievement>> record(Game game, LocalDate day) {
-        Map<String, Set<Achievement>> unlocked = new HashMap<>();
+        Map<String, Set<Achievement>> unlocked = new java.util.LinkedHashMap<>();
         if (!game.isOver() || game.wasQuitEarly() || game.isTestGame()) {
             return unlocked;
         }
         Properties p = read();
         GameStats stats = game.stats();
-        Player winner = game.winner().orElse(null);
+        // In 2 vs 2 both players of the winning pair have won.
+        List<Player> winners = game.winners();
         for (Player player : game.players()) {
+            if (player.computer().isPresent()) {
+                // Computer players get no achievements.
+                continue;
+            }
             Set<Achievement> now = EnumSet.noneOf(Achievement.class);
-            boolean won = player == winner;
+            boolean won = winners.contains(player);
             if (stats.captures(player) > 0) {
                 now.add(Achievement.FIRST_BLOOD);
             }
@@ -129,7 +161,7 @@ public final class Achievements {
                 }
             }
         }
-        FileProtection.writeProperties(file, p, "Panther Ludo achievements: player.achievement=day it was unlocked");
+        write(p);
         return unlocked;
     }
 
@@ -155,7 +187,8 @@ public final class Achievements {
     }
 
     /**
-     * Builds the leaderboard from the game history: most wins first, then the higher win rate, then by name.
+     * Builds the leaderboard from the game history: most wins first, then the higher win rate, then by name. Computer
+     * players are left out, and in 2 vs 2 both players of the winning pair get the win.
      *
      * @param games the finished games of the history
      * @return one row per player
@@ -163,10 +196,15 @@ public final class Achievements {
     public static List<Standing> leaderboard(List<GameHistory.GameRecord> games) {
         Map<String, int[]> counts = new HashMap<>();
         for (GameHistory.GameRecord game : games) {
-            for (int i = 0; i < game.placeNames().size(); i++) {
-                int[] count = counts.computeIfAbsent(game.placeNames().get(i), n -> new int[2]);
+            for (String name : game.placeNames()) {
+                // Computer players are not on the leaderboard.
+                if (game.computers().contains(name)) {
+                    continue;
+                }
+                int[] count = counts.computeIfAbsent(name, n -> new int[2]);
                 count[1]++;
-                if (i == 0) {
+                // In 2 vs 2 both players of the winning pair have won.
+                if (game.winners().contains(name)) {
                     count[0]++;
                 }
             }
@@ -183,13 +221,45 @@ public final class Achievements {
      * @return the saved achievements, or none if the file is missing or cannot be read
      */
     private Properties read() {
-        if (!Files.isRegularFile(file)) {
-            return new Properties();
-        }
         try {
-            return FileProtection.readProperties(file);
-        } catch (RuntimeException e) {
-            return new Properties();
+            if (Files.isRegularFile(file)) {
+                java.util.Optional<String> text = FileProtection.readEncryptedText(file, KEY_PURPOSE, HEADER);
+                if (text.isEmpty()) {
+                    // Changed outside the game: kept aside, and new achievements are counted from now.
+                    FileProtection.keepAside(file);
+                    repair = FileProtection.Repair.STARTED_AGAIN;
+                    return new Properties();
+                }
+                Properties p = new Properties();
+                p.load(new StringReader(text.get()));
+                return p;
+            }
+            Path old = file.resolveSibling(OLD_FILE_NAME);
+            if (Files.isRegularFile(old)) {
+                // The readable file of an earlier version is moved into the encrypted file once.
+                Properties p = FileProtection.readProperties(old);
+                write(p);
+                Files.delete(old);
+                return p;
+            }
+        } catch (IOException | RuntimeException e) {
+            // A file that cannot be read gives no achievements.
+        }
+        return new Properties();
+    }
+
+    /**
+     * Saves the achievements, encrypted, replacing the file in one step.
+     *
+     * @throws UncheckedIOException if the file cannot be written
+     */
+    private void write(Properties p) {
+        try {
+            StringWriter text = new StringWriter();
+            p.store(text, "Panther Ludo achievements: player.achievement=day it was unlocked");
+            FileProtection.writeEncryptedText(file, text.toString(), KEY_PURPOSE, HEADER);
+        } catch (IOException e) {
+            throw new UncheckedIOException("Cannot save " + file.getFileName(), e);
         }
     }
 
