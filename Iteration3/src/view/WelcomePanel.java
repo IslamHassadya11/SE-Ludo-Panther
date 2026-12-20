@@ -50,20 +50,38 @@ public final class WelcomePanel extends Widgets.Background {
     private final List<ActionListener> onExit = new ArrayList<>();
 
     /**
-     * Builds the screen.
+     * Builds the entry screen: the logo, the question, and the three cards.
      */
     public WelcomePanel() {
         super(new BorderLayout());
+        guest.setGradient(new Color(0x2563EB), new Color(0x38BDF8));
+        admin.setGradient(new Color(0xE83E8C), new Color(0xFF8FC8));
+        exit.setGradient(Theme.Brand.RED, new Color(0xFF7AA8));
+        guest.addActionListener(e -> runAction(onGuest));
+        admin.addActionListener(e -> runAction(onAdmin));
+        exit.addActionListener(e -> runAction(onExit));
+        build();
+    }
 
+    /**
+     * Arranges the screen: the logo, the question and its ribbon over two cards side by side with the exit card under
+     * them.
+     */
+    private void build() {
+        removeAll();
+        buildForComputer();
+        Assets.Texts.applyOrientation(this);
+        revalidate();
+        repaint();
+    }
+
+    private void buildForComputer() {
         JPanel center = new JPanel(new GridBagLayout());
         center.setOpaque(false);
         JPanel column = new JPanel();
         column.setOpaque(false);
         column.setLayout(new BoxLayout(column, BoxLayout.Y_AXIS));
 
-        guest.setGradient(new Color(0x2563EB), new Color(0x38BDF8));
-        admin.setGradient(new Color(0xE83E8C), new Color(0xFF8FC8));
-        exit.setGradient(Theme.Brand.RED, new Color(0xFF7AA8));
         JComponent title = new Decor.ComicTitle(Assets.Texts.get("welcome.who"), 50f);
         // The line under the title on a pink and blue ribbon, without its full stop.
         JComponent ribbon = new Decor.Ribbon(Assets.Texts.get("welcome.pick").replace(".", "")
@@ -77,12 +95,16 @@ public final class WelcomePanel extends Widgets.Background {
                 Assets.Texts.get("welcome.adminText"), admin, 230, onAdmin);
         EntryCard exitCard = new EntryCard(Theme.error(), new ExitSign(58), Assets.Texts.get("welcome.exitTitle"),
                 Theme.Brand.RED, new Color(0xFF7AA8), Assets.Texts.get("welcome.exitText"), exit, 200, onExit);
-        guest.addActionListener(e -> runAction(onGuest));
-        admin.addActionListener(e -> runAction(onAdmin));
-        exit.addActionListener(e -> runAction(onExit));
 
-        // The two choices side by side, and the smaller Exit card in the middle under them.
-        JPanel cards = new JPanel(new GridBagLayout());
+        // The two choices side by side, and the smaller Exit card in the middle under them. The column never makes
+        // them smaller than they need to be: their size is measured again whenever it is asked for, because the
+        // comic letters of Hebrew and Arabic are taller than the English ones.
+        JPanel cards = new JPanel(new GridBagLayout()) {
+            @Override
+            public Dimension getMaximumSize() {
+                return getPreferredSize();
+            }
+        };
         cards.setOpaque(false);
         JPanel two = new JPanel(new GridLayout(1, 2, 34, 0));
         two.setOpaque(false);
@@ -97,10 +119,10 @@ public final class WelcomePanel extends Widgets.Background {
         c.fill = GridBagConstraints.NONE;
         cards.add(exitCard, c);
 
+        logo.setLogoSize(190);
         for (JComponent part : new JComponent[]{logo, title, ribbon, cards}) {
             part.setAlignmentX(Component.CENTER_ALIGNMENT);
         }
-        cards.setMaximumSize(cards.getPreferredSize());
         column.add(logo);
         column.add(title);
         column.add(Box.createVerticalStrut(4));
@@ -109,9 +131,11 @@ public final class WelcomePanel extends Widgets.Background {
         column.add(cards);
         center.add(column);
         add(center, BorderLayout.CENTER);
-        Assets.Texts.applyOrientation(this);
     }
 
+    /**
+     * Keeps the logo the right size for the height of the window.
+     */
     @Override
     public void doLayout() {
         // The logo grows with the window (up to its full sharp size) and shrinks on small screens.
@@ -196,8 +220,28 @@ public final class WelcomePanel extends Widgets.Background {
             this.shadow = shadow;
             setOpaque(false);
             setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            addMouseListener(new MouseAdapter() {
+                @Override
+                public void mouseEntered(MouseEvent e) {
+                    hoverTarget = 1;
+                    animation.start();
+                }
+
+                @Override
+                public void mouseExited(MouseEvent e) {
+                    hoverTarget = 0;
+                    animation.start();
+                }
+
+                @Override
+                public void mouseClicked(MouseEvent e) {
+                    Assets.Sound.play(Assets.Sound.Effect.CLICK);
+                    runAction(listeners);
+                }
+            });
             setBorder(BorderFactory.createEmptyBorder(26, 36, 40, 48));
             boolean narrow = textWidth < 210;
+            button.setPreferredSize(null);
             button.setFont(Theme.Fonts.baseFont(17, true));
             button.setBorder(BorderFactory.createEmptyBorder(9, 36, 9, 36));
             JComponent heading = new Decor.GradientText(title, narrow ? 30f : 40f, from, to);
@@ -227,25 +271,6 @@ public final class WelcomePanel extends Widgets.Background {
             middle.setOpaque(false);
             middle.add(texts);
             add(middle, BorderLayout.CENTER);
-            addMouseListener(new MouseAdapter() {
-                @Override
-                public void mouseEntered(MouseEvent e) {
-                    hoverTarget = 1;
-                    animation.start();
-                }
-
-                @Override
-                public void mouseExited(MouseEvent e) {
-                    hoverTarget = 0;
-                    animation.start();
-                }
-
-                @Override
-                public void mouseClicked(MouseEvent e) {
-                    Assets.Sound.play(Assets.Sound.Effect.CLICK);
-                    runAction(listeners);
-                }
-            });
         }
 
         /**
@@ -311,6 +336,11 @@ public final class WelcomePanel extends Widgets.Background {
             double cx = x + d / 2;
             double cy = y + d / 2 + d * 0.03;
             g2.setColor(Color.WHITE);
+            // A sign squeezed to nothing has no symbol to draw.
+            if (d <= 0) {
+                g2.dispose();
+                return;
+            }
             g2.setStroke(new BasicStroke((float) (d * 0.085), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
             g2.draw(new java.awt.geom.Arc2D.Double(cx - r, cy - r, 2 * r, 2 * r, 125, 290, java.awt.geom.Arc2D.OPEN));
             g2.draw(new java.awt.geom.Line2D.Double(cx, cy - r * 1.25, cx, cy - r * 0.2));
