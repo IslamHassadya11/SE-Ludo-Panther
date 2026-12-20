@@ -61,6 +61,11 @@
                     <exclude>**/*.java</exclude>
                 </excludes>
             </resource>
+            <!-- The songs of the music player go into the JAR file too, so it plays them when it is run alone. -->
+            <resource>
+                <directory>music</directory>
+                <targetPath>music</targetPath>
+            </resource>
         </resources>
         <plugins>
             <plugin>

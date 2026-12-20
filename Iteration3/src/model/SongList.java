@@ -14,6 +14,8 @@ import java.util.stream.Stream;
  * {@code songs.txt} in that folder gives their order, title, artist and cover, one song a line:
  * {@code file | title | artist | cover}. The cover is a picture in the {@code covers} folder inside the music folder;
  * a song may have none. A file that is not in the list comes after the others, named after its file.
+ * <p>The JAR file holds the same folder, so the songs play also when the JAR file is run alone; a {@code music}
+ * folder next to the game is used first.</p>
  */
 public final class SongList {
 
@@ -50,7 +52,8 @@ public final class SongList {
     }
 
     /**
-     * @return the music folder: next to the game, or in the folder above it when the game runs from its classes
+     * @return the music folder: next to the game, or in the folder above it when the game runs from its classes;
+     *         without one, the music folder inside the JAR file
      */
     public static Path folder() {
         Path program = Settings.programDirectory();
@@ -59,7 +62,30 @@ public final class SongList {
                 return at.resolve(FOLDER);
             }
         }
-        return program.resolve(FOLDER);
+        Path inside = insideJar();
+        return inside != null ? inside : program.resolve(FOLDER);
+    }
+
+    /**
+     * @return the music folder inside the JAR file the game runs from, or {@code null} when there is none
+     */
+    private static Path insideJar() {
+        try {
+            java.net.URL list = SongList.class.getResource("/" + FOLDER + "/" + LIST_FILE);
+            if (list == null || !"jar".equals(list.getProtocol())) {
+                return null;
+            }
+            java.net.URI uri = list.toURI();
+            java.nio.file.FileSystem jar;
+            try {
+                jar = java.nio.file.FileSystems.newFileSystem(uri, java.util.Map.of());
+            } catch (java.nio.file.FileSystemAlreadyExistsException open) {
+                jar = java.nio.file.FileSystems.getFileSystem(uri);
+            }
+            return jar.getPath("/" + FOLDER);
+        } catch (IOException | java.net.URISyntaxException | RuntimeException e) {
+            return null;
+        }
     }
 
     /**
