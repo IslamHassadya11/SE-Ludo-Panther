@@ -33,9 +33,6 @@ import java.util.*;
  */
 public final class Admin {
 
-    /** Username of the administrator account the game comes with (FR-61, TD-25). */
-    public static final String DEFAULT_USERNAME = "admin";
-
     private static final String ACCOUNT_FILE = "admin-account.properties";
     private static final String THROTTLE_FILE = "admin-throttle.properties";
     /** Version of the account file written by this class. */
@@ -49,10 +46,21 @@ public final class Admin {
     private static final int MAX_ITERATIONS = 10_000_000;
 
     /**
-     * Salted PBKDF2 hash of the password the game comes with (FR-61, NFR-31, TD-25). Only the hash is kept, never the
-     * password itself; the course staff get the password separately. The admin can change it at any time (FR-62).
+     * The login the game comes with (FR-61, NFR-31, TD-25): one salted PBKDF2 hash made from the username and the
+     * password together ({@link Security#hashLogin}). Neither the username nor the password is written anywhere in the
+     * program, so reading the source code or the JAR does not tell either of them; the course staff get both
+     * separately. The admin can change them at any time (FR-62).
      */
-    private static final Security.PasswordHash DEFAULT_PASSWORD = new Security.PasswordHash(
+    private static final Security.PasswordHash DEFAULT_LOGIN = new Security.PasswordHash(
+            Base64.getDecoder().decode("hsD9fnRmHTE01D0MnGE8Uw=="),
+            Base64.getDecoder().decode("tjWldhEAycXCgg5L9q11gZ4CEAt6ljN5zgLTVzd1d10="),
+            Security.HASH_ITERATIONS);
+
+    /**
+     * The password hash of the account that version 1 of the game came with, which saved its username in the clear.
+     * Only used to recognise such an old account file once and replace it with {@link #DEFAULT_LOGIN}.
+     */
+    private static final Security.PasswordHash VERSION_1_DEFAULT_PASSWORD = new Security.PasswordHash(
             Base64.getDecoder().decode("erauJ14pABjhZFOOF3jyWw=="),
             Base64.getDecoder().decode("rBdgQMApHw7pV+/o+5zSH1aNhMQaSC6IMHV2ou+eU8M="),
             Security.HASH_ITERATIONS);
@@ -103,13 +111,6 @@ public final class Admin {
     }
 
     /**
-     * @return who is using the program: a guest or the logged-in admin
-     */
-    public Role role() {
-        return role;
-    }
-
-    /**
      * @return {@code true} while the administrator is logged in
      */
     public boolean isAdmin() {
@@ -134,7 +135,7 @@ public final class Admin {
     }
 
     /**
-     * Creates the administrator account the game comes with ({@value #DEFAULT_USERNAME}) if there is no account yet.
+     * Creates the administrator account the game comes with ({@link #DEFAULT_LOGIN}) if there is no account yet.
      * An existing account, for example one whose password was changed, is never touched.
      *
      * @return {@code true} if the account was created now
@@ -383,10 +384,11 @@ public final class Admin {
 
         /**
          * An account file written by an older version of the game, without a seal. Only the unchanged account the game
-         * comes with is accepted (it holds no secret that is not already in the program); it is sealed right away. Any
-         * other unsealed account could have been written by hand, so it is refused.
+         * came with is accepted: it is replaced right away by today's account the game comes with, sealed. Any other
+         * unsealed account could have been written by hand, so it is refused. The username saved in such a file does
+         * not matter: the account that replaces it only opens with the login the game comes with.
          *
-         * @throws TamperedException if it is not the account the game comes with
+         * @throws TamperedException if it is not the account the game came with
          */
         @Override
         protected Account readOlderFormat(Properties p) {
@@ -394,7 +396,7 @@ public final class Admin {
                 Base64.Decoder b64 = Base64.getDecoder();
                 Security.PasswordHash hash = new Security.PasswordHash(b64.decode(p.getProperty("salt")),
                         b64.decode(p.getProperty("hash")), Integer.parseInt(p.getProperty("iterations")));
-                if (DEFAULT_USERNAME.equals(p.getProperty("username")) && hash.equals(DEFAULT_PASSWORD)) {
+                if (hash.equals(VERSION_1_DEFAULT_PASSWORD)) {
                     Account shipped = Account.defaultAccount();
                     save(shipped);
                     return shipped;
@@ -569,11 +571,11 @@ public final class Admin {
         }
 
         /**
-         * @return the account the game comes with
+         * @return the account the game comes with: its username and password are checked together by one hash, so
+         *         neither of them is written in the program
          */
         static Account defaultAccount() {
-            return new Account(UsernameCheck.TAG, Security.usernameTag(DEFAULT_USERNAME, DEFAULT_PASSWORD.salt()),
-                    DEFAULT_PASSWORD);
+            return new Account(UsernameCheck.LOGIN, null, DEFAULT_LOGIN);
         }
 
         /**
