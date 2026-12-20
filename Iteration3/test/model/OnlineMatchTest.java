@@ -150,6 +150,26 @@ class OnlineMatchTest {
         assertEquals("", OnlineMatch.encodeQuestions(List.of()));
     }
 
+    /**
+     * A small pack of questions that grows to a huge size when it is unpacked (a "zip bomb") is refused at once,
+     * without filling the memory; before, it crashed every game in the room.
+     */
+    @Test
+    void aPackOfQuestionsThatGrowsTooBigIsRefused() throws java.io.IOException {
+        java.io.ByteArrayOutputStream packed = new java.io.ByteArrayOutputStream();
+        try (java.util.zip.GZIPOutputStream gzip = new java.util.zip.GZIPOutputStream(packed)) {
+            byte[] zeros = new byte[1024 * 1024];
+            for (int i = 0; i < 300; i++) {
+                gzip.write(zeros);
+            }
+        }
+        String bomb = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(packed.toByteArray());
+        assertTrue(bomb.length() < 1024 * 1024, "small enough to pass the room server");
+        IllegalArgumentException refused = assertThrows(IllegalArgumentException.class,
+                () -> OnlineMatch.decodeQuestions(bomb));
+        assertEquals("The questions of the room are too big", refused.getMessage());
+    }
+
     @Test
     void anEventSurvivesTheWayThroughTheRoom() {
         RoomMessages.Event event = new RoomMessages.Event(12, RoomMessages.Type.JOINED, 2, RoomMessages.values("name", "דנה & Omar=1\t2"));

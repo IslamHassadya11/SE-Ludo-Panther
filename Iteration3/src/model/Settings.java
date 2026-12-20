@@ -26,6 +26,36 @@ public final class Settings {
     public static final String MUSIC = "music";
     public static final String COMIC_EFFECTS = "effects";
     public static final String BACKGROUND = "background";
+    /** The color-blind mode; off unless it was switched on. */
+    public static final String COLOR_HELP = "colorHelp";
+    /** Reading the game aloud; off unless it was switched on. */
+    public static final String READ_ALOUD = "readAloud";
+    /** How the board is looked at: FLAT (from above) or RAISED (3D); FLAT unless RAISED was chosen. */
+    public static final String BOARD_VIEW = "boardView";
+    /** The look of the board itself: LIGHT or BLACK; LIGHT unless BLACK was chosen. */
+    public static final String BOARD_LOOK = "boardLook";
+    /** How fast the game is read aloud: SLOW, NORMAL or FAST; NORMAL unless another one was chosen. */
+    public static final String READ_SPEED = "readSpeed";
+    /** How loud the sound effects are, 0 (silent) to 1. */
+    public static final String EFFECTS_VOLUME = "effectsVolume";
+    /** How loud the music is, 0 (silent) to 1. */
+    public static final String MUSIC_VOLUME = "musicVolume";
+    /** How fast the panthers and the effects move, 0.5 (slow) to 1.5 (fast); 1 is normal. */
+    public static final String ANIMATION_SPEED = "animationSpeed";
+    /** Whether the board shakes a little on thunder and when a panther cracks. */
+    public static final String SCREEN_SHAKE = "screenShake";
+    /** Set once the tutorial was offered the first time the game opened (round 2). */
+    public static final String TUTORIAL_OFFERED = "tutorialOffered";
+    /** Set once the tutorial was played to its last step, so the Rules window offers to revisit it. */
+    public static final String TUTORIAL_DONE = "tutorialDone";
+    /** Where the music comes from: SOUNDTRACK, THEMES, BOTH or OFF. */
+    public static final String MUSIC_SOURCE = "musicSource";
+    /** Whether the songs play in a random order. */
+    public static final String SHUFFLE = "shuffle";
+    /** Whether a song plays again and again. */
+    public static final String REPEAT = "repeat";
+    /** The song that played when the game closed and how far it had come: its file, "|" and the milliseconds. */
+    public static final String MUSIC_PLACE = "musicPlace";
 
     private final Path file;
     private final Properties values = new Properties();
@@ -81,6 +111,14 @@ public final class Settings {
      */
     public boolean isOn(String key) {
         return !"false".equals(values.getProperty(key));
+    }
+
+    /**
+     * @param key one of the names above
+     * @return {@code true} only if the choice was saved as switched on (for the choices that are off by default)
+     */
+    public boolean isSwitchedOn(String key) {
+        return "true".equals(values.getProperty(key));
     }
 
     /**
