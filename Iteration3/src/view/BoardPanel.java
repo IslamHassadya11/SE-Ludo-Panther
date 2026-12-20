@@ -45,6 +45,8 @@ public final class BoardPanel extends JPanel {
 
     private BufferedImage art;
     private Game.State artGame;
+    /** How many squares of the board a test game had changed when the artwork was drawn. */
+    private int artChanges;
 
     /** The highlighted piece under the mouse: its path is previewed on the board. */
     private Piece hover;
@@ -64,6 +66,11 @@ public final class BoardPanel extends JPanel {
             @Override
             public void mousePressed(MouseEvent e) {
                 pressed = true;
+                pressedAt = e.getPoint();
+                // In a test game any panther can be taken and dropped on another square.
+                dragged = testEdits != null && !animation.isRunning()
+                        && SwingUtilities.isLeftMouseButton(e) ? pieces.pieceAt(e.getPoint(), false) : null;
+                dragAt = null;
                 if (banner != null) {
                     // A click closes the message; a message that holds the game lets it continue at once.
                     Banner closed = banner;
@@ -78,21 +85,49 @@ public final class BoardPanel extends JPanel {
 
             @Override
             public void mouseReleased(MouseEvent e) {
+                Piece drop = dragged;
+                dragged = null;
+                if (drop != null && dragAt != null && testEdits != null) {
+                    dragAt = null;
+                    pressed = false;
+                    repaint();
+                    dropPanther(drop, e.getPoint());
+                    return;
+                }
+                dragAt = null;
+
                 if (pressed) {
                     Piece piece = clickablePieceAt(e);
                     if (piece != null) {
                         // Once chosen, the landing ring goes away; the move itself lights up its squares.
                         hover = null;
                         onPieceClicked.accept(piece);
+                    } else if (testEdits != null && SwingUtilities.isLeftMouseButton(e)) {
+                        Square square = squareAt(e.getPoint());
+                        if (square != null) {
+                            testEdits.squareClicked(square);
+                        }
                     }
                 }
                 pressed = false;
             }
 
             @Override
+            public void mouseDragged(MouseEvent e) {
+                if (dragged != null && (dragAt != null || pressedAt.distance(e.getPoint()) > 6)) {
+                    dragAt = e.getPoint();
+                    setCursor(Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR));
+                    repaint();
+                }
+            }
+
+            @Override
             public void mouseMoved(MouseEvent e) {
                 hover = clickablePieceAt(e);
-                setCursor(Cursor.getPredefinedCursor(hover != null ? Cursor.HAND_CURSOR : Cursor.DEFAULT_CURSOR));
+                boolean takeable = hover == null && testEdits != null
+                        && pieces.pieceAt(e.getPoint(), false) != null;
+                setCursor(Cursor.getPredefinedCursor(hover != null ? Cursor.HAND_CURSOR
+                        : takeable ? Cursor.MOVE_CURSOR : Cursor.DEFAULT_CURSOR));
             }
 
             @Override
@@ -123,6 +158,35 @@ public final class BoardPanel extends JPanel {
             Theme.Motion.unsubscribe(this);
         }
         repaint();
+    }
+
+    /**
+     * @param pieces some panthers
+     * @return the panthers in the order of their keys: by corner, then by number
+     */
+    static List<Piece> inKeyOrder(java.util.Collection<Piece> pieces) {
+        return pieces.stream().sorted(java.util.Comparator.comparing((Piece p) -> p.owner().seat())
+                .thenComparingInt(Piece::number)).toList();
+    }
+
+    /**
+     * The key that chooses a panther. Panthers of the current player have their own number; when opponent panthers can be
+     * chosen (a surprise), several could have the same number, so they are counted from 1.
+     *
+     * @param piece      a panther
+     * @param selectable the panthers that can be chosen now
+     * @param current    the player whose turn it is
+     * @return the number of its key, or 0 if it has none
+     */
+    static int keyOf(Piece piece, java.util.Collection<Piece> selectable, Player current) {
+        if (!selectable.contains(piece)) {
+            return 0;
+        }
+        if (selectable.stream().allMatch(p -> p.owner() == current)) {
+            return piece.number();
+        }
+        int key = inKeyOrder(selectable).indexOf(piece) + 1;
+        return key <= 9 ? key : 0;
     }
 
     /**
@@ -287,6 +351,14 @@ public final class BoardPanel extends JPanel {
     }
 
     /**
+     * @param piece a panther
+     * @return where it was last painted and can be clicked, or {@code null} if it is not on the screen
+     */
+    Shape pieceArea(Piece piece) {
+        return pieces.hitAreas.get(piece);
+    }
+
+    /**
      * Finds the highlighted piece under the mouse, if any; clicks elsewhere are ignored.
      */
     private Piece clickablePieceAt(MouseEvent e) {
@@ -308,12 +380,21 @@ public final class BoardPanel extends JPanel {
         lastFrame = now;
         view.fitToPanel(getWidth(), getHeight());
         paintSurface(g2);
+        if (view.isRaised()) {
+            Scenery.paintRaisedSquares(g2, game, view::project, art, ART_CELL);
+        }
         paintLedFrame(g2);
         paintCurrentCastle(g2);
         effects.paintRings(g2, view);
         paintPathPreview(g2);
-        pieces.paint(g2, game, view, animation);
+        List<Scenery.Item> standing = List.of();
+        if (view.isRaised()) {
+            standing = Scenery.standing(g2, game, view::project);
+        }
+        pieces.paint(g2, game, view, animation, standing);
+        paintDraggedPanther(g2);
         effects.paintBursts(g2, view, getWidth(), getHeight(), dt);
+        paintMinimap(g2);
         if (banner != null && !banner.paint(g2, new Rectangle2D.Double(0, 0, getWidth(), getHeight()))) {
             banner = null;
         }
@@ -324,19 +405,1340 @@ public final class BoardPanel extends JPanel {
      * The board artwork, placed by the camera.
      */
     private void paintSurface(Graphics2D g2) {
-        if (art == null || artGame != game) {
-            art = BoardArt.render(game, ART_CELL);
-            artGame = game;
+        ensureArt();
+        if (view.isRaised()) {
+            paintSlab(g2);
+            paintRaisedSurface(g2);
+            return;
         }
         Graphics2D g = (Graphics2D) g2.create();
         g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-        Board board = game.board();
         double m = BoardArt.MARGIN;
         AffineTransform t = view.planeTransform(0);
         t.translate(-m, -m);
         t.scale(1 / ART_CELL, 1 / ART_CELL);
         g.drawImage(art, t, null);
         g.dispose();
+    }
+
+    /** The artwork as it is seen in the 3D view, kept until the view or the artwork changes. */
+    private BufferedImage raisedPicture;
+    private String raisedKey;
+    private int raisedLeft;
+    private int raisedTop;
+    /** The artwork at its full size, at half and at a quarter, for the near and the far parts of the 3D board. */
+    private int[][] artLevels;
+    private int[] artLevelWidths;
+    private BufferedImage artLevelsOf;
+
+    /**
+     * The artwork on the top of the board in the 3D view: every point of the screen shows the point of the artwork
+     * that lies there on the board, so far squares are smaller, as in the agreed picture.
+     */
+    private void paintRaisedSurface(Graphics2D g2) {
+        Board board = game.board();
+        double m = BoardArt.MARGIN;
+        double[][] corners = {{-m, -m}, {board.cols() + m, -m}, {board.cols() + m, board.rows() + m},
+                {-m, board.rows() + m}};
+        double minX = Double.MAX_VALUE;
+        double minY = Double.MAX_VALUE;
+        double maxX = -Double.MAX_VALUE;
+        double maxY = -Double.MAX_VALUE;
+        for (double[] c : corners) {
+            Point2D at = view.project(c[0], c[1], 0);
+            minX = Math.min(minX, at.getX());
+            minY = Math.min(minY, at.getY());
+            maxX = Math.max(maxX, at.getX());
+            maxY = Math.max(maxY, at.getY());
+        }
+        int left = (int) Math.floor(Math.max(0, minX)) - 1;
+        int top = (int) Math.floor(Math.max(0, minY)) - 1;
+        int w = (int) Math.ceil(Math.min(getWidth(), maxX)) + 2 - left;
+        int h = (int) Math.ceil(Math.min(getHeight(), maxY)) + 2 - top;
+        if (w <= 0 || h <= 0) {
+            return;
+        }
+        String key = left + ":" + top + ":" + w + ":" + h + ":" + view.project(0, 0, 0) + ":"
+                + view.project(board.cols(), board.rows(), 0) + ":" + System.identityHashCode(art);
+        if (raisedPicture == null || !key.equals(raisedKey)) {
+            raisedPicture = seenFromTheEye(left, top, w, h);
+            raisedKey = key;
+            raisedLeft = left;
+            raisedTop = top;
+        }
+        g2.drawImage(raisedPicture, raisedLeft, raisedTop, null);
+    }
+
+    /**
+     * @return the part of the screen from (left, top), w wide and h high, with the artwork as the eye of the 3D view
+     *         sees it lying on the board
+     */
+    private BufferedImage seenFromTheEye(int left, int top, int w, int h) {
+        if (artLevelsOf != art) {
+            artLevels = new int[3][];
+            artLevelWidths = new int[3];
+            BufferedImage level = art;
+            for (int i = 0; i < 3; i++) {
+                if (i > 0) {
+                    BufferedImage half = new BufferedImage(Math.max(1, level.getWidth() / 2),
+                            Math.max(1, level.getHeight() / 2), BufferedImage.TYPE_INT_ARGB);
+                    Graphics2D g = half.createGraphics();
+                    g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+                    g.drawImage(level, 0, 0, half.getWidth(), half.getHeight(), null);
+                    g.dispose();
+                    level = half;
+                }
+                artLevelWidths[i] = level.getWidth();
+                artLevels[i] = level.getRGB(0, 0, level.getWidth(), level.getHeight(), null, 0, level.getWidth());
+            }
+            artLevelsOf = art;
+        }
+        double m = BoardArt.MARGIN;
+        int[] out = new int[w * h];
+        for (int y = 0; y < h; y++) {
+            double[] a = view.onBoard(left, top + y + 0.5);
+            double[] b = view.onBoard(left + w, top + y + 0.5);
+            if (a == null || b == null) {
+                continue;
+            }
+            // Along one line of the screen the board runs evenly, and every square on it is the same size.
+            double squarePixels = w / Math.max(1e-6, Math.hypot(b[0] - a[0], b[1] - a[1]));
+            int levelIndex = squarePixels > ART_CELL * 0.7 ? 0 : squarePixels > ART_CELL * 0.35 ? 1 : 2;
+            int[] pixels = artLevels[levelIndex];
+            int width = artLevelWidths[levelIndex];
+            int height = pixels.length / width;
+            double cell = ART_CELL / (1 << levelIndex);
+            double x = (a[0] + m) * cell - 0.5;
+            double v = (a[1] + m) * cell - 0.5;
+            double stepX = (b[0] - a[0]) * cell / w;
+            double stepV = (b[1] - a[1]) * cell / w;
+            x += stepX / 2;
+            v += stepV / 2;
+            for (int i = 0; i < w; i++, x += stepX, v += stepV) {
+                if (x <= -1 || v <= -1 || x >= width || v >= height) {
+                    continue;
+                }
+                int x0 = (int) Math.floor(x);
+                int y0 = (int) Math.floor(v);
+                double fx = x - x0;
+                double fy = v - y0;
+                double alpha = 0;
+                double red = 0;
+                double green = 0;
+                double blue = 0;
+                for (int k = 0; k < 4; k++) {
+                    int px = x0 + (k & 1);
+                    int py = y0 + (k >> 1);
+                    if (px < 0 || py < 0 || px >= width || py >= height) {
+                        continue;
+                    }
+                    int argb = pixels[py * width + px];
+                    double weight = ((k & 1) == 0 ? 1 - fx : fx) * ((k >> 1) == 0 ? 1 - fy : fy) * (argb >>> 24);
+                    alpha += weight;
+                    red += weight * ((argb >> 16) & 0xFF);
+                    green += weight * ((argb >> 8) & 0xFF);
+                    blue += weight * (argb & 0xFF);
+                }
+                if (alpha < 1) {
+                    continue;
+                }
+                out[y * w + i] = (int) Math.min(255, Math.round(alpha)) << 24 | (int) (red / alpha) << 16
+                        | (int) (green / alpha) << 8 | (int) (blue / alpha);
+            }
+        }
+        BufferedImage picture = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
+        picture.setRGB(0, 0, w, h, out, 0, w);
+        return picture;
+    }
+
+    /**
+     * The panther whose route is shown after the roll and before the move: the one under the mouse, or, when only one
+     * panther can move, that one.
+     *
+     * @return the panther, or {@code null} while no route is shown
+     */
+    Piece routePiece() {
+        if (game == null || animation.isRunning() || game.phase() != Game.Phase.AWAITING_MOVE) {
+            return null;
+        }
+        if (hover != null) {
+            return hover;
+        }
+        List<Move> moves = game.legalMoves();
+        return moves.size() == 1 ? moves.get(0).piece() : null;
+    }
+
+    /**
+     * @param walker a panther that can move now
+     * @return the middle of every square it will walk, from where it stands to where it lands, in board units; empty
+     *         if it cannot move or does not change its place
+     */
+    List<Point2D> routePoints(Piece walker) {
+        Move move = game.legalMoves().stream().filter(m -> m.piece() == walker).findFirst().orElse(null);
+        if (move == null || move.traversedSquares().isEmpty()) {
+            return List.of();
+        }
+        Point3 start = Pieces.restingPlace(game, walker);
+        List<Point2D> points = new ArrayList<>();
+        points.add(new Point2D.Double(start.x(), start.y()));
+        for (Square square : move.traversedSquares()) {
+            Point2D next = Pieces.centerOf(square);
+            if (!next.equals(points.get(points.size() - 1))) {
+                points.add(next);
+            }
+        }
+        return points;
+    }
+
+    /**
+     * @return the side of the minimap in pixels
+     */
+    double minimapSize() {
+        double share = 0.24;
+        return Math.max(110, Math.min(190, Math.min(getWidth(), getHeight()) * share));
+    }
+
+    /**
+     * The minimap in the top corner of the 3D view, next to the card of the player on turn: the whole flat board,
+     * small, with the route of the panther that is about to walk and every panther as its round face.
+     */
+    private void paintMinimap(Graphics2D g2) {
+        if (viewMode == ViewMode.FLAT || art == null) {
+            return;
+        }
+        Graphics2D g = (Graphics2D) g2.create();
+        g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        double d = minimapSize();
+        // Every size of the agreed minimap is for a map 240 across.
+        double k = d / 240;
+        double frame = 6 * k + 4 * k;
+        Rectangle2D room = new Rectangle2D.Double(0, 0, getWidth(), getHeight());
+        // At the top corner where reading ends, next to the card of the player on turn, as in the 3D proposal.
+        double x = getComponentOrientation().isLeftToRight() ? room.getMaxX() - 12 - frame - d
+                : room.getX() + 12 + frame;
+        double y = room.getY() + 12 + frame;
+        Shape window = new RoundRectangle2D.Double(x, y, d, d, 18, 18);
+        Board board = game.board();
+        double m = BoardArt.MARGIN;
+        double full = Math.max(board.cols(), board.rows()) + 2 * m;
+        // From a point of the board to its place on the map.
+        double unit = d / full;
+        AffineTransform map = new AffineTransform();
+        map.translate(x + (d - board.cols() * unit) / 2, y + (d - board.rows() * unit) / 2);
+        map.scale(unit, unit);
+        Color ink = Theme.Brand.INK;
+        Shape clip = g.getClip();
+        g.clip(window);
+        g.setColor(boardLook == BoardLook.BLACK ? new Color(0x1E1836) : new Color(0xF3F0FB));
+        g.fill(window);
+        AffineTransform place = new AffineTransform(map);
+        place.translate(-m, -m);
+        place.scale(1 / ART_CELL, 1 / ART_CELL);
+        g.drawImage(art, place, null);
+
+        // The route of the panther that is about to walk.
+        Piece walker = routePiece();
+        List<Point2D> route = walker == null ? List.of() : routePoints(walker);
+        if (route.size() >= 2) {
+            Path2D line = new Path2D.Double();
+            for (int i = 0; i < route.size(); i++) {
+                Point2D at = map.transform(route.get(i), null);
+                if (i == 0) {
+                    line.moveTo(at.getX(), at.getY());
+                } else {
+                    line.lineTo(at.getX(), at.getY());
+                }
+            }
+            Color color = routeColor(Theme.colorOf(walker.owner().color()));
+            g.setStroke(new BasicStroke((float) (12.2 * k), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            g.setColor(Theme.alpha(color, 0.55));
+            g.draw(line);
+            g.setStroke(new BasicStroke((float) Math.max(1.6, 2.7 * k), BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND, 1f,
+                    new float[]{(float) Math.max(3, 6 * k), (float) Math.max(3, 5 * k)}, 0f));
+            g.setColor(Color.WHITE);
+            g.draw(line);
+            // The ring where it lands: white inside, the player's color, an ink line around it.
+            Point2D end = map.transform(route.get(route.size() - 1), null);
+            double r = 10.2 * k;
+            g.setColor(ink);
+            g.fill(new Ellipse2D.Double(end.getX() - r - 1.7 * k, end.getY() - r - 1.7 * k, 2 * (r + 1.7 * k),
+                    2 * (r + 1.7 * k)));
+            g.setColor(color);
+            g.fill(new Ellipse2D.Double(end.getX() - r, end.getY() - r, 2 * r, 2 * r));
+            double inner = r - 4.1 * k;
+            g.setColor(Theme.mix(Color.WHITE, color, 0.6));
+            g.fill(new Ellipse2D.Double(end.getX() - inner, end.getY() - inner, 2 * inner, 2 * inner));
+        }
+
+        // Every panther as its round face with a white ring and an ink ring; those of the player on turn on top.
+        Player onTurn = game.isOver() ? null : game.currentPlayer();
+        double badge = Math.max(13, unit * 1.3);
+        for (int pass = 0; pass < 2; pass++) {
+            for (Player player : game.players()) {
+                if ((player == onTurn) != (pass == 1)) {
+                    continue;
+                }
+                for (Piece piece : player.pieces()) {
+                    Point3 at = Pieces.restingPlace(game, piece);
+                    Point2D on = map.transform(new Point2D.Double(at.x(), at.y()), null);
+                    Theme.Panther.paintAvatar(g, on.getX(), on.getY(), pass == 1 ? badge * 1.2 : badge,
+                            Theme.colorOf(player.color()), 0);
+                }
+            }
+        }
+        g.setClip(clip);
+        // The flat map: a white ring inside a dark frame, like the keys of the game.
+        g.setStroke(new BasicStroke(6f));
+        g.setColor(ink);
+        g.draw(window);
+        g.setStroke(new BasicStroke(2.4f));
+        g.setColor(Color.WHITE);
+        g.draw(window);
+        g.dispose();
+    }
+
+    // ------------------------------------------------------------------ board look
+
+    /**
+     * The looks of the board itself.
+     */
+    public enum BoardLook {
+        /** The light board. */
+        LIGHT,
+        /** The black board: the pale parts of the board are dark, the colors of the players stay. */
+        BLACK
+    }
+
+    private static BoardLook boardLook = BoardLook.LIGHT;
+    /** Which look the artwork in {@link #art} was painted in. */
+    private BoardLook artLook;
+
+    /**
+     * @param look the look of every board from now on
+     */
+    public static void setBoardLook(BoardLook look) {
+        boardLook = look == null ? BoardLook.LIGHT : look;
+    }
+
+    /**
+     * @return the look of the board
+     */
+    public static BoardLook boardLook() {
+        return boardLook;
+    }
+
+    /**
+     * Paints the artwork of the board again when the match or the look of the board changed.
+     */
+    private void ensureArt() {
+        if (art == null || artGame != game || artLook != boardLook || artChanges != game.board().changes()) {
+            artChanges = game.board().changes();
+            art = BoardArt.render(game, ART_CELL);
+            if (boardLook == BoardLook.BLACK) {
+                art = keepMiddle(art, blackened(art), game.board().centerArea(), ART_CELL);
+            }
+            artGame = game;
+            artLook = boardLook;
+        }
+    }
+
+    /**
+     * @param light  the artwork of the light board
+     * @param black  the same artwork as a black board
+     * @param middle the home in the middle of the board
+     * @param cell   how wide a square is in the artwork
+     * @return the black board with the home in the middle as on the light board, in the clear colors of the players
+     */
+    static BufferedImage keepMiddle(BufferedImage light, BufferedImage black, Board.GridArea middle, double cell) {
+        int x0 = (int) Math.round((BoardArt.MARGIN + middle.col()) * cell);
+        int y0 = (int) Math.round((BoardArt.MARGIN + middle.row()) * cell);
+        int x1 = Math.min(black.getWidth(), (int) Math.round((BoardArt.MARGIN + middle.col() + middle.cols()) * cell));
+        int y1 = Math.min(black.getHeight(), (int) Math.round((BoardArt.MARGIN + middle.row() + middle.rows()) * cell));
+        for (int y = Math.max(0, y0); y < y1; y++) {
+            for (int x = Math.max(0, x0); x < x1; x++) {
+                black.setRGB(x, y, light.getRGB(x, y));
+            }
+        }
+        return black;
+    }
+
+    /**
+     * @param picture the artwork of the light board
+     * @return the same artwork as a black board: every pale, almost colorless part is turned dark, every dark,
+     *         almost colorless part (the names in the castles) is turned light so it can be read, and everything with
+     *         a color of its own (the players' tiles, the icons) keeps it
+     */
+    static BufferedImage blackened(BufferedImage picture) {
+        BufferedImage dark = new BufferedImage(picture.getWidth(), picture.getHeight(), BufferedImage.TYPE_INT_ARGB);
+        float[] hsb = new float[3];
+        for (int y = 0; y < picture.getHeight(); y++) {
+            for (int x = 0; x < picture.getWidth(); x++) {
+                int argb = picture.getRGB(x, y);
+                Color.RGBtoHSB(argb >> 16 & 0xFF, argb >> 8 & 0xFF, argb & 0xFF, hsb);
+                if (hsb[2] < 0.36f || hsb[1] < 0.18f && hsb[2] < 0.55f) {
+                    // Dark words on the pale board become light words on the black board.
+                    float lightness = Math.max(0.45f, 1 - hsb[2]);
+                    dark.setRGB(x, y, argb & 0xFF000000 | Color.HSBtoRGB(hsb[0], 0.04f, lightness) & 0xFFFFFF);
+                    continue;
+                }
+                // The paler and the less colored a part is, the more it is turned over to the dark violet of the
+                // agreed black board, a lighter part darker; a soft color (a lane) becomes deep; a strong color stays.
+                float pale = Math.max(0, Math.min(1, (1 - hsb[1] * 3.2f) * hsb[2] * 1.35f));
+                float soft = (1 - pale) * Math.max(0, Math.min(1, (0.75f - hsb[1]) / 0.35f));
+                float keep = 1 - pale - soft;
+                float night = Math.max(0.09f, Math.min(0.3f, 0.267f - (hsb[2] - 0.87f) * 1.3f));
+                float brightness = hsb[2] * keep + night * pale + hsb[2] * 0.55f * soft;
+                float strength = hsb[1] * keep + 0.54f * pale + Math.min(1, hsb[1] * 2.2f) * soft;
+                float turn = 0.69f - hsb[0];
+                turn -= Math.round(turn);
+                int rgb = Color.HSBtoRGB(hsb[0] + turn * pale, strength, brightness);
+                dark.setRGB(x, y, argb & 0xFF000000 | rgb & 0xFFFFFF);
+            }
+        }
+        return dark;
+    }
+
+    /**
+     * The night sky (F2): a soft green glow of the aurora high on one side, purple on the other, and small stars.
+     *
+     * @param w      the width of the sky
+     * @param bottom how far down the glow reaches
+     */
+    static void paintAurora(Graphics2D g2, double w, double bottom) {
+        double t = Theme.Motion.secondsSinceStart();
+        Graphics2D g = (Graphics2D) g2.create();
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        double sway = Math.sin(t * 0.25) * w * 0.02;
+        g.setPaint(new RadialGradientPaint(new Point2D.Double(w * 0.3 + sway, bottom * 0.12), (float) (w * 0.42),
+                new float[]{0f, 0.55f, 1f}, new Color[]{new Color(46, 230, 140, 120), new Color(30, 200, 170, 45),
+                new Color(30, 200, 170, 0)}));
+        g.fill(new Rectangle2D.Double(0, 0, w, bottom));
+        g.setPaint(new RadialGradientPaint(new Point2D.Double(w * 0.85 - sway, bottom * 0.2), (float) (w * 0.35),
+                new float[]{0f, 1f}, new Color[]{new Color(155, 107, 255, 95), new Color(155, 107, 255, 0)}));
+        g.fill(new Rectangle2D.Double(0, 0, w, bottom));
+        java.util.Random stars = new java.util.Random(11);
+        for (int i = 0; i < 60; i++) {
+            double x = stars.nextDouble() * w;
+            double y = stars.nextDouble() * bottom * 0.8;
+            double twinkle = 0.4 + 0.6 * Math.abs(Math.sin(t * 0.8 + i));
+            g.setColor(new Color(255, 255, 255, (int) (150 * twinkle)));
+            double r = 1 + stars.nextDouble() * 1.4;
+            g.fill(new Ellipse2D.Double(x - r, y - r, 2 * r, 2 * r));
+        }
+        g.dispose();
+    }
+
+    /** Where the mouse was pressed; a release far from there was a drag. */
+    private Point pressedAt;
+
+    /**
+     * What the board tells the admin's test panel in a test game: a panther dropped somewhere, a square clicked.
+     */
+    public interface TestEdits {
+
+        /**
+         * @param piece    the panther the admin took
+         * @param square   the square it was dropped on: a square of the board, the home square of its path when it
+         *                 was dropped on the home in the middle, or {@code null} off the track
+         * @param inCastle {@code true} if it was dropped in its own castle
+         */
+        void pantherDropped(Piece piece, Square square, boolean inCastle);
+
+        /**
+         * @param square the square the admin clicked
+         */
+        void squareClicked(Square square);
+    }
+
+    /** The test panel in a test game, or {@code null}. */
+    private TestEdits testEdits;
+    /** The panther the admin is taking across the board in a test game, or {@code null}. */
+    private Piece dragged;
+    /** Where the mouse is while a panther is taken, or {@code null} before it moved. */
+    private Point dragAt;
+
+    /**
+     * @param edits the test panel of a test game, or {@code null}: then panthers cannot be taken and squares clicked
+     */
+    public void setTestEdits(TestEdits edits) {
+        testEdits = edits;
+        dragged = null;
+        dragAt = null;
+    }
+
+    /**
+     * @param point a point of the panel
+     * @return the place of the board under it, in squares, or {@code null} above the horizon
+     */
+    private Point2D boardPointAt(Point point) {
+        if (game == null) {
+            return null;
+        }
+        if (view.isRaised()) {
+            double[] at = view.onBoard(point.x, point.y);
+            return at == null ? null : new Point2D.Double(at[0], at[1]);
+        }
+        return view.flatPoint(point.x, point.y);
+    }
+
+    /**
+     * @param point a point of the panel
+     * @return the square of the board under it, or {@code null}
+     */
+    Square squareAt(Point point) {
+        Point2D at = boardPointAt(point);
+        if (at == null) {
+            return null;
+        }
+        int row = (int) Math.floor(at.getY());
+        int col = (int) Math.floor(at.getX());
+        for (Square square : game.board().squares()) {
+            if (square.position().row() == row && square.position().col() == col) {
+                return square;
+            }
+        }
+        return null;
+    }
+
+    private static boolean inside(Board.GridArea area, int row, int col) {
+        return row >= area.row() && row < area.row() + area.rows() && col >= area.col() && col < area.col() + area.cols();
+    }
+
+    /**
+     * Tells the test panel where the admin dropped a panther: on a square, in the home in the middle, or in its castle.
+     */
+    private void dropPanther(Piece piece, Point point) {
+        Point2D at = boardPointAt(point);
+        if (at == null) {
+            testEdits.pantherDropped(piece, null, false);
+            return;
+        }
+        int row = (int) Math.floor(at.getY());
+        int col = (int) Math.floor(at.getX());
+        Board board = game.board();
+        if (inside(board.castleArea(piece.owner().seat()), row, col)) {
+            testEdits.pantherDropped(piece, null, true);
+        } else if (inside(board.centerArea(), row, col)) {
+            testEdits.pantherDropped(piece, piece.path().get(piece.lastIndex()), false);
+        } else {
+            testEdits.pantherDropped(piece, squareAt(point), false);
+        }
+    }
+
+    /**
+     * Draws the panther the admin is taking under the mouse, and lights up the square under it.
+     */
+    private void paintDraggedPanther(Graphics2D g2) {
+        if (dragged == null || dragAt == null) {
+            return;
+        }
+        Color color = Theme.colorOf(dragged.owner().color());
+        Square under = squareAt(dragAt);
+        if (under != null) {
+            int r = under.position().row();
+            int c = under.position().col();
+            Path2D cell = new Path2D.Double();
+            Point2D a = view.project(c, r, 0);
+            cell.moveTo(a.getX(), a.getY());
+            for (double[] corner : new double[][]{{c + 1, r}, {c + 1, r + 1}, {c, r + 1}}) {
+                Point2D p = view.project(corner[0], corner[1], 0);
+                cell.lineTo(p.getX(), p.getY());
+            }
+            cell.closePath();
+            g2.setColor(Theme.alpha(color, 0.35));
+            g2.fill(cell);
+            g2.setColor(color);
+            g2.setStroke(new BasicStroke(3f));
+            g2.draw(cell);
+        }
+        double size = Math.max(36, view.scale() * 1.5);
+        Graphics2D ghost = (Graphics2D) g2.create();
+        ghost.setComposite(AlphaComposite.SrcOver.derive(0.85f));
+        Theme.Panther.paintStatue(ghost, dragAt.x, dragAt.y + size * 0.25, size, color, 0, 0);
+        ghost.dispose();
+    }
+
+    /**
+     * @param player a player's color
+     * @return the color of that player's route line, landing ring and LAND HERE sign: for green the green of the
+     *         agreed pictures, and the same change for every other color
+     */
+    static Color routeColor(Color player) {
+        return Theme.mix(player, Color.BLACK, 0.85);
+    }
+
+    /**
+     * The home in the middle of the board, the place every panther wants to reach, as a solid shape: a two-step base,
+     * purple below and white above, with a thin line in each player's color along the side that player's lane comes
+     * from; on it a tall roof with one face for each side in that side's color; and a small gold crown on top. The same
+     * home stands in the 3D view, which gives the projection that places its points.
+     */
+    static final class Home {
+
+        /**
+         * Places a point of the board on the screen.
+         */
+        interface Projection {
+
+            /**
+             * @param x across the board, in board units
+             * @param y down the board, in board units
+             * @param z height above the board, in board units
+             * @return where the point is seen, or {@code null} if it cannot be seen (behind the eye)
+             */
+            Point2D at(double x, double y, double z);
+        }
+
+        /** Where the light comes from, for the shading of the faces. */
+        private static final double[] LIGHT = normalized(-6, 8, 14);
+
+        private Home() {
+        }
+
+        private static double[] normalized(double x, double y, double z) {
+            double length = Math.sqrt(x * x + y * y + z * z);
+            return new double[]{x / length, y / length, z / length};
+        }
+
+        /**
+         * @param game the match
+         * @return the middle of the home and half its width, in board units
+         */
+        static double[] place(Game.State game) {
+            Board.GridArea area = game.board().centerArea();
+            return new double[]{area.col() + area.cols() / 2.0, area.row() + area.rows() / 2.0,
+                    Math.min(area.cols(), area.rows()) / 2.0};
+        }
+
+        /**
+         * @param game the match
+         * @param roof {@code true} for the colors of the roof, {@code false} for the thin lines on the base
+         * @return the color of each side of the home: left, right, top, bottom of the board, the color of the player
+         *         whose lane comes from that side
+         */
+        private static Color[] sides(Game.State game, boolean roof) {
+            Board board = game.board();
+            Board.GridArea area = board.centerArea();
+            int midRow = area.row() + area.rows() / 2;
+            int midCol = area.col() + area.cols() / 2;
+            Color[] colors = new Color[4];
+            for (Board.Seat seat : Board.Seat.values()) {
+                List<Square> path = board.pathFor(seat);
+                Board.GridPosition finish = path.get(path.size() - 1).position();
+                int dr = finish.row() - midRow;
+                int dc = finish.col() - midCol;
+                int side = dc < 0 ? 0 : dc > 0 ? 1 : dr < 0 ? 2 : 3;
+                Player player = BoardArt.playerAt(game, seat);
+                Color chosen = player == null ? null : Theme.colorOf(player.color());
+                colors[side] = roof ? Scenery.roofColor(chosen) : Scenery.wallColor(chosen);
+            }
+            for (int i = 0; i < 4; i++) {
+                if (colors[i] == null) {
+                    colors[i] = roof ? Scenery.roofColor(null) : Scenery.wallColor(null);
+                }
+            }
+            return colors;
+        }
+
+        /**
+         * Paints the home.
+         *
+         * @param g2   the graphics
+         * @param game the match
+         * @param p    the projection of the view
+         */
+        static void paint(Graphics2D g2, Game.State game, Projection p) {
+            double[] at = place(game);
+            double cx = at[0];
+            double cy = at[1];
+            double half = at[2];
+            double low = half * 0.09;
+            double step = low + half * 0.07;
+            Color[] lines = sides(game, false);
+            Color[] roofs = sides(game, true);
+            Graphics2D g = (Graphics2D) g2.create();
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            // Which way round a face seen from outside is drawn on the screen: the top of the base is always seen.
+            // Every face is turned the same way round its outward side first (see outward).
+            Path2D top = face(p, outward(new double[][]{{cx - half * 0.98, cy - half * 0.98, low},
+                    {cx + half * 0.98, cy - half * 0.98, low}, {cx + half * 0.98, cy + half * 0.98, low},
+                    {cx - half * 0.98, cy + half * 0.98, low}}, new double[]{0, 0, 1}));
+            if (top == null) {
+                g.dispose();
+                return;
+            }
+            double front = Math.signum(area(top));
+            g.setStroke(new BasicStroke(1f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            // A flat base: a purple step, and a wide white step on it with a thin line in each player's color along
+            // its side.
+            box(g, p, front, cx, cy, half * 0.98, 0, low, new Color(0x5B2BBF), null, false);
+            box(g, p, front, cx, cy, half * 0.88, low, step, new Color(0xF5F3FF), lines, true);
+            roof(g, p, front, cx, cy, half * 0.74, step, step + half * 0.62, roofs);
+            crown(g, p, cx, cy, step + half * 0.62, half * 0.22);
+            g.dispose();
+        }
+
+        /**
+         * @return how many pixels a length of the board is seen as at a place, measured upward
+         */
+        private static double screenSize(Projection p, double x, double y, double z, double length) {
+            Point2D a = p.at(x, y, z);
+            Point2D b = p.at(x, y, z + length);
+            return a == null || b == null ? 0 : a.distance(b);
+        }
+
+        /**
+         * @return the face as a shape on the screen, or {@code null} if one of its corners cannot be seen
+         */
+        private static Path2D face(Projection p, double[][] corners) {
+            Path2D shape = new Path2D.Double();
+            for (int i = 0; i < corners.length; i++) {
+                Point2D at = p.at(corners[i][0], corners[i][1], corners[i][2]);
+                if (at == null) {
+                    return null;
+                }
+                if (i == 0) {
+                    shape.moveTo(at.getX(), at.getY());
+                } else {
+                    shape.lineTo(at.getX(), at.getY());
+                }
+            }
+            shape.closePath();
+            return shape;
+        }
+
+        /**
+         * @param corners the corners of a face
+         * @param normal  the way the face looks, away from the shape
+         * @return the corners in the order that turns the same way around the outward side as every other face, so
+         *         the faces seen from outside are all drawn the same way round on the screen
+         */
+        static double[][] outward(double[][] corners, double[] normal) {
+            double[] a = corners[0];
+            double[] b = corners[1];
+            double[] c = corners[2];
+            double ux = b[0] - a[0];
+            double uy = b[1] - a[1];
+            double uz = b[2] - a[2];
+            double vx = c[0] - a[0];
+            double vy = c[1] - a[1];
+            double vz = c[2] - a[2];
+            double nx = uy * vz - uz * vy;
+            double ny = uz * vx - ux * vz;
+            double nz = ux * vy - uy * vx;
+            if (nx * normal[0] + ny * normal[1] + nz * normal[2] >= 0) {
+                return corners;
+            }
+            double[][] turned = new double[corners.length][];
+            for (int i = 0; i < corners.length; i++) {
+                turned[i] = corners[corners.length - 1 - i];
+            }
+            return turned;
+        }
+
+        /**
+         * @return twice the area of a shape on the screen, with a sign that says which way round it is drawn
+         */
+        private static double area(Path2D shape) {
+            double sum = 0;
+            double[] c = new double[6];
+            double firstX = 0;
+            double firstY = 0;
+            double lastX = 0;
+            double lastY = 0;
+            boolean first = true;
+            for (java.awt.geom.PathIterator it = shape.getPathIterator(null); !it.isDone(); it.next()) {
+                int type = it.currentSegment(c);
+                if (type == java.awt.geom.PathIterator.SEG_CLOSE) {
+                    continue;
+                }
+                if (first) {
+                    firstX = c[0];
+                    firstY = c[1];
+                    first = false;
+                } else {
+                    sum += lastX * c[1] - c[0] * lastY;
+                }
+                lastX = c[0];
+                lastY = c[1];
+            }
+            return sum + lastX * firstY - firstX * lastY;
+        }
+
+        /**
+         * Fills a face that is seen from outside in its color, shaded by how it faces the light. No outline, as in the
+         * agreed pictures.
+         */
+        private static void paintFace(Graphics2D g, Projection p, double front, double[][] corners, double[] normal,
+                                      Color color) {
+            Path2D shape = face(p, outward(corners, normal));
+            if (shape == null || Math.signum(area(shape)) != front) {
+                return;
+            }
+            double light = normal[0] * LIGHT[0] + normal[1] * LIGHT[1] + normal[2] * LIGHT[2];
+            // The face keeps its color where the light falls on it, and turns up to a quarter darker away from it.
+            g.setColor(Theme.mix(color, Color.BLACK, 0.74 + 0.26 * Math.max(0, Math.min(1, light / 0.8))));
+            g.fill(shape);
+            g.draw(shape);
+        }
+
+        /**
+         * One step of the base: a flat box; the white one has a thin line in each side's color along its sides.
+         */
+        private static void box(Graphics2D g, Projection p, double front, double cx, double cy, double half, double z0,
+                                double z1, Color color, Color[] lines, boolean lined) {
+            double l = cx - half;
+            double r = cx + half;
+            double t = cy - half;
+            double b = cy + half;
+            // The four sides.
+            double[][][] sides = {
+                    {{l, b, z0}, {l, t, z0}, {l, t, z1}, {l, b, z1}},
+                    {{r, t, z0}, {r, b, z0}, {r, b, z1}, {r, t, z1}},
+                    {{l, t, z0}, {r, t, z0}, {r, t, z1}, {l, t, z1}},
+                    {{r, b, z0}, {l, b, z0}, {l, b, z1}, {r, b, z1}}};
+            double[][] normals = {{-1, 0, 0}, {1, 0, 0}, {0, -1, 0}, {0, 1, 0}};
+            for (int i = 0; i < 4; i++) {
+                paintFace(g, p, front, sides[i], normals[i], color);
+                if (lined) {
+                    // The thin line in the color of the player whose lane comes from this side.
+                    double[][] band = new double[4][];
+                    double lo = z0 + (z1 - z0) * 0.12;
+                    double hi = z0 + (z1 - z0) * 0.84;
+                    for (int k = 0; k < 4; k++) {
+                        band[k] = new double[]{sides[i][k][0], sides[i][k][1], k < 2 ? lo : hi};
+                    }
+                    Path2D line = face(p, outward(band, normals[i]));
+                    if (line != null && Math.signum(area(line)) == front) {
+                        g.setColor(lines[i]);
+                        g.fill(line);
+                    }
+                }
+            }
+            paintFace(g, p, front, new double[][]{{l, t, z1}, {r, t, z1}, {r, b, z1}, {l, b, z1}},
+                    new double[]{0, 0, 1}, color);
+        }
+
+        /**
+         * The roof: a pyramid with one face toward each side of the board, in that side's color.
+         */
+        private static void roof(Graphics2D g, Projection p, double front, double cx, double cy, double half,
+                                 double z0, double apex, Color[] colors) {
+            double l = cx - half;
+            double r = cx + half;
+            double t = cy - half;
+            double b = cy + half;
+            double rise = apex - z0;
+            double[] tip = {cx, cy, apex};
+            double[][][] faces = {
+                    {{l, b, z0}, {l, t, z0}, tip},
+                    {{r, t, z0}, {r, b, z0}, tip},
+                    {{l, t, z0}, {r, t, z0}, tip},
+                    {{r, b, z0}, {l, b, z0}, tip}};
+            double[][] normals = {normalized(-rise, 0, half), normalized(rise, 0, half), normalized(0, -rise, half),
+                    normalized(0, rise, half)};
+            for (int i = 0; i < 4; i++) {
+                paintFace(g, p, front, faces[i], normals[i], colors[i]);
+            }
+        }
+
+        /**
+         * The 3D gold crown on the tip of the roof, as in the agreed picture of the home (F5): a round gold band seen
+         * a little from above, with its dark inside showing at the top, six points standing on its rim with a gold
+         * ball on each tip, and small jewels on the front of the band; shaded, without black outlines.
+         */
+        private static void crown(Graphics2D g, Projection p, double cx, double cy, double apex, double radius) {
+            Point2D foot = p.at(cx, cy, apex);
+            double r = screenSize(p, cx, cy, apex, radius);
+            if (foot == null || r < 3) {
+                return;
+            }
+            double x = foot.getX();
+            double ry = r * 0.34;
+            double bottom = foot.getY() - r * 0.15;
+            double top = bottom - r * 0.78;
+            Color light = new Color(0xFFE38A);
+            Color gold = new Color(0xF2B723);
+            Color deep = new Color(0x9A6A0E);
+            Color inside = new Color(0x6B4708);
+            // The points at the back first, behind the band.
+            int count = 6;
+            for (int pass = 0; pass < 2; pass++) {
+                for (int k = 0; k < count; k++) {
+                    double a = k * 2 * Math.PI / count + Math.PI / count;
+                    boolean back = Math.sin(a) < 0;
+                    if (back != (pass == 0)) {
+                        continue;
+                    }
+                    double bx = x + Math.cos(a) * r;
+                    double by = top + Math.sin(a) * ry;
+                    double half = r * 0.36;
+                    double tipX = x + Math.cos(a) * r * 0.92;
+                    double tipY = by - r * 0.95;
+                    Path2D point = new Path2D.Double();
+                    point.moveTo(bx - half * Math.abs(Math.sin(a)) - half * 0.4, by);
+                    point.quadTo(tipX - half * 0.2, tipY + r * 0.35, tipX, tipY);
+                    point.quadTo(tipX + half * 0.2, tipY + r * 0.35, bx + half * Math.abs(Math.sin(a)) + half * 0.4, by);
+                    point.closePath();
+                    double shade = (Math.cos(a) + 1) / 2;
+                    g.setPaint(new GradientPaint((float) (bx - half), (float) tipY, back ? Theme.mix(gold, deep, 0.45)
+                            : Theme.mix(light, gold, shade), (float) (bx + half), (float) by, back ? deep
+                            : Theme.mix(gold, deep, shade * 0.8)));
+                    g.fill(point);
+                    double ball = r * 0.13;
+                    g.setPaint(new java.awt.RadialGradientPaint(new Point2D.Double(tipX - ball * 0.4, tipY - ball * 0.4),
+                            (float) (ball * 1.6), new float[]{0f, 1f}, new Color[]{new Color(0xFFF4C2),
+                            back ? deep : gold}));
+                    g.fill(new Ellipse2D.Double(tipX - ball, tipY - ball, 2 * ball, 2 * ball));
+                }
+                if (pass == 0) {
+                    // The dark inside of the crown, seen from above, then the band in front of it.
+                    g.setColor(inside);
+                    g.fill(new Ellipse2D.Double(x - r, top - ry, 2 * r, 2 * ry));
+                    Path2D band = new Path2D.Double();
+                    band.moveTo(x - r, top);
+                    band.lineTo(x - r, bottom);
+                    band.append(new java.awt.geom.Arc2D.Double(x - r, bottom - ry, 2 * r, 2 * ry, 180, 180,
+                            java.awt.geom.Arc2D.OPEN), true);
+                    band.lineTo(x + r, top);
+                    band.append(new java.awt.geom.Arc2D.Double(x - r, top - ry, 2 * r, 2 * ry, 0, -180,
+                            java.awt.geom.Arc2D.OPEN), true);
+                    band.closePath();
+                    g.setPaint(new java.awt.LinearGradientPaint((float) (x - r), 0f, (float) (x + r), 0f,
+                            new float[]{0f, 0.35f, 0.7f, 1f}, new Color[]{gold, light, gold, deep}));
+                    g.fill(band);
+                    // A bright rim along the top of the band.
+                    g.setStroke(new BasicStroke((float) Math.max(1, r * 0.08), BasicStroke.CAP_ROUND,
+                            BasicStroke.JOIN_ROUND));
+                    g.setColor(new Color(0xFFF0B0));
+                    g.draw(new java.awt.geom.Arc2D.Double(x - r, top - ry, 2 * r, 2 * ry, 180, 180,
+                            java.awt.geom.Arc2D.OPEN));
+                    // The jewels on the front of the band.
+                    Color[] jewels = {new Color(0xE0245E), new Color(0x22C55E), new Color(0x2E9BFF)};
+                    for (int j = 0; j < 3; j++) {
+                        double a = Math.PI * (0.3 + j * 0.2);
+                        double jx = x + Math.cos(a) * r * 0.75;
+                        double jy = (top + bottom) / 2 + Math.sin(a) * ry * 0.9;
+                        double size = r * 0.16;
+                        g.setColor(jewels[j]);
+                        g.fill(new Ellipse2D.Double(jx - size, jy - size * 0.8, 2 * size, 1.6 * size));
+                        g.setColor(new Color(255, 255, 255, 170));
+                        g.fill(new Ellipse2D.Double(jx - size * 0.45, jy - size * 0.55, size * 0.5, size * 0.4));
+                    }
+                }
+            }
+        }
+
+        /**
+         * A box with straight sides standing on the board, without outlines, as the castle walls and the raised
+         * squares are in the agreed pictures: the sides in one color, a little darker on the sides that face left or
+         * right, and the top in a color of its own.
+         *
+         * @param side the color of its sides
+         * @param lid  the color of its top, or {@code null} to draw only the sides, under a top that is a picture
+         * @param open the sides not to draw, where the next piece of the same wall goes on: 1 left, 2 right, 4 top,
+         *             8 bottom of the board
+         */
+        static void block(Graphics2D g2, Projection p, double l, double t, double r, double b, double z0, double z1,
+                          Color side, Color lid, int open) {
+            Path2D top = face(p, outward(new double[][]{{l, t, z1}, {r, t, z1}, {r, b, z1}, {l, b, z1}},
+                    new double[]{0, 0, 1}));
+            if (top == null) {
+                return;
+            }
+            double front = Math.signum(area(top));
+            Graphics2D g = (Graphics2D) g2.create();
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g.setStroke(new BasicStroke(1f));
+            double[][][] sides = {
+                    {{l, b, z0}, {l, t, z0}, {l, t, z1}, {l, b, z1}},
+                    {{r, t, z0}, {r, b, z0}, {r, b, z1}, {r, t, z1}},
+                    {{l, t, z0}, {r, t, z0}, {r, t, z1}, {l, t, z1}},
+                    {{r, b, z0}, {l, b, z0}, {l, b, z1}, {r, b, z1}}};
+            double[][] normals = {{-1, 0, 0}, {1, 0, 0}, {0, -1, 0}, {0, 1, 0}};
+            for (int i = 0; i < 4; i++) {
+                if ((open & (1 << i)) == 0) {
+                    flat(g, p, front, sides[i], normals[i], i < 2 ? Theme.mix(side, Color.BLACK, 0.97) : side);
+                }
+            }
+            if (lid != null) {
+                flat(g, p, front, new double[][]{{l, t, z1}, {r, t, z1}, {r, b, z1}, {l, b, z1}},
+                        new double[]{0, 0, 1}, lid);
+            }
+            g.dispose();
+        }
+
+        /**
+         * Fills a face that is seen from outside in one color, edged in the same color so the pieces of a wall meet
+         * without a seam.
+         */
+        private static void flat(Graphics2D g, Projection p, double front, double[][] corners, double[] normal,
+                                 Color color) {
+            Path2D shape = face(p, outward(corners, normal));
+            if (shape == null || Math.signum(area(shape)) != front) {
+                return;
+            }
+            g.setColor(color);
+            g.fill(shape);
+            g.draw(shape);
+        }
+
+        /**
+         * Lays a part of a picture flat on the board at a height, as its place is seen: in a few pieces, so a large
+         * near square narrows toward its far side.
+         *
+         * @param image the picture
+         * @param sx    the left of the part of the picture
+         * @param sy    its top
+         * @param sw    its width
+         * @param sh    its height
+         */
+        static void picture(Graphics2D g2, Projection p, BufferedImage image, double sx, double sy, double sw, double sh,
+                            double l, double t, double r, double b, double z) {
+            Point2D a = p.at(l, t, z);
+            Point2D c = p.at(r, b, z);
+            if (a == null || c == null) {
+                return;
+            }
+            int parts = a.distance(c) > 90 ? 4 : 1;
+            Graphics2D g = (Graphics2D) g2.create();
+            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            Shape before = g.getClip();
+            for (int i = 0; i < parts; i++) {
+                for (int j = 0; j < parts; j++) {
+                    double x0 = l + (r - l) * i / parts;
+                    double x1 = l + (r - l) * (i + 1) / parts;
+                    double y0 = t + (b - t) * j / parts;
+                    double y1 = t + (b - t) * (j + 1) / parts;
+                    Point2D o = p.at(x0, y0, z);
+                    Point2D ax = p.at(x1, y0, z);
+                    Point2D ay = p.at(x0, y1, z);
+                    Point2D far = p.at(x1, y1, z);
+                    if (o == null || ax == null || ay == null || far == null) {
+                        continue;
+                    }
+                    Path2D piece = new Path2D.Double();
+                    piece.moveTo(o.getX(), o.getY());
+                    piece.lineTo(ax.getX(), ax.getY());
+                    piece.lineTo(far.getX(), far.getY());
+                    piece.lineTo(ay.getX(), ay.getY());
+                    piece.closePath();
+                    double pw = sw / parts;
+                    double ph = sh / parts;
+                    AffineTransform at = new AffineTransform((ax.getX() - o.getX()) / pw, (ax.getY() - o.getY()) / pw,
+                            (ay.getX() - o.getX()) / ph, (ay.getY() - o.getY()) / ph, o.getX(), o.getY());
+                    at.translate(-(sx + pw * i), -(sy + ph * j));
+                    g.setClip(before);
+                    java.awt.geom.Area area = new java.awt.geom.Area(piece);
+                    area.add(new java.awt.geom.Area(new BasicStroke(0.8f).createStrokedShape(piece)));
+                    g.clip(area);
+                    g.drawImage(image, at, null);
+                }
+            }
+            g.dispose();
+        }
+    }
+
+    /**
+     * What stands up from the board in the 3D view besides the panthers, as in the agreed pictures: the home, a low
+     * wall in the player's color around each castle (grey around a free corner), and the question and surprise squares
+     * as small raised blocks. The flat 2D board has none of it.
+     */
+    static final class Scenery {
+
+        /** How high a castle wall stands, how thick it is and how far in from the edge of the castle, in squares. */
+        static final double WALL_HEIGHT = 0.36;
+        static final double WALL_THICKNESS = 0.26;
+        static final double WALL_INSET = 0.08;
+        /** How high a question or surprise square stands above the board, in squares. */
+        static final double BLOCK_HEIGHT = 0.22;
+        /** How far a raised square floats over the board, and how much of its square it covers. */
+        static final double BLOCK_GAP = 0.04;
+        static final double BLOCK_WIDE = 0.78;
+
+        /**
+         * The colors the agreed pictures show for the players' colors that are in them (green, yellow, blue): the top
+         * of a castle wall, and the roof of the home.
+         */
+        private static final int[][] AGREED = {
+                {0x2EE66B, 0x16A34A, 0x2E9E57},
+                {0xFFD23F, 0xCA8A04, 0xB08D2A},
+                {0x3D9BFF, 0x2563EB, 0x2E7DD7}};
+
+        /**
+         * @param chosen a player's color, or {@code null} for a free corner
+         * @return the color of the castle wall of that player: the agreed color for the colors of the agreed pictures,
+         *         and for every other color the same change (stronger and darker); grey for a free corner
+         */
+        static Color wallColor(Color chosen) {
+            return agreed(chosen, 1, new Color(0x9CA3AF), 1.2f, 0.7f);
+        }
+
+        /**
+         * @param chosen a player's color, or {@code null} for a free corner
+         * @return the color of that player's side of the roof of the home
+         */
+        static Color roofColor(Color chosen) {
+            return agreed(chosen, 2, new Color(0x9A9AB0), 1f, 0.72f);
+        }
+
+        private static Color agreed(Color chosen, int column, Color free, float stronger, float darker) {
+            if (chosen == null) {
+                return free;
+            }
+            for (int[] row : AGREED) {
+                if ((chosen.getRGB() & 0xFFFFFF) == row[0]) {
+                    return new Color(row[column]);
+                }
+            }
+            float[] hsb = Color.RGBtoHSB(chosen.getRed(), chosen.getGreen(), chosen.getBlue(), null);
+            return Color.getHSBColor(hsb[0], Math.min(1, hsb[1] * stronger), hsb[2] * darker);
+        }
+
+        /**
+         * Something that stands on the board at a place, drawn in its turn among the panthers, far things first.
+         *
+         * @param x     across the board, in board units
+         * @param y     down the board, in board units
+         * @param paint draws it
+         */
+        record Item(double x, double y, Runnable paint) {
+        }
+
+        private Scenery() {
+        }
+
+        /**
+         * @return the home and the castle walls, the walls cut in pieces one square long so each piece stands in the
+         *         right order between the panthers
+         */
+        static List<Item> standing(Graphics2D g2, Game.State game, Home.Projection p) {
+            List<Item> items = new ArrayList<>();
+            double[] middle = Home.place(game);
+            items.add(new Item(middle[0], middle[1], () -> Home.paint(g2, game, p)));
+            Board board = game.board();
+            for (Board.Seat seat : Board.Seat.values()) {
+                Board.GridArea area = board.castleArea(seat);
+                if (area == null) {
+                    continue;
+                }
+                Player player = BoardArt.playerAt(game, seat);
+                // The top of the wall is lit; its sides are a little darker.
+                Color own = wallColor(player == null ? null : Theme.colorOf(player.color()));
+                Color color = boardLook == BoardLook.BLACK ? Theme.mix(own, Color.WHITE, 0.96)
+                        : Theme.mix(own, Color.BLACK, 0.91);
+                double l = area.col() + WALL_INSET;
+                double t = area.row() + WALL_INSET;
+                double r = area.col() + area.cols() - WALL_INSET;
+                double b = area.row() + area.rows() - WALL_INSET;
+                double k = WALL_THICKNESS;
+                // The walls along the top and the bottom run across the castle; the side walls fit between them.
+                wall(items, g2, p, color, l, t, r, t + k, true);
+                wall(items, g2, p, color, l, b - k, r, b, true);
+                wall(items, g2, p, color, l, t + k, l + k, b - k, false);
+                wall(items, g2, p, color, r - k, t + k, r, b - k, false);
+            }
+            return items;
+        }
+
+        /**
+         * Adds one wall, in pieces about one square long.
+         */
+        private static void wall(List<Item> items, Graphics2D g2, Home.Projection p, Color color, double l, double t,
+                                 double r, double b, boolean across) {
+            double length = across ? r - l : b - t;
+            int parts = Math.max(1, (int) Math.ceil(length));
+            for (int i = 0; i < parts; i++) {
+                double from = i * length / parts;
+                double to = (i + 1) * length / parts;
+                double x0 = across ? l + from : l;
+                double x1 = across ? l + to : r;
+                double y0 = across ? t : t + from;
+                double y1 = across ? b : t + to;
+                // Where the next piece goes on, there is no side to draw.
+                int open = (i > 0 ? (across ? 1 : 4) : 0) | (i < parts - 1 ? (across ? 2 : 8) : 0);
+                items.add(new Item((x0 + x1) / 2, (y0 + y1) / 2,
+                        () -> Home.block(g2, p, x0, y0, x1, y1, 0, WALL_HEIGHT, Theme.mix(color, Color.BLACK, 0.83),
+                                color, open)));
+            }
+        }
+
+        /**
+         * The question and surprise squares, raised as in the agreed pictures: a small white block that floats just
+         * over its square, with the picture of the square on its top.
+         *
+         * @param art    the artwork of the board, from which the picture of each square is taken
+         * @param cell   how many pixels of the artwork one square is
+         */
+        static void paintRaisedSquares(Graphics2D g2, Game.State game, Home.Projection p, BufferedImage art,
+                                       double cell) {
+            Color side = boardLook == BoardLook.BLACK ? new Color(0x2B2748) : new Color(0xE0DCE8);
+            for (Square square : game.board().sharedTrack()) {
+                if (square.type() != Square.Type.QUESTION
+                        && square.type() != Square.Type.SURPRISE) {
+                    continue;
+                }
+                Board.GridPosition at = square.position();
+                double in = (1 - BLOCK_WIDE) / 2;
+                double l = at.col() + in;
+                double t = at.row() + in;
+                double r = at.col() + 1 - in;
+                double b = at.row() + 1 - in;
+                Home.block(g2, p, l, t, r, b, BLOCK_GAP, BLOCK_GAP + BLOCK_HEIGHT, side, null, 0);
+                // The picture of the square, a little smaller than on the board.
+                double edge = 0.055;
+                Home.picture(g2, p, art, (BoardArt.MARGIN + at.col() + edge) * cell,
+                        (BoardArt.MARGIN + at.row() + edge) * cell, (1 - 2 * edge) * cell, (1 - 2 * edge) * cell, l, t, r,
+                        b, BLOCK_GAP + BLOCK_HEIGHT);
+            }
+        }
+    }
+
+    /**
+     * The body of the board in the 3D view, as in the agreed picture: the slab under the artwork, and under it a
+     * darker base that stands out a little on every side. No outlines; each side has its own shade.
+     */
+    private void paintSlab(Graphics2D g2) {
+        Board board = game.board();
+        double m = BoardArt.MARGIN;
+        double out = BASE_OUT;
+        double low = -Camera.SLAB;
+        Graphics2D g = (Graphics2D) g2.create();
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        boolean dark = boardLook == BoardLook.BLACK;
+        // The base: its sides, then its top; the slab stands on it.
+        box(g, -m - out, -m - out, board.cols() + m + out, board.rows() + m + out, low - BASE_DEEP, low,
+                dark ? new Color(0x130C30) : new Color(0x45209C),
+                dark ? new Color(0x160E36) : new Color(0x4820A2),
+                dark ? new Color(0x1C1244) : new Color(0x582AB9));
+        box(g, -m, -m, board.cols() + m, board.rows() + m, low, 0,
+                dark ? new Color(0x2B1E66) : new Color(0x6A45CA),
+                dark ? new Color(0x30226E) : new Color(0x6F48D2), null);
+        g.dispose();
+    }
+
+    /** How far the base stands out under the slab of the 3D board, and how deep it is, in board units. */
+    private static final double BASE_OUT = 0.3;
+    private static final double BASE_DEEP = 0.4;
+
+    /**
+     * One box of the body of the 3D board: the sides that face the viewer, and its top.
+     *
+     * @param leftSide  the color of a side seen on the left of the nearest corner
+     * @param rightSide the color of a side seen on the right of it
+     * @param lid       the color of the top, or {@code null} for no top (the artwork lies there)
+     */
+    private void box(Graphics2D g, double l, double t, double r, double b, double z0, double z1, Color leftSide,
+                     Color rightSide, Color lid) {
+        double[][] corners = {{l, t}, {r, t}, {r, b}, {l, b}};
+        double middle = view.depth((l + r) / 2, (t + b) / 2);
+        for (int i = 0; i < corners.length; i++) {
+            double[] a = corners[i];
+            double[] c = corners[(i + 1) % corners.length];
+            // A side faces the viewer when its middle is nearer than the middle of the board.
+            if (view.depth((a[0] + c[0]) / 2, (a[1] + c[1]) / 2) <= middle) {
+                continue;
+            }
+            Point2D topA = view.project(a[0], a[1], z1);
+            Point2D topC = view.project(c[0], c[1], z1);
+            Path2D face = new Path2D.Double();
+            face.moveTo(topA.getX(), topA.getY());
+            face.lineTo(topC.getX(), topC.getY());
+            Point2D lowC = view.project(c[0], c[1], z0);
+            Point2D lowA = view.project(a[0], a[1], z0);
+            face.lineTo(lowC.getX(), lowC.getY());
+            face.lineTo(lowA.getX(), lowA.getY());
+            face.closePath();
+            // Seen from the front left: a side that runs down to the right on the screen is on the left.
+            boolean onLeft = (topC.getX() - topA.getX()) * (topC.getY() - topA.getY()) > 0;
+            Color color = onLeft ? leftSide : rightSide;
+            g.setColor(color);
+            g.fill(face);
+            g.setStroke(new BasicStroke(1f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            g.draw(face);
+        }
+        if (lid != null) {
+            Path2D top = new Path2D.Double();
+            for (int i = 0; i < corners.length; i++) {
+                Point2D at = view.project(corners[i][0], corners[i][1], z1);
+                if (i == 0) {
+                    top.moveTo(at.getX(), at.getY());
+                } else {
+                    top.lineTo(at.getX(), at.getY());
+                }
+            }
+            top.closePath();
+            g.setColor(lid);
+            g.fill(top);
+        }
+    }
+
+    /**
+     * The ways to look at the board.
+     */
+    public enum ViewMode {
+        /** The flat board seen from above. */
+        FLAT,
+        /** The 3D board: a thick slab seen from the front left and from above, with the panthers standing on it. */
+        RAISED
+    }
+
+    private ViewMode viewMode = ViewMode.FLAT;
+    /** The 3D board stays still, seen from the front as the 2D board, and does not turn with the turn (Round 12). */
+    private static final boolean STILL_3D = true;
+    /**
+     * The zoom keys under the board (F1): nearer or further, in every view.
+     *
+     * @param nearer {@code true} for +, {@code false} for -
+     */
+    public void zoom(boolean nearer) {
+        view.setZoom(view.zoom() * (nearer ? 1.12 : 1 / 1.12));
+        repaint();
+    }
+
+    /**
+     * @param mode how the board is looked at from now on
+     */
+    public void setViewMode(ViewMode mode) {
+        viewMode = mode == null ? ViewMode.FLAT : mode;
+        view.setRaised(viewMode == ViewMode.RAISED);
+        repaint();
+    }
+
+    /**
+     * @param cells squares of the board
+     * @return the area of the screen that shows them, in this panel's coordinates
+     */
+    public Rectangle spotOf(java.util.Collection<Board.GridPosition> cells) {
+        view.fitToPanel(getWidth(), getHeight());
+        Rectangle2D around = null;
+        for (Board.GridPosition cell : cells) {
+            for (double[] corner : new double[][]{{0, 0}, {1, 0}, {0, 1}, {1, 1}}) {
+                Point2D at = view.project(cell.col() + corner[0], cell.row() + corner[1], 0);
+                Rectangle2D dot = new Rectangle2D.Double(at.getX(), at.getY(), 0.01, 0.01);
+                around = around == null ? dot : around.createUnion(dot);
+            }
+        }
+        return around == null ? new Rectangle() : around.getBounds();
+    }
+
+    /**
+     * @param area a block of squares, such as a castle
+     * @return the area of the screen that shows it, in this panel's coordinates
+     */
+    public Rectangle spotOf(Board.GridArea area) {
+        java.util.List<Board.GridPosition> corners = java.util.List.of(new Board.GridPosition(area.row(), area.col()),
+                new Board.GridPosition(area.row() + area.rows() - 1, area.col() + area.cols() - 1));
+        return spotOf(corners);
+    }
+
+    /**
+     * @return how the board is looked at
+     */
+    public ViewMode viewMode() {
+        return viewMode;
     }
 
     /**
@@ -361,6 +1763,28 @@ public final class BoardPanel extends JPanel {
                 board.cols() + 0.76, board.rows() + 0.76, 0.6, 0.6), 0);
         Theme.Glow.paintGlowStroke(g2, frame, steady, 2.4f, 0.7);
         paintLedStrip(g2, strip, 0.42, core, new Color[]{steady}, 0.12);
+    }
+
+    /**
+     * @param board    the board
+     * @param edge     how far outside the board the ring runs
+     * @param distance how far along the ring, from the top-left corner going right
+     * @return the point of the ring at that distance, in board units
+     */
+    private static double[] around(Board board, double edge, double distance) {
+        double w = board.cols() + 2 * edge;
+        double h = board.rows() + 2 * edge;
+        double d = distance;
+        if (d < w) {
+            return new double[]{-edge + d, -edge};
+        }
+        if (d < w + h) {
+            return new double[]{board.cols() + edge, -edge + d - w};
+        }
+        if (d < 2 * w + h) {
+            return new double[]{board.cols() + edge - (d - w - h), board.rows() + edge};
+        }
+        return new double[]{-edge, board.rows() + edge - (d - 2 * w - h)};
     }
 
     /**
@@ -419,26 +1843,12 @@ public final class BoardPanel extends JPanel {
      * ending in an arrow head and a ring on the square where it would land. Once a panther is chosen it disappears.
      */
     private void paintPathPreview(Graphics2D g2) {
-        if (hover == null || animation.isRunning() || game.phase() != Game.Phase.AWAITING_MOVE) {
-            return;
-        }
-        Move move = game.legalMoves().stream().filter(m -> m.piece() == hover).findFirst().orElse(null);
-        if (move == null || move.traversedSquares().isEmpty()) {
-            return;
-        }
-        Color color = Theme.neonOf(hover.owner().color());
-        Point3 start = Pieces.restingPlace(game, hover);
-        List<Point2D> points = new ArrayList<>();
-        points.add(new Point2D.Double(start.x(), start.y()));
-        for (Square square : move.traversedSquares()) {
-            Point2D next = Pieces.centerOf(square);
-            if (!next.equals(points.get(points.size() - 1))) {
-                points.add(next);
-            }
-        }
+        Piece walker = routePiece();
+        List<Point2D> points = walker == null ? List.of() : routePoints(walker);
         if (points.size() < 2) {
             return;
         }
+        Color color = Theme.neonOf(walker.owner().color());
         Point2D end = points.get(points.size() - 1);
         Point2D before = points.get(points.size() - 2);
         // The arrow head is the end of the line: its tip is on the landing square and the line stops at its base, so
@@ -502,6 +1912,8 @@ public final class BoardPanel extends JPanel {
 
         private static final double FADE_IN = 180;
         private static final double FADE_OUT = 320;
+        /** The room kept between the panel and the edges of the board. */
+        private static final double EDGE = 8;
 
         /**
          * Paints the message as a comic panel: a yellow caption strip ("Meanwhile, on the board…"), the player's
@@ -548,9 +1960,14 @@ public final class BoardPanel extends JPanel {
                 g.fill(new RoundRectangle2D.Double(area.getX(), area.getY(), area.getWidth(), area.getHeight(),
                         24, 24));
             }
+            // On a small board the whole panel is made smaller until it fits on the board with its shadow, so the
+            // parts of the screen around the board never cover it.
+            double fit = Math.min(1, Math.min((area.getWidth() - 2 * EDGE) / (width + 7),
+                    (area.getHeight() - 2 * EDGE) / (height + 9)));
+            fit = Math.max(0.2, fit);
             g.translate(area.getCenterX(), area.getCenterY());
             g.rotate(-0.012);
-            g.scale(pop, pop);
+            g.scale(pop * fit, pop * fit);
             Frame frame = new Frame(-width / 2, -height / 2, width, height, strip, pad, rtl);
             double x = frame.x();
             double y = frame.y();
@@ -1079,7 +2496,7 @@ public final class BoardPanel extends JPanel {
      */
     private static final class Pieces {
 
-        private static final int MIN_HIT_SIZE = 24;
+        static final int MIN_HIT_SIZE = 24;
 
         private static final double FLY_MILLIS = 800;
         /** How long a square the piece passed keeps glowing (it fades slowly over this time). */
@@ -1114,6 +2531,9 @@ public final class BoardPanel extends JPanel {
         void flyBackToCastle(Piece piece, Point2D from) {
             flights.put(piece, new Object[]{from, System.nanoTime()});
         }
+
+        /** How high a statue stands in the 3D view, in squares, for a figure of size 1 (F1). */
+        private static final double RAISED_STATUE = 1.55;
 
         /** One figure to draw this frame. */
         private record Figure(Piece piece, double x, double y, double z, double size, boolean active, double grow,
@@ -1224,6 +2644,16 @@ public final class BoardPanel extends JPanel {
          * Paints all pieces.
          */
         void paint(Graphics2D g2, Game.State game, Camera view, MoveAnimation animation) {
+            paint(g2, game, view, animation, null);
+        }
+
+        /**
+         * Like {@link #paint(Graphics2D, Game.State, Camera, MoveAnimation)}, with the home in the middle of the board
+         * painted among the panthers: after the ones behind it and before the ones in front of it.
+         *
+         * @param home paints the home, or {@code null} for a view without it
+         */
+        void paint(Graphics2D g2, Game.State game, Camera view, MoveAnimation animation, List<Scenery.Item> scenery) {
             hitAreas.clear();
             boolean highlight = !animation.isRunning();
             Piece moving = animation.movingPiece();
@@ -1241,8 +2671,19 @@ public final class BoardPanel extends JPanel {
             }
             figures.sort(Comparator.comparingDouble((Figure f) -> view.depth(f.x(), f.y()))
                     .thenComparingDouble(Figure::z));
+            // The home and the castle walls stand in their turn between the figures, far things first.
+            List<Scenery.Item> things = new ArrayList<>(scenery);
+            things.sort(Comparator.comparingDouble((Scenery.Item t) -> view.depth(t.x(), t.y())));
+            int next = 0;
             for (Figure f : figures) {
+                double depth = view.depth(f.x(), f.y());
+                while (next < things.size() && view.depth(things.get(next).x(), things.get(next).y()) < depth) {
+                    things.get(next++).paint().run();
+                }
                 paintFigure(g2, view, f, game);
+            }
+            while (next < things.size()) {
+                things.get(next++).paint().run();
             }
         }
 
@@ -1426,11 +2867,14 @@ public final class BoardPanel extends JPanel {
             Player owner = piece.owner();
             double lift = f.active() ? 0.14 * Theme.Motion.pulse(1.4) : 0;
             Point2D base = view.project(f.x(), f.y(), f.z() + lift);
-            double scale = view.scale();
-            double height = f.size() * 1.3 * scale * f.grow();
+            double scale = view.scaleAt(f.x(), f.y());
+            // In the 3D view a statue is as high as in the agreed picture, smaller the further away it stands.
+            double height = f.size() * (view.isRaised() ? RAISED_STATUE : 1.3) * scale * f.grow();
             // Seen from straight above, the figure stands centered on its square, with its base inside the square, so
-            // a panther on the outer row does not reach over the edge of the board.
-            double baseY = base.getY() + height * 0.36 - (f.active() ? lift * scale * 0.6 : 0);
+            // a panther on the outer row does not reach over the edge of the board. In the 3D view the middle of its
+            // round base stands on the middle of its square.
+            double baseY = view.isRaised() ? base.getY() + height * 0.07
+                    : base.getY() + height * 0.36 - (f.active() ? lift * scale * 0.6 : 0);
             Color color = Theme.colorOf(owner.color());
             height = Math.min(height, 900);
             // Idle pieces breathe gently; a piece that just landed bounces (squash, then settle).
@@ -1457,14 +2901,52 @@ public final class BoardPanel extends JPanel {
             double tilt = f.moving() ? (left ? -0.1 : 0.1) * hop : 0;
             Theme.Panther.paintStatue(g2, base.getX(), baseY - hop * height * 0.12, height,
                     color, f.moving() ? -0.06 * hop : squash, tilt);
-            if (f.active() && owner == game.currentPlayer()) {
+            Theme.paintSeatSymbol(g2, owner.seat(), base.getX(), baseY - height * 0.1, Math.max(9, height * 0.26));
+            if (game.mode() == Game.Mode.TEAMS) {
+                // In 2 vs 2 both partners play in their team's color, so each panther carries its player's name.
+                paintNameTag(g2, owner.name(), base.getX(), baseY + 1, Math.max(9, Math.min(13, height * 0.2)), color);
+            }
+            int key = f.active() ? keyOf(piece, selectable, game.currentPlayer()) : 0;
+            if (key > 0) {
                 // The number badge: the panther can also be chosen with that key.
-                paintBadge(g2, base.getX(), baseY - height - 4, piece.number(), Theme.neonOf(owner.color()));
+                paintBadge(g2, base.getX(), baseY - height - 4, key, Theme.neonOf(owner.color()));
             }
             double hit = Math.max(height * 0.85, MIN_HIT_SIZE);
             double cy = baseY - height * 0.45;
             hitAreas.remove(piece);
             hitAreas.put(piece, new Ellipse2D.Double(base.getX() - hit / 2, cy - hit / 2, hit, hit));
+        }
+
+        /**
+         * The name of a panther's player on a small white tag under its base, with an ink line and the edge in the
+         * player's color, for a 2 vs 2 match.
+         *
+         * @param g2    where to paint
+         * @param name  the player's name
+         * @param cx    the middle of the panther
+         * @param top   the top of the tag
+         * @param size  the size of the letters
+         * @param color the player's color
+         */
+        private static void paintNameTag(Graphics2D g2, String name, double cx, double top, double size, Color color) {
+            Font font = Theme.Fonts.baseFont((float) size, true);
+            String shown = Assets.Texts.directional(name.length() > 9 ? name.substring(0, 8) + "\u2026" : name);
+            FontMetrics fm = g2.getFontMetrics(font);
+            double w = fm.stringWidth(shown) + size * 0.9;
+            double h = fm.getAscent() + size * 0.35;
+            java.awt.geom.RoundRectangle2D tag = new java.awt.geom.RoundRectangle2D.Double(cx - w / 2, top, w, h, h, h);
+            g2.setColor(Color.WHITE);
+            g2.fill(tag);
+            g2.setColor(color);
+            g2.setStroke(new BasicStroke(2f));
+            g2.draw(tag);
+            g2.setColor(Theme.Comic.inkColor());
+            g2.setStroke(new BasicStroke(0.8f));
+            g2.draw(tag);
+            g2.setFont(font);
+            g2.setColor(Theme.Brand.INK);
+            g2.drawString(shown, (float) (cx - fm.stringWidth(shown) / 2.0),
+                    (float) (top + (h + fm.getAscent() - fm.getDescent()) / 2.0));
         }
 
         /**
@@ -1529,7 +3011,10 @@ public final class BoardPanel extends JPanel {
              *         {@link BoardPanel#MAX_MOVE_ANIMATION_MILLIS}
              */
             static double durationMillis(int squares) {
-                return Math.min(BoardPanel.MAX_MOVE_ANIMATION_MILLIS, Math.max(260, squares * 130));
+                // Faster or slower as chosen in Settings (Animation speed); Off moves the panther at once.
+                double speed = Theme.Motion.speed();
+                return speed <= 0.01 ? 1 : (int) Math.round(Math.min(BoardPanel.MAX_MOVE_ANIMATION_MILLIS,
+                        Math.max(260, squares * 130)) / speed);
             }
 
             /**
@@ -1704,6 +3189,86 @@ public final class BoardPanel extends JPanel {
         private double scale = 1;
         private double centerX;
         private double centerY;
+        /** {@code true} for the 3D view: the board is seen from the front and from above, far things smaller. */
+        private boolean raised;
+
+        /**
+         * The eye of the 3D view, as in the approved picture of the 3D board seen from the front with more tilt
+         * (Round 12), for a board that is 20 squares across with its frame: where the eye stands and the point it
+         * looks at, measured from the middle of the board in squares to the right, upward and toward the viewer; and
+         * how wide it sees from top to bottom.
+         */
+        private static final double[] EYE = {0, 22, 22};
+        private static final double[] AIM = {0, 0, 0};
+        private static final double FIELD = Math.toRadians(34);
+        /** The height of the agreed picture for a width of 1. */
+        private static final double PICTURE = 1000.0 / 1600.0;
+        /** How much of the width of the picture the board with its base takes from top to bottom. */
+        private static final double BOARD_TALL = 0.6;
+        /**
+         * How the agreed picture lies in the game screen of the agreed 3D board: 1250 wide over a board area that is
+         * 1150 wide, starting 40 to the left of it, with its middle 381 above the bar under the board.
+         */
+        private static final double PICTURE_WIDE = 1250.0 / 1150.0;
+        private static final double PICTURE_LEFT = -40.0 / 1250.0;
+        private static final double PICTURE_ABOVE_BAR = 381.0 / 1250.0;
+        /** The way the eye looks, the way to its right and the way up on the screen (right, upward, toward the viewer). */
+        private static final double[] AHEAD = unit(AIM[0] - EYE[0], AIM[1] - EYE[1], AIM[2] - EYE[2]);
+        private static final double[] RIGHT = unit(-AHEAD[2], 0, AHEAD[0]);
+        private static final double[] UP = {RIGHT[1] * AHEAD[2] - RIGHT[2] * AHEAD[1],
+                RIGHT[2] * AHEAD[0] - RIGHT[0] * AHEAD[2], RIGHT[0] * AHEAD[1] - RIGHT[1] * AHEAD[0]};
+        /** How thick the slab of the board is in the 3D view, in board units. */
+        static final double SLAB = 0.46;
+
+        /** Where the eye of the 3D view stands for this board, and how far a length at distance 1 is on the screen. */
+        private double eyeX;
+        private double eyeY;
+        private double eyeZ;
+        private double focal = 1;
+        /** How much nearer the view is than the whole board (1), with the zoom keys under the board (F1). */
+        private double zoom = 1;
+
+        private static double[] unit(double x, double y, double z) {
+            double length = Math.sqrt(x * x + y * y + z * z);
+            return new double[]{x / length, y / length, z / length};
+        }
+
+        /**
+         * @param nearer how much nearer than the whole board, kept between 0.7 and 1.8
+         */
+        void setZoom(double nearer) {
+            zoom = Math.max(0.7, Math.min(1.8, nearer));
+        }
+
+        /**
+         * @param sx screen x
+         * @param sy screen y
+         * @return the place of the flat board at that point of the screen
+         */
+        Point2D flatPoint(double sx, double sy) {
+            return new Point2D.Double(boardWidth / 2 + (sx - centerX) / scale, boardHeight / 2 + (sy - centerY) / scale);
+        }
+
+        /**
+         * @return how much nearer the view is than the whole board
+         */
+        double zoom() {
+            return zoom;
+        }
+
+        /**
+         * @param on {@code true} for the 3D view, {@code false} for the flat board seen from above
+         */
+        void setRaised(boolean on) {
+            raised = on;
+        }
+
+        /**
+         * @return {@code true} in the 3D view
+         */
+        boolean isRaised() {
+            return raised;
+        }
 
         /**
          * @param cols   grid columns
@@ -1717,7 +3282,8 @@ public final class BoardPanel extends JPanel {
         }
 
         /**
-         * Computes the scale so the whole board fits the panel, centered.
+         * Computes the scale so the whole board fits the panel: centered when seen from above; in the 3D view the
+         * whole board with its frame and its slab fills the panel, in its middle.
          *
          * @param width  panel width
          * @param height panel height
@@ -1725,18 +3291,96 @@ public final class BoardPanel extends JPanel {
         void fitToPanel(int width, int height) {
             double halfW = boardWidth / 2 + margin;
             double halfH = boardHeight / 2 + margin;
+            if (raised) {
+                // The eye stands as far from the board as in the picture, for a board of any size.
+                double size = (Math.max(boardWidth, boardHeight) + 2 * margin) / 20;
+                eyeX = EYE[0] * size;
+                eyeY = EYE[1] * size;
+                eyeZ = EYE[2] * size;
+                if (STILL_3D) {
+                    fitWholeRaised(width, height);
+                    return;
+                }
+                // The picture lies in the panel as in the agreed game screen, the board just above the bar under it;
+                // it is less wide when the panel is not high enough for the board.
+                double wide = Math.max(60, Math.min(width * PICTURE_WIDE, (height - 30) / BOARD_TALL));
+                focal = wide * PICTURE / 2 / Math.tan(FIELD / 2) * zoom;
+                centerX = width / 2.0 + (PICTURE_LEFT + 0.5 - 0.5 / PICTURE_WIDE) * wide;
+                centerY = height - PICTURE_ABOVE_BAR * wide;
+                scale = scaleAt(boardWidth / 2, boardHeight / 2);
+                return;
+            }
             double fitX = width / 2.0 / (halfW + 0.4);
             double fitY = height / 2.0 / (halfH + 0.4);
-            scale = Math.max(1, Math.min(fitX, fitY));
+            scale = Math.max(1, Math.min(fitX, fitY)) * zoom;
             centerX = width / 2.0;
             centerY = height / 2.0;
         }
 
         /**
-         * @return screen pixels per board unit
+         * In the 3D view seen from the front: the whole board with its frame and its slab fills the panel, in its
+         * middle, as large as the zoom keys make it.
+         *
+         * @param width  panel width
+         * @param height panel height
+         */
+        private void fitWholeRaised(int width, int height) {
+            focal = 1;
+            centerX = 0;
+            centerY = 0;
+            double minX = Double.MAX_VALUE;
+            double maxX = -Double.MAX_VALUE;
+            double minY = Double.MAX_VALUE;
+            double maxY = -Double.MAX_VALUE;
+            for (double[] corner : new double[][]{{-margin, -margin}, {boardWidth + margin, -margin},
+                    {-margin, boardHeight + margin}, {boardWidth + margin, boardHeight + margin}}) {
+                for (double z : new double[]{0, -SLAB}) {
+                    Point2D p = project(corner[0], corner[1], z);
+                    minX = Math.min(minX, p.getX());
+                    maxX = Math.max(maxX, p.getX());
+                    minY = Math.min(minY, p.getY());
+                    maxY = Math.max(maxY, p.getY());
+                }
+            }
+            // The 3D board takes the same square as the 2D board, so the side panel beside it keeps its room.
+            double side = Math.min(width, height);
+            focal = Math.min(side * 0.97 / (maxX - minX), side * 0.95 / (maxY - minY)) * zoom;
+            centerX = width / 2.0 - (minX + maxX) / 2 * focal;
+            centerY = height / 2.0 - (minY + maxY) / 2 * focal;
+            scale = scaleAt(boardWidth / 2, boardHeight / 2);
+        }
+
+        /**
+         * @return screen pixels per board unit; in the 3D view, at the middle of the board
          */
         double scale() {
             return scale;
+        }
+
+        /**
+         * @param x board x
+         * @param y board y
+         * @return screen pixels per board unit at that place of the board: in the 3D view far places are smaller
+         */
+        double scaleAt(double x, double y) {
+            return raised ? focal / Math.max(0.01, ahead(x, y, 0)) : scale;
+        }
+
+        /**
+         * @return the point of the board from the eye: to the right, upward, toward the viewer
+         */
+        private double[] fromEye(double x, double y, double z) {
+            double u = x - boardWidth / 2;
+            double v = y - boardHeight / 2;
+            return new double[]{u - eyeX, z - eyeY, v - eyeZ};
+        }
+
+        /**
+         * @return how far in front of the eye of the 3D view the point is
+         */
+        private double ahead(double x, double y, double z) {
+            double[] d = fromEye(x, y, z);
+            return d[0] * AHEAD[0] + d[1] * AHEAD[1] + d[2] * AHEAD[2];
         }
 
         /**
@@ -1746,15 +3390,46 @@ public final class BoardPanel extends JPanel {
          * @return the screen point
          */
         Point2D project(double x, double y, double z) {
+            if (raised) {
+                double[] d = fromEye(x, y, z);
+                double far = Math.max(0.01, d[0] * AHEAD[0] + d[1] * AHEAD[1] + d[2] * AHEAD[2]);
+                return new Point2D.Double(centerX + focal * (d[0] * RIGHT[0] + d[1] * RIGHT[1] + d[2] * RIGHT[2]) / far,
+                        centerY - focal * (d[0] * UP[0] + d[1] * UP[1] + d[2] * UP[2]) / far);
+            }
             return new Point2D.Double(centerX + (x - boardWidth / 2) * scale, centerY + (y - boardHeight / 2) * scale);
+        }
+
+        /**
+         * The place on the board that is seen at a point of the screen in the 3D view.
+         *
+         * @param sx screen x
+         * @param sy screen y
+         * @return board x and y, or {@code null} above the horizon
+         */
+        double[] onBoard(double sx, double sy) {
+            double right = (sx - centerX) / focal;
+            double up = (centerY - sy) / focal;
+            double dx = AHEAD[0] + RIGHT[0] * right + UP[0] * up;
+            double dy = AHEAD[1] + RIGHT[1] * right + UP[1] * up;
+            double dz = AHEAD[2] + RIGHT[2] * right + UP[2] * up;
+            if (dy > -1e-6) {
+                return null;
+            }
+            double t = -eyeY / dy;
+            double px = eyeX + t * dx;
+            double pz = eyeZ + t * dz;
+            return new double[]{px + boardWidth / 2, pz + boardHeight / 2};
         }
 
         /**
          * @param x board x
          * @param y board y
-         * @return how near the point is to the bottom of the screen (larger is nearer); used to draw far things first
+         * @return how near the point is to the viewer (larger is nearer); used to draw far things first
          */
         double depth(double x, double y) {
+            if (raised) {
+                return -ahead(x, y, 0);
+            }
             return y - boardHeight / 2;
         }
 
@@ -1766,14 +3441,47 @@ public final class BoardPanel extends JPanel {
          * @return the shape on the screen
          */
         Shape projectShape(Shape shape, double z) {
-            return planeTransform(z).createTransformedShape(shape);
+            if (!raised) {
+                return planeTransform(z).createTransformedShape(shape);
+            }
+            // Far things are smaller, so every point of the outline is placed by itself; curves become short lines.
+            Path2D seen = new Path2D.Double();
+            double[] c = new double[6];
+            for (java.awt.geom.PathIterator it = new java.awt.geom.FlatteningPathIterator(shape.getPathIterator(null),
+                    0.01); !it.isDone(); it.next()) {
+                int type = it.currentSegment(c);
+                if (type == java.awt.geom.PathIterator.SEG_CLOSE) {
+                    seen.closePath();
+                    continue;
+                }
+                Point2D at = project(c[0], c[1], z);
+                if (type == java.awt.geom.PathIterator.SEG_MOVETO) {
+                    seen.moveTo(at.getX(), at.getY());
+                } else {
+                    seen.lineTo(at.getX(), at.getY());
+                }
+            }
+            return seen;
         }
 
         /**
          * @param z height of the plane
-         * @return the transform from board units on the plane at height {@code z} to the screen
+         * @return the transform from board units on the plane at height {@code z} to the screen. Seen from above it is
+         *         exact; in the 3D view, where far things are smaller, it is exact at the middle of the board only
+         *         (use {@link #project} and {@link #projectShape} there)
          */
         AffineTransform planeTransform(double z) {
+            if (raised) {
+                double mx = boardWidth / 2;
+                double my = boardHeight / 2;
+                Point2D o = project(mx, my, z);
+                Point2D ax = project(mx + 1, my, z);
+                Point2D ay = project(mx, my + 1, z);
+                AffineTransform t = new AffineTransform(ax.getX() - o.getX(), ax.getY() - o.getY(),
+                        ay.getX() - o.getX(), ay.getY() - o.getY(), o.getX(), o.getY());
+                t.translate(-mx, -my);
+                return t;
+            }
             AffineTransform t = AffineTransform.getTranslateInstance(centerX, centerY);
             t.scale(scale, scale);
             t.translate(-boardWidth / 2, -boardHeight / 2);
@@ -1940,6 +3648,9 @@ public final class BoardPanel extends JPanel {
             g2.setColor(owner == null ? Theme.textMuted() : Theme.text());
             g2.drawString(label, (float) (den.getCenterX() - fm.stringWidth(label) / 2.0),
                     (float) (den.getY() + fm.getAscent() + cell * 0.12));
+            if (owner != null) {
+                Theme.paintSeatSymbol(g2, seat, den.getCenterX(), den.getCenterY() + cell * 0.1, cell * 0.8);
+            }
         }
 
         /**
@@ -1965,11 +3676,24 @@ public final class BoardPanel extends JPanel {
             g2.setColor(Theme.alpha(Color.WHITE, 0.06));
             g2.draw(tile);
             if (paintNeonIcon(g2, square, r, seatColor)) {
+                if (square.type() == Square.Type.QUESTION) {
+                    Theme.paintLevelDots(g2, square.questionLevel(), r.getCenterX(), r.getMaxY() - cell * 0.17,
+                            cell * 0.14);
+                } else if (square.type() == Square.Type.START && playerAt(game, square.owner()) != null) {
+                    Theme.paintSeatSymbol(g2, square.owner(), r.getMaxX() - cell * 0.24, r.getY() + cell * 0.24,
+                            cell * 0.3);
+                }
                 return;
             }
             switch (square.type()) {
                 case STAR -> paintStar(g2, r);
-                case ARROW -> paintArrow(g2, square, r);
+                case ARROW -> {
+                    paintArrow(g2, square, r);
+                    if (playerAt(game, square.owner()) != null) {
+                        Theme.paintSeatSymbol(g2, square.owner(), r.getMaxX() - cell * 0.24, r.getY() + cell * 0.24,
+                                cell * 0.3);
+                    }
+                }
                 case HOME_LANE -> {
                     Theme.Glow.paintGlowStroke(g2, tile, seatColor, 1f, 0.25);
                     paintChevron(g2, square, r, seatColor);
