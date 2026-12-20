@@ -305,6 +305,11 @@ public final class TestPanel extends JPanel implements Game.Listener, BoardPanel
     /** {@code true} while the multiplier drop-down offers the UltraBoost die of an extra roll. */
     private boolean bonusFaces;
 
+    /** The title of the panel. */
+    private final JComponent heading = new Title(Assets.Texts.get("test.title").toUpperCase(java.util.Locale.ROOT));
+    /** The short neon line under the title. */
+    private final JComponent underline = new Keys.Underline(130);
+
     /**
      * Builds the panel of a test game: a white card with the neon stripe along its top and a framed white box for each
      * part, every control in the same columns.
@@ -312,104 +317,6 @@ public final class TestPanel extends JPanel implements Game.Listener, BoardPanel
      * @param game     the test game
      * @param listener receives the admin's choices
      */
-    /** The title of the panel; on a phone the sheet has its own title. */
-    private final JComponent heading = new Title(Assets.Texts.get("test.title").toUpperCase(java.util.Locale.ROOT));
-    /** The short neon line under the title. */
-    private final JComponent underline = new Keys.Underline(130);
-    /** {@code true} while the panel is in the sheet of a phone held upright. */
-    private boolean phone;
-
-    /**
-     * Fits the panel into the sheet of a phone held upright, or gives it back its column of the computer: on the phone
-     * it has no title (the sheet has one), and the parts of a row that do not fit go on to a second line.
-     *
-     * @param on {@code true} for a phone held upright
-     */
-    public void setPhone(boolean on) {
-        if (phone == on) {
-            return;
-        }
-        phone = on;
-        heading.setVisible(!on);
-        underline.setVisible(!on);
-        setBorder(on ? BorderFactory.createEmptyBorder(4, 2, 10, 2) : BorderFactory.createEmptyBorder(24, 18, 16, 18));
-        arrangeRows(this, on);
-        revalidate();
-        repaint();
-    }
-
-    /**
-     * Gives every row of the boxes the layout of the phone (the parts go on to a second line when they do not fit),
-     * or gives it back the layout it had.
-     */
-    private static void arrangeRows(Container box, boolean phone) {
-        for (Component part : box.getComponents()) {
-            if (part instanceof Box panelBox) {
-                panelBox.setPhone(phone);
-            }
-            if (part instanceof JPanel row && row.getClientProperty(ROW) instanceof LayoutManager grid) {
-                row.setLayout(phone ? new Widgets.WrapLayout(FlowLayout.LEADING, 6, 4) : grid);
-                for (Component inRow : row.getComponents()) {
-                    if (inRow instanceof JComponent control) {
-                        compact(control, phone);
-                    }
-                }
-            } else if (part instanceof Container inner) {
-                arrangeRows(inner, phone);
-            }
-        }
-    }
-
-    /** Keeps the size and letters a part of a row has on a computer, while it is smaller on a phone. */
-    private static final String COMPUTER_SIZE = "testPanel.computerSize";
-    /** The height of a row on a phone, as in the approved phone screen. */
-    private static final int PHONE_ROW = 30;
-
-    /**
-     * Makes a part of a row smaller on a phone, as in the approved phone screen (drop-downs, number fields, keys and
-     * words in a row of their own size), or gives it back the size and letters it has on a computer.
-     *
-     * @param part  the part of the row
-     * @param phone {@code true} for a phone held upright
-     */
-    private static void compact(JComponent part, boolean phone) {
-        if (phone && part.getClientProperty(COMPUTER_SIZE) == null) {
-            part.putClientProperty(COMPUTER_SIZE, new Object[]{part.isPreferredSizeSet() ? part.getPreferredSize()
-                    : null, part.isMinimumSizeSet() ? part.getMinimumSize() : null, part.isMaximumSizeSet()
-                    ? part.getMaximumSize() : null, part.getFont()});
-        }
-        if (!phone) {
-            if (part.getClientProperty(COMPUTER_SIZE) instanceof Object[] kept) {
-                part.setPreferredSize((Dimension) kept[0]);
-                part.setMinimumSize((Dimension) kept[1]);
-                part.setMaximumSize((Dimension) kept[2]);
-                part.setFont((Font) kept[3]);
-            }
-            return;
-        }
-        boolean stretch = Boolean.TRUE.equals(part.getClientProperty(STRETCH));
-        Dimension size;
-        if (part instanceof JComboBox<?> || part instanceof JSpinner) {
-            part.setFont(Theme.Fonts.baseFont(13, true));
-            size = new Dimension(stretch ? 150 : 58, PHONE_ROW);
-        } else if (part instanceof AbstractButton key) {
-            key.setFont(Theme.Fonts.baseFont(14, true));
-            key.setPreferredSize(null);
-            FontMetrics fm = key.getFontMetrics(key.getFont());
-            size = new Dimension(Math.max(62, fm.stringWidth(key.getText()) + 28), PHONE_ROW + 2);
-        } else if (part instanceof JLabel label) {
-            boolean rowLabel = Boolean.TRUE.equals(label.getClientProperty(ROW_LABEL));
-            label.setFont(Theme.Fonts.baseFont(rowLabel ? 13 : 12, rowLabel));
-            label.setPreferredSize(null);
-            size = new Dimension(label.getPreferredSize().width, PHONE_ROW);
-        } else {
-            return;
-        }
-        part.setPreferredSize(size);
-        part.setMinimumSize(size);
-        part.setMaximumSize(size);
-    }
-
     public TestPanel(Game.State game, Listener listener) {
         super(new GridBagLayout());
         this.game = game;
@@ -735,7 +642,7 @@ public final class TestPanel extends JPanel implements Game.Listener, BoardPanel
 
     @Override
     public Dimension getPreferredSize() {
-        return new Dimension(phone ? 100 : WIDTH, super.getPreferredSize().height);
+        return new Dimension(WIDTH, super.getPreferredSize().height);
     }
 
     /**
@@ -1385,26 +1292,14 @@ public final class TestPanel extends JPanel implements Game.Listener, BoardPanel
             this(heading, action, false);
         }
 
+        /** The heading of the box. */
+        private final JLabel title;
+
         /**
          * @param heading the heading of the box
          * @param action  a small button at the end of the heading, or {@code null}
          * @param inner   {@code true} for a light lavender box with a dashed frame inside another box
          */
-        /** The heading of the box. */
-        private final JLabel title;
-
-        /**
-         * Makes the box smaller on a phone, as in the approved phone screen: less room inside and a smaller heading.
-         *
-         * @param phone {@code true} for a phone held upright
-         */
-        void setPhone(boolean phone) {
-            setBorder(inner ? BorderFactory.createEmptyBorder(phone ? 4 : 8, 6, 4, 6)
-                    : phone ? BorderFactory.createEmptyBorder(10, 12, 10 + 4, 12 + 4)
-                    : BorderFactory.createEmptyBorder(12, 14, 14 + 4, 14 + 4));
-            title.setFont(Theme.Fonts.comicFont(inner ? (phone ? 14f : 15f) : (phone ? 19f : 21f), title.getText()));
-        }
-
         Box(String heading, JComponent action, boolean inner) {
             super(new GridBagLayout());
             this.inner = inner;
