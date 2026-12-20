@@ -52,13 +52,16 @@ public final class SongList {
     }
 
     /**
-     * @return the music folder: next to the game, or in the folder above it when the game runs from its classes;
+     * @return the music folder with the list of our songs: next to the game, or in the folder above it when the game
+     *         runs from its classes;
      *         without one, the music folder inside the JAR file
      */
     public static Path folder() {
         Path program = Settings.programDirectory();
         for (Path at = program; at != null; at = at.getParent()) {
-            if (Files.isDirectory(at.resolve(FOLDER))) {
+            // Only our own music folder counts: it has the list of the songs. On Windows a Music folder of the
+            // computer, for example the one in the user's folder, would also match the name music.
+            if (Files.isRegularFile(at.resolve(FOLDER).resolve(LIST_FILE))) {
                 return at.resolve(FOLDER);
             }
         }
