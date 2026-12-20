@@ -68,7 +68,150 @@ public final class QuestionBank {
         this.bankFiles = new QuestionFileCreator.Database(dataDirectory.resolve(KEY_FILE));
         this.oldBankFile = dataDirectory.resolve(OLD_BANK_FILE);
         this.oldBankFiles = new QuestionFileCreator.Encrypted(dataDirectory.resolve(KEY_FILE));
+        this.emptiedFile = dataDirectory.resolve(EMPTIED_FILE);
+        this.addedFile = dataDirectory.resolve(ADDED_FILE);
         reload();
+    }
+
+    /** File in the data folder that lists the translations the admin emptied: one "question number:language" a line. */
+    static final String EMPTIED_FILE = "questions-emptied.txt";
+    private final Path emptiedFile;
+
+    /**
+     * @return the translations the admin emptied on purpose, as "question number:language"; they are not filled in
+     *         again from the questions the game came with
+     */
+    private Set<String> emptied() {
+        try {
+            return Files.exists(emptiedFile) ? new TreeSet<>(Files.readAllLines(emptiedFile)) : new TreeSet<>();
+        } catch (IOException e) {
+            return new TreeSet<>();
+        }
+    }
+
+    /**
+     * File in the data folder that lists the numbers of the questions the admin wrote or imported, one a line. A
+     * question that is not listed is one the game came with (also after it was edited).
+     */
+    static final String ADDED_FILE = "questions-added.txt";
+    private final Path addedFile;
+
+    /**
+     * @return the numbers of the questions of the bank that the admin wrote or imported. A bank from before this list
+     *         was kept has no list yet; then every question with a number the game's own questions do not use counts
+     */
+    private Set<Integer> addedIds() {
+        Set<Integer> added = new TreeSet<>();
+        Set<Integer> inBank = new HashSet<>();
+        questions.forEach(q -> inBank.add(q.id()));
+        try {
+            if (Files.exists(addedFile)) {
+                for (String line : Files.readAllLines(addedFile)) {
+                    if (line.strip().matches("\\d{1,9}") && inBank.contains(Integer.parseInt(line.strip()))) {
+                        added.add(Integer.parseInt(line.strip()));
+                    }
+                }
+                return added;
+            }
+        } catch (IOException e) {
+            // Read as a bank without the list.
+        }
+        Set<Integer> own = new HashSet<>();
+        DefaultQuestions.all().forEach(q -> own.add(q.id()));
+        inBank.stream().filter(id -> !own.contains(id)).forEach(added::add);
+        return added;
+    }
+
+    /**
+     * Saves the numbers of the questions the admin wrote or imported.
+     */
+    private void rememberAdded(Set<Integer> added) {
+        try {
+            Files.write(addedFile, added.stream().map(String::valueOf).toList());
+        } catch (IOException e) {
+            // The bank itself is saved; at worst a question of the admin counts as one of the game's after a restart.
+        }
+    }
+
+    /**
+     * @return how many questions the game came with
+     */
+    public static int originalCount() {
+        return DefaultQuestions.all().size();
+    }
+
+    /**
+     * @return how many questions of the bank are not among the questions the game came with: the ones the admin wrote
+     *         or imported
+     */
+    public synchronized int addedCount() {
+        return addedIds().size();
+    }
+
+    /**
+     * Puts the questions the game came with back exactly as they were: an edited one gets its original texts, a
+     * deleted one returns, and every translation is there again, also one the admin emptied. The questions that are
+     * not among them (the ones the admin wrote or imported) are kept or deleted, as asked. A kept question whose
+     * number one of the game's questions needs gets the next free number.
+     *
+     * @param keepAdded {@code true} to keep the admin's own questions, {@code false} to delete them
+     * @return how many of the admin's own questions were kept, or deleted
+     * @throws IOException if the bank cannot be saved; it then stays as it was
+     */
+    public synchronized int restoreDefaults(boolean keepAdded) throws IOException {
+        requireAvailable();
+        List<Question> originals = DefaultQuestions.all();
+        Set<Integer> own = new HashSet<>();
+        originals.forEach(q -> own.add(q.id()));
+        Set<Integer> addedIds = addedIds();
+        List<Question> added = questions.stream().filter(q -> addedIds.contains(q.id()))
+                .sorted(Comparator.comparingInt(Question::id)).toList();
+        List<Question> before = new ArrayList<>(questions);
+        questions.clear();
+        questions.addAll(originals);
+        Set<Integer> kept = new TreeSet<>();
+        if (keepAdded) {
+            int next = Math.max(originals.stream().mapToInt(Question::id).max().orElse(0),
+                    added.stream().mapToInt(Question::id).max().orElse(0)) + 1;
+            for (Question q : added) {
+                Question keptQuestion = own.contains(q.id()) ? q.withId(next++) : q;
+                questions.add(keptQuestion);
+                kept.add(keptQuestion.id());
+            }
+        }
+        saveOrUndo(() -> {
+            questions.clear();
+            questions.addAll(before);
+        });
+        Files.deleteIfExists(emptiedFile);
+        rememberAdded(kept);
+        return added.size();
+    }
+
+    /**
+     * Remembers which translations of an edited question the admin emptied, and forgets the ones written again.
+     *
+     * @param old     the question before the edit
+     * @param changed the question after the edit
+     */
+    private void rememberEmptied(Question old, Question changed) {
+        Set<String> emptied = emptied();
+        boolean different = false;
+        for (String language : Question.LANGUAGES) {
+            String mark = changed.id() + ":" + language;
+            if (changed.translations().containsKey(language)) {
+                different |= emptied.remove(mark);
+            } else if (old.translations().containsKey(language)) {
+                different |= emptied.add(mark);
+            }
+        }
+        if (different) {
+            try {
+                Files.write(emptiedFile, emptied);
+            } catch (IOException e) {
+                // The edit itself is saved; at worst the game's own translation shows again after a restart.
+            }
+        }
     }
 
     /**
@@ -174,8 +317,11 @@ public final class QuestionBank {
         requireAvailable();
         int nextId = questions.stream().mapToInt(Question::id).max().orElse(0) + 1;
         Question added = draft.withId(nextId);
+        Set<Integer> addedIds = addedIds();
         questions.add(added);
         saveOrUndo(() -> questions.remove(added));
+        addedIds.add(added.id());
+        rememberAdded(addedIds);
         return added;
     }
 
@@ -194,15 +340,11 @@ public final class QuestionBank {
         if (old.level() != changed.level() && count(old.level()) - 1 < MIN_PER_LEVEL) {
             throw new IllegalStateException(DeleteCheck.TOO_FEW_AT_LEVEL.name());
         }
-        // The editor changes the English texts only. If none of the texts changed (for example only the level or the
-        // topic did), the translations still fit and are kept; otherwise they no longer match and the English is shown.
-        if (changed.translations().isEmpty() && old.text().equals(changed.text())
-                && old.answers().equals(changed.answers()) && old.correctIndex() == changed.correctIndex()
-                && old.explanation().equals(changed.explanation()) && old.whyWrong().equals(changed.whyWrong())) {
-            changed = changed.withTranslations(old.translations());
-        }
+        // The editor shows and returns the texts of every language, so the question is kept exactly as it was saved.
+        // A translation the admin emptied stays empty, also for a question the game came with.
         questions.set(index, changed);
         saveOrUndo(() -> questions.set(index, old));
+        rememberEmptied(old, changed);
     }
 
     /**
@@ -234,8 +376,11 @@ public final class QuestionBank {
             throw new IllegalStateException(check.name());
         }
         int index = indexOf(id);
+        Set<Integer> addedIds = addedIds();
         Question removed = questions.remove(index);
         saveOrUndo(() -> questions.add(index, removed));
+        addedIds.remove(id);
+        rememberAdded(addedIds);
     }
 
     /**
@@ -314,11 +459,13 @@ public final class QuestionBank {
     }
 
     /**
-     * A bank file written before the questions were translated: every default question that is still unchanged gets
-     * its Hebrew, Arabic and Russian texts, and the bank is saved once. Questions the admin wrote or changed are left
-     * as they are.
+     * A bank written before the questions were translated, or before a language was added (for example Spanish):
+     * every default question that is still unchanged gets the texts of each language it does not have yet, and the
+     * bank is saved once. Questions the admin wrote or changed, translations that already exist, and translations the
+     * admin emptied on purpose are left as they are.
      */
     private void addMissingTranslations() throws IOException {
+        Set<String> emptied = emptied();
         Map<String, Question> defaults = new HashMap<>();
         for (Question q : DefaultQuestions.all()) {
             defaults.put(q.text(), q);
@@ -327,9 +474,19 @@ public final class QuestionBank {
         for (int i = 0; i < questions.size(); i++) {
             Question q = questions.get(i);
             Question original = defaults.get(q.text());
-            if (q.translations().isEmpty() && original != null && !original.translations().isEmpty()
-                    && original.answers().equals(q.answers()) && original.correctIndex() == q.correctIndex()) {
-                questions.set(i, q.withTranslations(original.translations()));
+            if (original == null || !original.answers().equals(q.answers())
+                    || original.correctIndex() != q.correctIndex()) {
+                continue;
+            }
+            Map<String, Question.Translation> merged = new HashMap<>(q.translations());
+            int id = q.id();
+            original.translations().forEach((language, texts) -> {
+                if (!emptied.contains(id + ":" + language)) {
+                    merged.putIfAbsent(language, texts);
+                }
+            });
+            if (merged.size() > q.translations().size()) {
+                questions.set(i, q.withTranslations(merged));
                 changed = true;
             }
         }
@@ -392,16 +549,22 @@ public final class QuestionBank {
         List<Question> before = new ArrayList<>(questions);
         int nextId = plan.mode() == ImportMode.REPLACE ? 1
                 : questions.stream().mapToInt(Question::id).max().orElse(0) + 1;
+        // The imported questions are the admin's own; after Replace, they are the whole bank.
+        Set<Integer> addedIds = plan.mode() == ImportMode.REPLACE ? new TreeSet<>() : addedIds();
         if (plan.mode() == ImportMode.REPLACE) {
             questions.clear();
         }
+        Set<Integer> imported = new TreeSet<>();
         for (Question q : plan.toAdd()) {
+            imported.add(nextId);
             questions.add(q.withId(nextId++));
         }
         saveOrUndo(() -> {
             questions.clear();
             questions.addAll(before);
         });
+        addedIds.addAll(imported);
+        rememberAdded(addedIds);
         return plan.toAdd().size();
     }
 
@@ -503,18 +666,33 @@ public final class QuestionBank {
     }
 
     /**
+     * The questions the game ships with (FR-59): the same questions as on the very first run, with their translations.
+     * The online tests use them as the questions of a room.
+     *
+     * @return the starting questions with ids 1, 2, 3, ...
+     */
+    public static List<Question> startingQuestions() {
+        return DefaultQuestions.all();
+    }
+
+    /**
      * The questions the bank starts with on the very first run (FR-59): 81 questions. 36 of them, 12 per difficulty,
      * are about Agile, MVC, design patterns, quality assurance and software design; 27 are about architectural patterns
      * (5 easy, 10 medium, 12 hard); and 18, two of each difficulty per topic, are about requirements, reviews and
-     * maintenance. All 81 are also in questions_Panther.xlsx. They are data, not code: the
-     * file {@code default_questions.csv} next to this class holds them with their Hebrew, Arabic and Russian texts, in
-     * the same table as a question file the admin exports ({@link CsvQuestionFile}). After that first run the questions
-     * live only in the encrypted database and the admin can change them.
+     * maintenance. All 81 are also in questions_Panther.xlsx. After that first run the questions live only in the
+     * encrypted database and the admin can change them.
+     * <p>They are data, not code: the file {@code default_questions.dat} next to this class holds them with their
+     * Hebrew, Arabic, Russian and Spanish texts, in the same table as a question file the admin exports
+     * ({@link CsvQuestionFile}). That table is <b>encrypted</b> (AES-256-GCM, see {@link FileProtection#encrypt}), so
+     * opening the program's JAR like a zip file does not show the questions or their correct answers. The team edits
+     * them with {@code model.DefaultQuestionsTool} in the test folder, which turns the file into a CSV table and back.
      */
     static final class DefaultQuestions {
 
-        /** The file with the starting questions, next to this class. */
-        private static final String FILE = "default_questions.csv";
+        /** The encrypted file with the starting questions, next to this class. */
+        static final String FILE = "default_questions.dat";
+        /** The first bytes of that file, which also say which version of its format it is. */
+        private static final byte[] HEADER = "PLDQ1".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
 
         /**
          * Only a static list; no objects of this class are created.
@@ -523,9 +701,39 @@ public final class QuestionBank {
         }
 
         /**
+         * @return the key of the file of the starting questions, made from the program's own secret
+         */
+        private static javax.crypto.SecretKey key() {
+            return new javax.crypto.spec.SecretKeySpec(FileProtection.sealKey("default-questions"), "AES");
+        }
+
+        /**
+         * Encrypts the CSV table of the starting questions into the content of {@link #FILE}.
+         *
+         * @param csv the CSV table, UTF-8
+         * @return the encrypted file content
+         * @throws IOException if AES-GCM is not available
+         */
+        static byte[] encrypt(byte[] csv) throws IOException {
+            return FileProtection.encrypt(csv, key(), HEADER, new java.security.SecureRandom());
+        }
+
+        /**
+         * Decrypts the content of {@link #FILE} back into the CSV table.
+         *
+         * @param data the encrypted file content
+         * @return the CSV table, UTF-8
+         * @throws IOException if the content was changed or is not such a file
+         */
+        static byte[] decrypt(byte[] data) throws IOException {
+            return FileProtection.decrypt(data, key(), HEADER)
+                    .orElseThrow(() -> new IOException("The starting questions were changed or damaged"));
+        }
+
+        /**
          * @return the starting questions with ids 1, 2, 3, ...
-         * @throws IllegalStateException if the file of the starting questions is missing from the program or a row
-         *                               of it is not a valid question
+         * @throws IllegalStateException if the file of the starting questions is missing from the program, was
+         *                               changed, or a row of it is not a valid question
          */
         static List<Question> all() {
             QuestionFile.Contents contents;
@@ -533,7 +741,7 @@ public final class QuestionBank {
                 if (in == null) {
                     throw new IllegalStateException("The starting questions are missing: " + FILE);
                 }
-                contents = CsvQuestionFile.parse(Csv.decode(in.readAllBytes()));
+                contents = CsvQuestionFile.parse(Csv.decode(decrypt(in.readAllBytes())));
             } catch (IOException e) {
                 throw new IllegalStateException("The starting questions cannot be read: " + FILE, e);
             }

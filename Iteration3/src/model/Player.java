@@ -3,7 +3,8 @@ package model;
 import java.util.*;
 
 /**
- * A human player: name, chosen color, seat (corner) and four pieces.
+ * A player: name, chosen color, seat (corner) and four pieces. A player is a person, or a computer opponent of some
+ * {@link ComputerPlayer.Skill skill}.
  */
 public final class Player {
 
@@ -22,6 +23,8 @@ public final class Player {
     private final Color color;
     private final Board.Seat seat;
     private final List<Piece> pieces;
+    /** How good the computer of this seat is, or {@code null} for a person. */
+    private final ComputerPlayer.Skill computer;
 
     /**
      * Creates a player with four pieces in the castle.
@@ -32,6 +35,20 @@ public final class Player {
      * @param path  the squares the player's pieces walk
      */
     Player(String name, Color color, Board.Seat seat, List<Square> path) {
+        this(name, color, seat, path, null);
+    }
+
+    /**
+     * Creates a player, or a computer opponent, with four pieces in the castle.
+     *
+     * @param name     the player's name
+     * @param color    the player's color
+     * @param seat     the corner the player sits in
+     * @param path     the squares the player's pieces walk
+     * @param computer how good the computer of this seat is, or {@code null} for a person
+     */
+    Player(String name, Color color, Board.Seat seat, List<Square> path, ComputerPlayer.Skill computer) {
+        this.computer = computer;
         this.name = name;
         this.color = color;
         this.seat = seat;
@@ -40,6 +57,20 @@ public final class Player {
             created.add(new Piece(this, i, path));
         }
         this.pieces = List.copyOf(created);
+    }
+
+    /**
+     * @return {@code true} if this seat is a computer opponent
+     */
+    public boolean isComputer() {
+        return computer != null;
+    }
+
+    /**
+     * @return how good the computer of this seat is, or empty for a person
+     */
+    public Optional<ComputerPlayer.Skill> computer() {
+        return Optional.ofNullable(computer);
     }
 
     /**
@@ -94,10 +125,21 @@ public final class Player {
      * in
      * the setup list, see {@link Board.Seat#forPlayers(int)}.
      *
-     * @param name  player name as typed
-     * @param color chosen color, or {@code null} if none chosen
+     * @param name     player name as typed
+     * @param color    chosen color, or {@code null} if none chosen
+     * @param computer how good the computer opponent of this seat is, or {@code null} for a person
      */
-    public record Setup(String name, Color color) {
+    public record Setup(String name, Color color, ComputerPlayer.Skill computer) {
+
+        /**
+         * A person.
+         *
+         * @param name  player name as typed
+         * @param color chosen color, or {@code null} if none chosen
+         */
+        public Setup(String name, Color color) {
+            this(name, color, null);
+        }
 
         /**
          * @return the name without leading/trailing whitespace, or an empty string
@@ -172,12 +214,36 @@ public final class Player {
     }
 
     /**
+     * Like {@link #setupMessages(List)}, for a match that may be played by two teams.
+     *
+     * @param setups one entry per player, in the order they were entered
+     * @param teams  {@code true} for a match of two teams, whose partners share their team's color
+     * @return the messages of all problems; empty if the game may start
+     */
+    public static List<String> setupMessages(List<Setup> setups, boolean teams) {
+        return setupProblems(setups, teams).stream().map(SetupProblem::message).toList();
+    }
+
+    /**
      * Checks the whole setup and says which players each problem belongs to.
      *
      * @param setups one entry per player, in the order they were entered
      * @return all problems; empty if the game may start
      */
     public static List<SetupProblem> setupProblems(List<Setup> setups) {
+        return setupProblems(setups, false);
+    }
+
+    /**
+     * Checks the whole setup of a match that may be played by two teams. The two partners of a team (the first and
+     * third player, the second and fourth) play in the same color, so their colors are not compared; every other rule
+     * is the same.
+     *
+     * @param setups one entry per player, in the order they were entered
+     * @param teams  {@code true} for a match of two teams
+     * @return all problems; empty if the game may start
+     */
+    public static List<SetupProblem> setupProblems(List<Setup> setups, boolean teams) {
         List<SetupProblem> problems = new ArrayList<>();
         if (setups.size() < Player.MIN_PLAYERS || setups.size() > Player.MAX_PLAYERS) {
             problems.add(new SetupProblem(List.of(), false, SetupProblem.Kind.PLAYER_COUNT, List.of(),
@@ -212,7 +278,7 @@ public final class Player {
                 }
                 Color first = setups.get(i).color();
                 Color second = setups.get(j).color();
-                if (first == null || second == null) {
+                if (first == null || second == null || teams && i % 2 == j % 2) {
                     continue;
                 }
                 if (first.rgb() == second.rgb()) {

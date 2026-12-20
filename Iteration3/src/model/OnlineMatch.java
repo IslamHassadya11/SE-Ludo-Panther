@@ -34,6 +34,9 @@ import java.util.zip.GZIPOutputStream;
  */
 public final class OnlineMatch {
 
+    /** The most bytes the questions of a room may have once unpacked: many times a bank of hundreds of questions. */
+    static final int MAX_QUESTION_BYTES = 8 * 1024 * 1024;
+
     /**
      * The actions of a match that are sent through the room.
      */
@@ -543,9 +546,13 @@ public final class OnlineMatch {
     }
 
     /**
+     * Unpacks the questions another computer sent. They come from a stranger, so at most
+     * {@value #MAX_QUESTION_BYTES} bytes are unpacked: a small text that was made to grow to a huge size (a "zip bomb")
+     * is refused before it can fill the memory of this computer.
+     *
      * @param text questions packed by {@link #encodeQuestions}
      * @return the questions, in the same order
-     * @throws IllegalArgumentException if the text does not hold questions
+     * @throws IllegalArgumentException if the text does not hold questions, or holds far too much
      */
     public static List<Question> decodeQuestions(String text) {
         if (text == null || text.isBlank()) {
@@ -553,7 +560,11 @@ public final class OnlineMatch {
         }
         try (GZIPInputStream gzip = new GZIPInputStream(new ByteArrayInputStream(
                 Base64.getUrlDecoder().decode(text.strip())))) {
-            return QuestionFileCreator.Csv.fromText(new String(gzip.readAllBytes(), StandardCharsets.UTF_8));
+            byte[] plain = gzip.readNBytes(MAX_QUESTION_BYTES + 1);
+            if (plain.length > MAX_QUESTION_BYTES) {
+                throw new IllegalArgumentException("The questions of the room are too big");
+            }
+            return QuestionFileCreator.Csv.fromText(new String(plain, StandardCharsets.UTF_8));
         } catch (IOException ex) {
             throw new IllegalArgumentException("The questions of the room cannot be read", ex);
         }
