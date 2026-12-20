@@ -123,7 +123,7 @@ class QuestionImportTest {
                 + "whyWrong1,whyWrong2,whyWrong3,whyWrong4,question_he,answer1_he"));
         assertTrue(lines.get(0).contains("whyWrong4_ru,question_es"), "Spanish comes after Russian");
         assertTrue(lines.get(0).endsWith("whyWrong3_es,whyWrong4_es"), "the translations come after the English columns");
-        assertTrue(lines.get(1).startsWith("1,Easy,Agile,\"In Scrum, what is a Sprint?\","), "a value with a comma is quoted");
+        assertTrue(lines.get(1).startsWith("1,Easy,Agile,\"Your final project team agrees to show the lecturer a working piece of the system every two weeks, from the first month on. In Scrum, what is each of these two-week Sprints?\","), "a value with a comma is quoted");
         assertEquals(bank.questions().size(), new QuestionFileCreator.Csv().load(file).questions().size());
     }
 
