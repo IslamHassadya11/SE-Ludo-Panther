@@ -21,8 +21,6 @@ import java.util.random.RandomGenerator;
  *         seconds, and after 60 seconds the computer plays the rest of that one turn (unless someone presses "Play
  *         Myself"); the player's next turn gets a full countdown again (FR-30, TD-15). The timer can be switched off in
  *         Settings, and then the computer never plays;</li>
- *     <li>plays for every computer opponent of the match, as its skill decides ({@link ComputerPlayer}, Strategy
- *         pattern); nobody can take over the control of a computer opponent;</li>
  *     <li>plays a move by itself when there is no real choice (TD-05);</li>
  *     <li>keeps a notice in the middle of the board for a few seconds, or until it is clicked, then lets the game
  *         continue (FR-29, TD-10);</li>
@@ -81,8 +79,6 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
     private Timer autoMoveTimer;
     /** {@code true} while the admin paused the countdown on the test panel (NFR-30). */
     private boolean testPaused;
-    /** {@code true} while the match on screen is the tutorial. */
-    private boolean tutorial;
     /** The online side of the match on screen, or {@code null} for a match at one computer. */
     private OnlinePlayController online;
 
@@ -125,32 +121,10 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
     void start(Game game, int gameId, GamePanel panel, boolean timerEnabled) {
         stop();
         endOnline();
-        tutorial = false;
-        panel.setTutorial(false);
         this.game = game;
         this.gameId = gameId;
         this.panel = panel;
         this.timerEnabled = timerEnabled;
-        showMatch();
-    }
-
-    /**
-     * Shows the tutorial's game: without the test panel of the admin and without the turn timer, so the player can
-     * read each step at ease.
-     *
-     * @param game   the tutorial's game
-     * @param gameId the number shown in the top bar
-     * @param panel  the game screen that shows it
-     */
-    void startTutorial(Game game, int gameId, GamePanel panel) {
-        stop();
-        endOnline();
-        tutorial = true;
-        panel.setTutorial(true);
-        this.game = game;
-        this.gameId = gameId;
-        this.panel = panel;
-        this.timerEnabled = false;
         showMatch();
     }
 
@@ -170,7 +144,6 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
         this.panel = panel;
         this.timerEnabled = true;
         this.online = play;
-        tutorial = false;
         showMatch();
         play.start();
     }
@@ -273,7 +246,6 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
         testPaused = false;
         computerPlaysFor.clear();
         matchRunning = true;
-        panel.setTutorial(tutorial);
         panel.setTimerEnabled(timerEnabled);
         panel.bind(game.state(), gameId);
         if (online != null) {
@@ -286,22 +258,7 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
         lastTickMillis = System.nanoTime();
         ticker.start();
         Assets.Sound.setIntensity(game.tension());
-        if (!tutorial) {
-            testMode.attach(panel, game);
-        }
-        if (online == null && game.phase() == Game.Phase.SHOWING_NOTICE) {
-            // The window was rebuilt while a notice was shown: it still ends by itself.
-            game.notice().ifPresent(this::noticeRaised);
-        } else if (online == null && computerOpponentActs()) {
-            // A computer opponent begins, or it was its turn when the window was rebuilt: nobody presses for it.
-            showWhoPlays();
-            updateTimerDisplay();
-            if (hasOnlyMove()) {
-                panel.runWhenIdle(this::scheduleAutoMove);
-            } else {
-                scheduleAutoPlay();
-            }
-        }
+        testMode.attach(panel, game);
     }
 
     /**
@@ -403,9 +360,6 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
                 online.rollPressed();
                 return;
             }
-            if (computerOpponentActs()) {
-                return;
-            }
             if (computerActs()) {
                 takeBackControl();
                 return;
@@ -442,9 +396,6 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
             }
             if (online != null) {
                 online.piecePressed(piece);
-                return;
-            }
-            if (computerOpponentActs()) {
                 return;
             }
             if (computerActs() && (game.movablePieces().contains(piece) || game.victimChoices().contains(piece))) {
@@ -498,17 +449,11 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
         long now = System.nanoTime();
         long elapsed = (now - lastTickMillis) / 1_000_000;
         lastTickMillis = now;
-        // In an elimination match the game decides here whether the time of the next player has come; it does so only
-        // while it waits for a roll, and tells the screens itself.
-        if (matchRunning && online == null && game != null && !game.isOver()) {
-            game.eliminateIfDue();
-        }
         if (!matchRunning || !timerEnabled || game.isOver() || paused && online == null || testPaused
                 || computerActs()) {
             return;
         }
-        if (!playerMustAct() || online == null && Speech.isBusy()) {
-            // The time does not run while the game is still reading the situation aloud.
+        if (!playerMustAct()) {
             return;
         }
         boolean wasWarning = turnTimer.isWarning();
@@ -552,28 +497,20 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
     }
 
     /**
-     * @return {@code true} if the computer plays for the player who must act now: a computer opponent always, a person
-     *         whose time ran out for the rest of the turn (TD-15). An opponent who must answer or choose in another
-     *         player's turn acts themselves, even while the computer plays that turn. In an online match the computer
-     *         also plays for a player who left or lost the connection.
+     * @return {@code true} if the computer plays for the player who must act now (TD-15). An opponent who must
+     *         answer or choose in another player's turn acts themselves, even while the computer plays that turn. In
+     *         an online match the computer also plays for a player who left or lost the connection.
      */
     boolean computerActs() {
         Player actor = game.playerToAct();
-        return actor.isComputer() || computerPlaysFor.contains(actor) || online != null && online.isAbsent(actor);
-    }
-
-    /**
-     * @return {@code true} if the player who must act now is a computer opponent, so no press counts for it
-     */
-    private boolean computerOpponentActs() {
-        return game.playerToAct().isComputer();
+        return computerPlaysFor.contains(actor) || online != null && online.isAbsent(actor);
     }
 
     /**
      * Shows whether the computer plays for the player who must act now; the Roll Dice button then says "Play Myself".
      */
     private void showWhoPlays() {
-        panel.setComputerPlaying(computerActs(), computerOpponentActs());
+        panel.setComputerPlaying(computerActs());
     }
 
     // ------------------------------------------------------------------ the timer controls of the test panel (NFR-30)
@@ -746,25 +683,9 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
                 online.showQuestion(player, question);
                 return;
             }
-            // A computer opponent answers as well as its skill lets it; for an absent person the computer guesses.
-            int autoChoice = !computerActs() ? -1 : player.computer()
-                    .map(skill -> skill.strategy().chooseAnswer(question, rng))
-                    .orElseGet(() -> Question.computerAnswer(question, rng));
+            int autoChoice = computerActs() ? Question.computerAnswer(question, rng) : -1;
             panel.showQuestion(player, question, autoChoice, this);
         });
-    }
-
-    /**
-     * Counts the answer for the statistics of the administrator. Only what people answer counts: not the computer
-     * opponents, not the computer's guess for an absent player and not a test game; in an online match every computer
-     * counts the answers of its own player.
-     */
-    @Override
-    public void questionAnswered(Game.Answer answer) {
-        boolean ownAnswer = online == null || online.isMine(answer.player());
-        if (ownAnswer && !computerActs() && !game.isTestGame()) {
-            app.questionStats().record(answer.question(), answer.chosenIndex());
-        }
     }
 
     /**
@@ -853,24 +774,18 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
         panel.runWhenIdle(() -> {
             stopTimer(autoPlayTimer);
             autoPlayTimer = new Timer(Popups.AUTO_PLAY_DELAY_MILLIS, e -> runSafely(() -> {
-                if (waitWhilePaused(e) || !matchRunning || !computerActs()) {
-                    return;
-                }
-                if (panel.isBusy()) {
-                    // The screen still plays something (such as the opening of a new match): the computer acts once it
-                    // is over, so its turn is never lost.
-                    Timer timer = (Timer) e.getSource();
-                    panel.runWhenIdle(timer::restart);
+                if (waitWhilePaused(e) || !matchRunning || !computerActs() || panel.isBusy()) {
                     return;
                 }
                 switch (game.phase()) {
                     case AWAITING_ROLL -> game.roll();
                     case AWAITING_MOVE -> {
                         if (!hasOnlyMove()) {
-                            game.move(computerMove().piece());
+                            game.move(Move.chooseMove(game.legalMoves(), game.players()).piece());
                         }
                     }
-                    case CHOOSING_VICTIM -> game.chooseVictim(computerVictim());
+                    case CHOOSING_VICTIM -> game.chooseVictim(Move.chooseVictim(
+                            game.surprise().orElseThrow().victims()));
                     default -> {
                     }
                 }
@@ -881,35 +796,14 @@ public final class GameController implements GamePanel.Listener, Game.Listener, 
     }
 
     /**
-     * @return the move of the computer: as the skill of a computer opponent decides, or the standard choice for an
-     *         absent person (TD-15)
-     */
-    private Move computerMove() {
-        List<Move> moves = game.legalMoves();
-        return game.playerToAct().computer().map(skill -> skill.strategy().chooseMove(moves, game.level(), game.players(),
-                rng))
-                .orElseGet(() -> Move.chooseMove(moves, game.players()));
-    }
-
-    /**
-     * @return the opponent panther the computer sends back, chosen like {@link #computerMove()}
-     */
-    private Piece computerVictim() {
-        List<Piece> victims = game.surprise().orElseThrow().victims();
-        return game.playerToAct().computer().map(skill -> skill.strategy().chooseVictim(victims, rng))
-                .orElseGet(() -> Move.chooseVictim(victims));
-    }
-
-    /**
      * While the Rules window or Settings is open, an automatic action does not happen behind it: its timer starts
-     * again, and the action is tried once more when the time is up. It also waits while the game is read aloud, so a
-     * player who listens can follow every step of the computer.
+     * again, and the action is tried once more when the time is up.
      *
      * @param event the event of the timer that fired
      * @return {@code true} if the match is paused and the action must wait
      */
     private boolean waitWhilePaused(ActionEvent event) {
-        if (!paused && !Speech.isBusy()) {
+        if (!paused) {
             return false;
         }
         ((Timer) event.getSource()).restart();

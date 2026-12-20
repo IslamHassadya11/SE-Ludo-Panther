@@ -55,6 +55,10 @@ public final class ImportDialog extends JDialog {
         super(owner, Assets.Texts.get("import.title"), ModalityType.APPLICATION_MODAL);
         this.planner = planner;
         setUndecorated(true);
+        if (Theme.Phone.upright(owner)) {
+            buildForPhone(owner, fileName, contents);
+            return;
+        }
         // A card with the pink-purple-cyan stripe along its top, an ink frame and a hard shadow (F28).
         Keys.StripedCard content = new Keys.StripedCard(new GridBagLayout(), true, false, new Insets(16, 40, 28, 40));
         GridBagConstraints c = new GridBagConstraints();
@@ -75,7 +79,6 @@ public final class ImportDialog extends JDialog {
         file.getAccessibleContext().setAccessibleName(Assets.Texts.get("import.file", fileName));
         style(readCount, Theme.textMuted());
         readCount.setFont(Theme.Fonts.baseFont(16, false));
-        // Under the name, the count stands alone: without the dot that comes before it beside the name.
         readCount.setText(Assets.Texts.get("import.rows", contents.questions().size() + contents.problems().size()));
         JPanel fileRow = new JPanel(new FlowLayout(FlowLayout.CENTER, 8, 0));
         fileRow.setOpaque(false);
@@ -158,6 +161,176 @@ public final class ImportDialog extends JDialog {
      * @param problems the rows of the file that cannot be imported
      * @return a list that says for each of these rows what is wrong with it
      */
+    /**
+     * Builds the window for a phone held upright, as in the approved phone screen: as large as the phone, the back
+     * key at the top, the title on its blue ribbon, the file on its card, the three numbers side by side, the
+     * problems on their card, how to import, and CANCEL and the green key along the bottom.
+     *
+     * @param owner    the admin screen
+     * @param fileName the name of the file that was read
+     * @param contents what was read from it
+     */
+    private void buildForPhone(Window owner, String fileName, QuestionFile.Contents contents) {
+        int side = Theme.Phone.SIDE;
+        JPanel root = new Widgets.Background(new BorderLayout(0, 12));
+        root.setBorder(BorderFactory.createEmptyBorder(Theme.Phone.TOP + 1, side, Theme.Phone.BOTTOM, side));
+        JPanel north = new JPanel(new GridBagLayout());
+        north.setOpaque(false);
+        GridBagConstraints n = new GridBagConstraints();
+        n.gridx = 0;
+        n.weightx = 1;
+        n.anchor = GridBagConstraints.LINE_START;
+        Widgets.Button back = Widgets.PageLayout.backButton();
+        back.setPhoneLook(Keys.PhoneLook.TAG, Keys.PhoneLook.BLUE);
+        back.addActionListener(e -> dispose());
+        north.add(back, n);
+        Decor.Ribbon ribbon = new Decor.Ribbon(Assets.Texts.get("import.title").toUpperCase(java.util.Locale.ROOT),
+                22f);
+        ribbon.setPhoneLook(Keys.PhoneLook.BLUE);
+        n.anchor = GridBagConstraints.CENTER;
+        n.insets = new Insets(12, 0, 0, 0);
+        north.add(ribbon, n);
+        root.add(north, BorderLayout.NORTH);
+
+        JPanel column = new JPanel(new GridBagLayout());
+        column.setOpaque(false);
+        GridBagConstraints c = new GridBagConstraints();
+        c.gridx = 0;
+        c.weightx = 1;
+        c.fill = GridBagConstraints.HORIZONTAL;
+        // The file: its icon, its name and, under the name, how many rows it has.
+        Keys.PhoneCard fileCard = new Keys.PhoneCard(new BorderLayout(12, 0));
+        JLabel icon = new JLabel(new FileIcon(fileName.toLowerCase(java.util.Locale.ROOT).endsWith(".xlsx"), 1.15));
+        fileCard.add(icon, BorderLayout.LINE_START);
+        JPanel names = new JPanel(new GridLayout(0, 1, 0, 1));
+        names.setOpaque(false);
+        JLabel file = label(fileName, Theme.text(), Theme.Fonts.baseFont(15, true));
+        file.getAccessibleContext().setAccessibleName(Assets.Texts.get("import.file", fileName));
+        names.add(file);
+        readCount.setForeground(Theme.textMuted());
+        readCount.setFont(Theme.Fonts.baseFont(12, false));
+        // Under the name, the count stands alone: without the dot that comes before it beside the name.
+        readCount.setText(Assets.Texts.get("import.rows", contents.questions().size() + contents.problems().size())
+                .replaceFirst("^\\s*\u00b7\\s*", ""));
+        names.add(readCount);
+        fileCard.add(names, BorderLayout.CENTER);
+        column.add(fileCard, c);
+        // The three numbers, side by side.
+        JPanel tiles = new JPanel(new GridLayout(1, 3, 10, 0));
+        tiles.setOpaque(false);
+        for (Tile tile : List.of(newCount, duplicateCount, errorCount)) {
+            tile.setPhone();
+            tiles.add(tile);
+        }
+        errorCount.show(contents.problems().size(), Assets.Texts.get("import.tile.errors"),
+                Assets.Texts.get("import.errors", contents.problems().size()));
+        c.insets = new Insets(14, 0, 0, 0);
+        column.add(tiles, c);
+        if (!contents.problems().isEmpty()) {
+            Keys.PhoneCard problemCard = new Keys.PhoneCard(new GridBagLayout());
+            GridBagConstraints p = new GridBagConstraints();
+            p.gridx = 0;
+            p.weightx = 1;
+            p.fill = GridBagConstraints.HORIZONTAL;
+            Decor.ComicTitle heading = new Decor.ComicTitle(Assets.Texts.get("import.problems")
+                    .toUpperCase(java.util.Locale.ROOT), 24f);
+            heading.setPhoneLook(true);
+            heading.setPhoneColor(new Color(0xE11D48));
+            p.fill = GridBagConstraints.NONE;
+            p.anchor = GridBagConstraints.LINE_START;
+            problemCard.add(heading, p);
+            p.fill = GridBagConstraints.HORIZONTAL;
+            for (QuestionFile.RowProblem problem : contents.problems()) {
+                String reason = reason(problem);
+                String shown = reason.isEmpty() ? reason : reason.substring(0, 1)
+                        .toUpperCase(java.util.Locale.forLanguageTag(Assets.Texts.language().code()))
+                        + reason.substring(1);
+                ProblemRow row = new ProblemRow(Assets.Texts.get("import.rowNumber", problem.row()), shown);
+                row.setPhone();
+                row.getAccessibleContext().setAccessibleName(rowProblem(problem));
+                p.insets = new Insets(8, 0, 0, 0);
+                problemCard.add(row, p);
+            }
+            p.insets = new Insets(10, 0, 0, 0);
+            problemCard.add(new Widgets.Paragraph(Assets.Texts.get("import.skipNote"), Theme.Fonts.baseFont(12, false),
+                    Theme.textMuted(), 340).setFlexible(true), p);
+            c.insets = new Insets(Theme.Phone.GAP, 0, 0, 0);
+            column.add(problemCard, c);
+        }
+        // How to import: add to the bank or replace it, one card under the other.
+        Keys.PhoneCard howCard = new Keys.PhoneCard(new GridBagLayout());
+        GridBagConstraints h = new GridBagConstraints();
+        h.gridx = 0;
+        h.weightx = 1;
+        h.fill = GridBagConstraints.HORIZONTAL;
+        // As on the computer: the heading in purple comic letters.
+        Decor.ComicTitle how = new Decor.ComicTitle(Assets.Texts.get("import.how").toUpperCase(java.util.Locale.ROOT),
+                20f);
+        how.setPhoneLook(true);
+        how.setPhoneColor(Theme.Brand.PURPLE);
+        JPanel howRow = new JPanel(new FlowLayout(FlowLayout.LEADING, 0, 0));
+        howRow.setOpaque(false);
+        howRow.add(how);
+        howCard.add(howRow, h);
+        ButtonGroup group = new ButtonGroup();
+        for (ChoiceCard mode : List.of(add, replace)) {
+            group.add(mode);
+            mode.setPhone();
+            mode.addActionListener(e -> update());
+            h.insets = new Insets(8, 0, 0, 0);
+            howCard.add(mode, h);
+        }
+        refusal.setForeground(Theme.error());
+        refusal.setFont(Theme.Fonts.baseFont(13, true));
+        h.insets = new Insets(6, 0, 0, 0);
+        howCard.add(refusal, h);
+        c.insets = new Insets(Theme.Phone.GAP, 0, 4, 0);
+        column.add(howCard, c);
+        JScrollPane scroll = new JScrollPane(Popups.phoneRoom(owner, column));
+        // The scroll bar in the look of the game.
+        Decor.RibbonScrollBar.on(scroll);
+        scroll.setBorder(BorderFactory.createEmptyBorder());
+        scroll.setOpaque(false);
+        scroll.getViewport().setOpaque(false);
+        scroll.getVerticalScrollBar().setUnitIncrement(24);
+        scroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+        scroll.setPreferredSize(new Dimension(100, 100));
+        root.add(scroll, BorderLayout.CENTER);
+
+        JPanel keys = new JPanel(new GridBagLayout());
+        keys.setOpaque(false);
+        GridBagConstraints k = new GridBagConstraints();
+        k.fill = GridBagConstraints.HORIZONTAL;
+        k.weightx = 1;
+        Keys.Push cancel = new Keys.Push(Assets.Texts.get("common.cancel").toUpperCase(java.util.Locale.ROOT),
+                Color.WHITE, Color.WHITE, Color.WHITE, 20f);
+        cancel.setPhoneLook(Keys.PhoneLook.BIG, Keys.PhoneLook.GREY);
+        cancel.addActionListener(e -> dispose());
+        importButton.setPhoneLook(Keys.PhoneLook.BIG, Keys.PhoneLook.GREEN);
+        importButton.addActionListener(e -> {
+            chosen = plan;
+            dispose();
+        });
+        cancel.setPreferredSize(new Dimension(100, Keys.PhoneLook.BIG.full()));
+        importButton.setPreferredSize(new Dimension(140, Keys.PhoneLook.BIG.full()));
+        keys.add(cancel, k);
+        k.weightx = 1.4;
+        k.insets = new Insets(0, 10, 0, 0);
+        keys.add(importButton, k);
+        root.add(keys, BorderLayout.SOUTH);
+
+        update();
+        root.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(KeyStroke.getKeyStroke("ESCAPE"), "cancel");
+        root.getActionMap().put("cancel", new AbstractAction() {
+            @Override
+            public void actionPerformed(java.awt.event.ActionEvent e) {
+                dispose();
+            }
+        });
+        setContentPane(root);
+        Assets.Texts.applyOrientation(this);
+        setBounds(owner.getBounds());
+    }
 
     private static JScrollPane problemList(List<QuestionFile.RowProblem> problems) {
         JPanel rows = new JPanel();
@@ -261,49 +434,7 @@ public final class ImportDialog extends JDialog {
      * @return the file to write, or empty if cancelled
      */
     public static Optional<Path> chooseExportFile(Component parent) {
-        return chooseExportFile(parent, false);
-    }
-
-    /**
-     * Asks where to save the exported questions, with the format chosen in the export window first.
-     *
-     * @param parent     a component of the admin screen
-     * @param excelFirst {@code true} if the Excel workbook was chosen
-     * @return the file to write, or empty if cancelled
-     */
-    public static Optional<Path> chooseExportFile(Component parent, boolean excelFirst) {
-        return chooseFileToSave(parent, Assets.Texts.get("export.chooseTitle"), Assets.Texts.get("export.defaultName"),
-                excelFirst);
-    }
-
-    /**
-     * Shows a window over the screen behind it, with the screen dimmed while it is open (F28).
-     *
-     * @param parent a component of the screen behind the window
-     * @param dialog the window
-     */
-    static void showDimmed(Component parent, JDialog dialog) {
-        JRootPane root = parent == null ? null : SwingUtilities.getRootPane(parent);
-        Component glass = root == null ? null : root.getGlassPane();
-        JComponent shade = new JComponent() {
-            @Override
-            protected void paintComponent(Graphics g) {
-                g.setColor(new Color(10, 8, 30, 110));
-                g.fillRect(0, 0, getWidth(), getHeight());
-            }
-        };
-        if (root != null) {
-            root.setGlassPane(shade);
-            shade.setVisible(true);
-        }
-        try {
-            dialog.setVisible(true);
-        } finally {
-            if (root != null) {
-                shade.setVisible(false);
-                root.setGlassPane(glass);
-            }
-        }
+        return chooseFileToSave(parent, Assets.Texts.get("export.chooseTitle"), Assets.Texts.get("export.defaultName"));
     }
 
     /**
@@ -327,7 +458,8 @@ public final class ImportDialog extends JDialog {
     }
 
     /**
-     * Asks where to save an export, as a CSV file or an Excel workbook, with CSV chosen first.
+     * Asks where to save an export, as a CSV file or an Excel workbook. The kind follows the chosen file type; a name
+     * without an extension gets the one of that type. Replacing an existing file is asked first.
      *
      * @param parent      a component of the screen
      * @param title       the title of the chooser
@@ -335,30 +467,15 @@ public final class ImportDialog extends JDialog {
      * @return the file to write, or empty if cancelled
      */
     public static Optional<Path> chooseFileToSave(Component parent, String title, String defaultName) {
-        return chooseFileToSave(parent, title, defaultName, false);
-    }
-
-    /**
-     * Asks where to save an export, as a CSV file or an Excel workbook. The kind follows the chosen file type; a name
-     * without an extension gets the one of that type. Replacing an existing file is asked first.
-     *
-     * @param parent      a component of the screen
-     * @param title       the title of the chooser
-     * @param defaultName the suggested file name, ending in .csv
-     * @param excelFirst  {@code true} to have the Excel workbook chosen when the chooser opens
-     * @return the file to write, or empty if cancelled
-     */
-    public static Optional<Path> chooseFileToSave(Component parent, String title, String defaultName,
-                                                  boolean excelFirst) {
         JFileChooser chooser = new JFileChooser();
         chooser.setAcceptAllFileFilterUsed(false);
         FileNameExtensionFilter csv = csvFilter();
         FileNameExtensionFilter excel = excelFilter();
         chooser.addChoosableFileFilter(csv);
         chooser.addChoosableFileFilter(excel);
-        chooser.setFileFilter(excelFirst ? excel : csv);
+        chooser.setFileFilter(csv);
         chooser.setDialogTitle(title);
-        chooser.setSelectedFile(new File(excelFirst ? withExtension(defaultName, "xlsx") : defaultName));
+        chooser.setSelectedFile(new File(defaultName));
         // Choosing the other file type changes the extension of the suggested name.
         chooser.addPropertyChangeListener(JFileChooser.FILE_FILTER_CHANGED_PROPERTY, e -> {
             File current = chooser.getSelectedFile();
@@ -480,10 +597,22 @@ public final class ImportDialog extends JDialog {
          * @param color  the color of the number
          * @param shadow the color of the hard shadow under the tile
          */
+        /** {@code true} on a phone held upright: a smaller tile in the look of the approved phone screen. */
+        private boolean phone;
+
         Tile(Color color, Color shadow) {
             this.color = color;
             this.shadow = shadow;
             setPreferredSize(new Dimension(250, 128));
+        }
+
+        /**
+         * Gives the tile the look of the approved phone screen: white, an ink frame, a lilac shadow, the number in
+         * comic letters and its name under it.
+         */
+        void setPhone() {
+            phone = true;
+            setPreferredSize(new Dimension(80, 78 + Keys.PHONE_SHADOW));
         }
 
         /**
@@ -519,6 +648,27 @@ public final class ImportDialog extends JDialog {
             g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
             int w = getWidth();
             int h = getHeight();
+            if (phone) {
+                Keys.paintPhoneCard(g2, w, h);
+                String n = String.valueOf(number);
+                Font big = Keys.PhoneLook.comic(32f, n, 1);
+                g2.setFont(big);
+                FontMetrics fm = g2.getFontMetrics();
+                float x = (w - fm.stringWidth(n)) / 2f;
+                float y = 15 + fm.getAscent() * 0.86f;
+                g2.setColor(Keys.PhoneLook.LILAC);
+                g2.drawString(n, x + 2, y + 2);
+                g2.setColor(Keys.dark() && color.equals(Theme.Brand.INK) ? Keys.text() : shadow);
+                g2.drawString(n, x, y);
+                Font small = Theme.Fonts.fit(g2, words, Theme.Fonts.baseFont(12, true), w - 14, 9f);
+                g2.setFont(small);
+                FontMetrics sm = g2.getFontMetrics();
+                g2.setColor(Keys.text());
+                String shown = Assets.Texts.directional(words);
+                g2.drawString(shown, (w - sm.stringWidth(shown)) / 2f, h - Keys.PHONE_SHADOW - 14);
+                g2.dispose();
+                return;
+            }
             java.awt.geom.RoundRectangle2D tile = new java.awt.geom.RoundRectangle2D.Double(2, 2, w - 9, h - 9, 14, 14);
             // A hard shadow in the tile's color, then a white face with an ink frame (F28).
             g2.setColor(shadow);
@@ -551,8 +701,6 @@ public final class ImportDialog extends JDialog {
 
         private final String sign;
         private final String line;
-        /** A picture in place of the round sign, or {@code null}. */
-        private Icon picture;
 
         ChoiceCard(String sign, String name, String line, boolean chosen) {
             super(name, chosen);
@@ -568,12 +716,15 @@ public final class ImportDialog extends JDialog {
             setPreferredSize(new Dimension(390, 112));
         }
 
+        /** {@code true} on a phone held upright: smaller, one card under the other. */
+        private boolean phone;
+
         /**
-         * @param picture a picture to show in place of the round sign
+         * Makes the card fit a phone held upright: a smaller sign and smaller words.
          */
-        void setPicture(Icon picture) {
-            this.picture = picture;
-            repaint();
+        void setPhone() {
+            phone = true;
+            setPreferredSize(new Dimension(100, 86));
         }
 
         @Override
@@ -592,51 +743,46 @@ public final class ImportDialog extends JDialog {
             g2.setColor(on ? blue : Theme.mix(Theme.Brand.LIGHT_PURPLE, Keys.face(), 0.35));
             g2.setStroke(new BasicStroke(on ? 3f : 1.8f));
             g2.draw(card);
-            // The round sign, or the picture of the card.
-            double d = 46;
-            double inset = 18;
+            // The round sign.
+            double d = phone ? 34 : 46;
+            double inset = phone ? 12 : 18;
             double cx = ltr ? inset + d / 2 : w - inset - d / 2;
             double cy = h / 2.0;
-            if (picture != null) {
-                picture.paintIcon(this, g2, (int) Math.round(cx - picture.getIconWidth() / 2.0),
-                        (int) Math.round(cy - picture.getIconHeight() / 2.0));
-            } else {
-                g2.setColor(on ? blue : Theme.mix(Theme.Brand.LIGHT_PURPLE, Keys.face(), 0.3));
-                g2.fill(new java.awt.geom.Ellipse2D.Double(cx - d / 2, cy - d / 2, d, d));
-                g2.setColor(on ? Color.WHITE : Keys.text());
-                g2.setFont(Theme.Fonts.able(Theme.Fonts.baseFont(26, true), sign));
-                FontMetrics sm = g2.getFontMetrics();
-                g2.drawString(sign, (float) (cx - sm.stringWidth(sign) / 2.0),
-                        (float) (cy + (sm.getAscent() - sm.getDescent()) / 2.0));
-            }
+            g2.setColor(on ? blue : Theme.mix(Theme.Brand.LIGHT_PURPLE, Keys.face(), 0.3));
+            g2.fill(new java.awt.geom.Ellipse2D.Double(cx - d / 2, cy - d / 2, d, d));
+            g2.setColor(on ? Color.WHITE : Keys.text());
+            g2.setFont(Theme.Fonts.able(Theme.Fonts.baseFont(phone ? 20 : 26, true), sign));
+            FontMetrics sm = g2.getFontMetrics();
+            g2.drawString(sign, (float) (cx - sm.stringWidth(sign) / 2.0),
+                    (float) (cy + (sm.getAscent() - sm.getDescent()) / 2.0));
             // The name and the line.
-            double gapAfter = 16;
-            double room = 40;
+            double gapAfter = phone ? 10 : 16;
+            double room = phone ? 34 : 40;
             double textX = ltr ? inset + d + gapAfter : inset + room;
             double width = w - d - inset - gapAfter - inset - room;
-            Font name = Theme.Fonts.fit(g2, getText(), Theme.Fonts.baseFont(18, true), width, 11f);
+            Font name = Theme.Fonts.fit(g2, getText(), Theme.Fonts.baseFont(phone ? 15 : 18, true), width, 11f);
             g2.setFont(name);
             g2.setColor(Keys.text());
             String shownName = Assets.Texts.directional(getText());
             int nameWidth = g2.getFontMetrics().stringWidth(shownName);
             g2.drawString(shownName, (float) (ltr ? textX : w - inset - d - gapAfter - nameWidth),
-                    (float) (cy - 14));
-            int lineSize = 13;
+                    (float) (cy - (phone ? 16 : 14)));
+            int lineSize = phone ? 12 : 13;
             java.util.List<String> lines = wrap(g2, line, Theme.Fonts.baseFont(lineSize, false), width);
             g2.setFont(Theme.Fonts.baseFont(lineSize, false));
             g2.setColor(Theme.textMuted());
-            float y = (float) (cy + 6);
+            float y = (float) (cy + (phone ? 2 : 6));
             for (String each : lines.subList(0, Math.min(3, lines.size()))) {
                 String shown = Assets.Texts.directional(each);
                 int lw = g2.getFontMetrics().stringWidth(shown);
                 g2.drawString(shown, (float) (ltr ? textX : w - inset - d - gapAfter - lw), y);
-                y += 16;
+                y += phone ? 14 : 16;
             }
             if (on) {
                 // The check in the corner.
-                double r = 13;
+                double r = phone ? 10 : 13;
                 double kx = ltr ? w - 14 - r : 14 + r;
-                double ky = 14 + r;
+                double ky = (phone ? 10 : 14) + r;
                 g2.setColor(blue);
                 g2.fill(new java.awt.geom.Ellipse2D.Double(kx - r, ky - r, 2 * r, 2 * r));
                 g2.setColor(Color.WHITE);
@@ -683,6 +829,9 @@ public final class ImportDialog extends JDialog {
         private final String number;
         private final String reason;
 
+        /** {@code true} on a phone held upright: a lower row with smaller words. */
+        private boolean phone;
+
         ProblemRow(String number, String reason) {
             this.number = number;
             this.reason = reason;
@@ -690,6 +839,15 @@ public final class ImportDialog extends JDialog {
             setMaximumSize(new Dimension(Integer.MAX_VALUE, HEIGHT));
             setAlignmentX(Component.LEFT_ALIGNMENT);
             setToolTipText(reason);
+        }
+
+        /**
+         * Makes the row fit a phone held upright, as in the approved phone screen.
+         */
+        void setPhone() {
+            phone = true;
+            setPreferredSize(new Dimension(100, 34));
+            setMaximumSize(new Dimension(Integer.MAX_VALUE, 34));
         }
 
         @Override
@@ -719,13 +877,13 @@ public final class ImportDialog extends JDialog {
             g2.setColor(new Color(0xF9A8B8));
             g2.setStroke(new BasicStroke(1.6f));
             g2.draw(row);
-            int size = 17;
-            float edge = 16f;
+            int size = phone ? 13 : 17;
+            float edge = phone ? 11f : 16f;
             g2.setFont(Theme.Fonts.baseFont(size, true));
             FontMetrics fm = g2.getFontMetrics();
             float base = (h + fm.getAscent() - fm.getDescent()) / 2f;
-            int numberWidth = Math.max(fm.stringWidth(number), 60);
-            int between = 18;
+            int numberWidth = phone ? fm.stringWidth(number) : Math.max(fm.stringWidth(number), 60);
+            int between = phone ? 8 : 18;
             g2.setColor(new Color(0xE11D48));
             g2.drawString(number, ltr ? edge : w - edge - fm.stringWidth(number), base);
             Font text = Theme.Fonts.fit(g2, reason, Theme.Fonts.baseFont(size, false),

@@ -35,7 +35,7 @@ import java.util.concurrent.TimeUnit;
 public final class RoomClientController {
 
     /** The address of the room server of Panther Ludo. */
-    public static final String DEFAULT_SERVER = "https://pantherludolive.islamhassadya.com";
+    public static final String DEFAULT_SERVER = "https://pantherludo.islamhassadya.com";
     /**
      * The name of the Java setting that names another room server, e.g.
      * {@code -Dpantherludo.server=http://localhost:8090} (for testing).

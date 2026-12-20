@@ -4,9 +4,15 @@ import model.Game;
 import model.OnlineMatch;
 import model.Player;
 import model.Question;
-import model.QuestionBank;
+import model.QuestionFileCreator;
 import model.RoomMessages;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -24,10 +30,20 @@ public final class OnlineTestBots {
     }
 
     /**
-     * @return the questions the game ships with, without ids, as a room hands them on (the ids are the bank's own)
+     * @return the questions the game ships with
      */
     public static List<Question> questions() {
-        return QuestionBank.startingQuestions().stream().map(q -> q.withId(0)).toList();
+        try (InputStream in = Question.class.getResourceAsStream("/model/default_questions.csv")) {
+            Path file = Files.createTempFile("online-test", ".csv");
+            try {
+                Files.copy(in, file, StandardCopyOption.REPLACE_EXISTING);
+                return new QuestionFileCreator.Csv().load(file).questions();
+            } finally {
+                Files.deleteIfExists(file);
+            }
+        } catch (IOException ex) {
+            throw new UncheckedIOException(ex);
+        }
     }
 
     /**
