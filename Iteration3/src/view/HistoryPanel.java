@@ -71,7 +71,7 @@ public final class HistoryPanel extends Widgets.Background {
 
     private final DefaultTableModel model = new DefaultTableModel(new Object[]{Assets.Texts.get("history.col.id"),
             Assets.Texts.get("history.col.level"), Assets.Texts.get("history.col.when"), placeName(1), placeName(2), placeName(3), placeName(4),
-            Assets.Texts.get("history.col.duration")}, 0) {
+            Assets.Texts.get("history.col.duration"), Assets.Texts.get("history.col.mode")}, 0) {
         @Override
         public boolean isCellEditable(int row, int column) {
             return false;
@@ -82,8 +82,16 @@ public final class HistoryPanel extends Widgets.Background {
     private final List<GameHistory.GameRecord> rows = new ArrayList<>();
     private final JComboBox<Object> levelFilter = new JComboBox<>();
     private final JComboBox<Sort> sortBy = new JComboBox<>(Sort.values());
-    /** A soft blue for the Sort-by drop-down. */
-    private static final Color SORT_BLUE = new Color(0x7EB6F2);
+    /** Include additional game modes: off, only the games of the course's file; on, every game, with its mode. */
+    private final Keys.Toggle includeAdditional = new Keys.Toggle(Assets.Texts.get("history.includeAdditional"));
+    /** The column of the modes; it is in the table only while the additional game modes are included. */
+    private javax.swing.table.TableColumn modeColumn;
+    /** The column of the modes in the table's model. */
+    private static final int MODE = 8;
+    /** The lavender of the Sort by pill: its shadow and the row under the mouse in its list. */
+    private static final Color SORT_LAVENDER = new Color(0xA78BFA);
+    /** The purple of the round arrow of the Sort by pill. */
+    private static final Color SORT_PURPLE = new Color(0x7C5CF5);
     /** How many games are shown, and how many of each level. */
     private final Decor.Counter counter = new Decor.Counter(table);
     private final JLabel summary = new JLabel(" ");
@@ -107,11 +115,15 @@ public final class HistoryPanel extends Widgets.Background {
     /**
      * Builds the screen; {@link #showRecords(GameHistory.ReadResult)} fills it.
      */
+    /** The top of the computer screen: Back, and the card with the title and the tools. */
+    private final JPanel north = new JPanel(new BorderLayout(0, 14));
+    /** The table of the computer screen on its card. */
+    private JPanel frame;
+
     public HistoryPanel() {
         super(new BorderLayout(0, 14));
         setBorder(BorderFactory.createEmptyBorder(26, 26, 20, 26));
 
-        JPanel north = new JPanel(new BorderLayout(0, 14));
         north.setOpaque(false);
         JPanel heading = new JPanel(new BorderLayout(0, 10));
         heading.setOpaque(false);
@@ -136,7 +148,7 @@ public final class HistoryPanel extends Widgets.Background {
 
         styleTable();
         // The table on a card of the game with the stripe along its top.
-        JPanel frame = new Keys.StripedCard(new BorderLayout(), true, false, new Insets(4, 4, 4, 4));
+        frame = new Keys.StripedCard(new BorderLayout(), true, false, new Insets(4, 4, 4, 4));
         frame.add(new TableArea(Widgets.PageLayout.scrollPane(table), emptyCard));
         add(frame, BorderLayout.CENTER);
 
@@ -181,6 +193,66 @@ public final class HistoryPanel extends Widgets.Background {
     }
 
     /**
+     * Gives the Sort by drop-down its pill: a white face with an ink line (dark in the dark look), the chosen order at
+     * the reading side and a purple round arrow at the other end.
+     *
+     * @param combo the drop-down
+     */
+    private static void stylePill(JComboBox<?> combo) {
+        combo.setUI(new Keys.DropDownLook(() -> Keys.arrowButton(40, 40, (g2, arrow) -> {
+            double d = 28;
+            double cx = arrow.getWidth() / 2.0;
+            double cy = arrow.getHeight() / 2.0;
+            g2.setColor(SORT_PURPLE);
+            g2.fill(new java.awt.geom.Ellipse2D.Double(cx - d / 2, cy - d / 2, d, d));
+            java.awt.geom.Path2D tip = new java.awt.geom.Path2D.Double();
+            tip.moveTo(cx - 6, cy - 3);
+            tip.lineTo(cx + 6, cy - 3);
+            tip.lineTo(cx, cy + 4);
+            tip.closePath();
+            g2.setColor(Color.WHITE);
+            g2.fill(tip);
+        }), Theme.Comic.inkColor()) {
+            @Override
+            protected void paintFace(Graphics2D g2, JComponent c, Rectangle arrowBox) {
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                java.awt.geom.RoundRectangle2D face = new java.awt.geom.RoundRectangle2D.Double(1.5, 1.5,
+                        c.getWidth() - 3, c.getHeight() - 3, c.getHeight() - 3, c.getHeight() - 3);
+                g2.setColor(Keys.dark() ? new Color(0x2C2A48) : Color.WHITE);
+                g2.fill(face);
+                g2.setColor(Theme.Comic.inkColor());
+                g2.setStroke(new BasicStroke(3f));
+                g2.draw(face);
+            }
+        });
+        combo.setBorder(BorderFactory.createEmptyBorder(2, 16, 2, 4));
+        combo.setForeground(Keys.dark() ? new Color(0xECEAF7) : Theme.Brand.INK);
+        combo.setPreferredSize(new Dimension(Math.max(250, combo.getPreferredSize().width), 42));
+    }
+
+    /**
+     * @param pill the Sort by drop-down
+     * @return the drop-down on a lavender pill that shows as its hard shadow
+     */
+    private static JComponent pillShadow(JComponent pill) {
+        JPanel box = new JPanel(new BorderLayout()) {
+            @Override
+            protected void paintComponent(Graphics g) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                double h = getHeight() - 4;
+                g2.setColor(Keys.dark() ? new Color(0x6D5BD0) : SORT_LAVENDER);
+                g2.fill(new java.awt.geom.RoundRectangle2D.Double(4, 4, getWidth() - 4, h, h, h));
+                g2.dispose();
+            }
+        };
+        box.setOpaque(false);
+        box.setBorder(BorderFactory.createEmptyBorder(0, 0, 4, 4));
+        box.add(pill, BorderLayout.CENTER);
+        return box;
+    }
+
+    /**
      * The tools under the title: a key for all levels and one for each level (FR-58), the Sort-by drop-down, and how
      * many games are shown.
      */
@@ -214,14 +286,19 @@ public final class HistoryPanel extends Widgets.Background {
         });
         tools.add(Box.createHorizontalStrut(24));
         tools.add(Widgets.PageLayout.createCaption(Assets.Texts.get("history.sort")));
-        AdminHomePanel.styleFilter(sortBy, SORT_BLUE);
+        AdminHomePanel.styleFilter(sortBy, SORT_LAVENDER);
+        stylePill(sortBy);
         sortBy.addActionListener(e -> applySort((Sort) sortBy.getSelectedItem()));
-        tools.add(AdminHomePanel.raised(sortBy, SORT_BLUE));
+        tools.add(pillShadow(sortBy));
         if (sortBy.getAccessibleContext().getAccessibleChild(0) instanceof javax.swing.plaf.basic.BasicComboPopup popup) {
-            popup.setBorder(BorderFactory.createLineBorder(Theme.Comic.inkColor(), 2));
+            popup.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(Theme.Comic.inkColor(), 3),
+                    BorderFactory.createEmptyBorder(4, 0, 4, 0)));
         }
         tools.add(Box.createHorizontalStrut(30));
         tools.add(counter);
+        includeAdditional.setToolTipText(Assets.Texts.get("history.includeAdditionalTip"));
+        includeAdditional.addActionListener(e -> showModes(includeAdditional.isSelected()));
+        tools.add(includeAdditional);
         return tools;
     }
 
@@ -231,30 +308,53 @@ public final class HistoryPanel extends Widgets.Background {
      * @param records the games read from the history file
      */
     public void showRecords(GameHistory.ReadResult records) {
+        showRecords(records, new GameHistory.ReadResult(List.of(), 0));
+    }
+
+    /**
+     * Shows the saved games of the course's file and of the file of the additional game modes, newest first (FR-57);
+     * the games of the additional modes only while they are included.
+     *
+     * @param records    the games of the course's history file
+     * @param additional the games of the file of the additional game modes
+     */
+    public void showRecords(GameHistory.ReadResult records, GameHistory.ReadResult additional) {
         rows.clear();
         rows.addAll(records.games());
+        rows.addAll(additional.games());
         model.setRowCount(0);
-        for (GameHistory.GameRecord r : records.games()) {
-            Object[] cells = new Object[8];
-            cells[0] = r.gameId();
+        for (GameHistory.GameRecord r : rows) {
+            Object[] cells = new Object[9];
+            cells[0] = r.isAdditional() ? GameHistory.label(r.gameId(), true) : r.gameId();
             cells[1] = r.level();
             cells[2] = r.finishedAt();
-            for (int place = 0; place < 4; place++) {
-                cells[3 + place] = place < r.placeNames().size() ? r.placeNames().get(place) : "";
+            if (r.mode() == GameHistory.Mode.TEAMS && r.placeNames().size() == 4) {
+                // In 2 vs 2 the winning pair shares 1st place and the other pair 2nd place.
+                cells[3] = new Decor.HistoryCell.Places(r.placeNames().subList(0, 2), 1);
+                cells[4] = new Decor.HistoryCell.Places(r.placeNames().subList(2, 4), 2);
+                cells[5] = "";
+                cells[6] = "";
+            } else {
+                for (int place = 0; place < 4; place++) {
+                    cells[3 + place] = place < r.placeNames().size()
+                            ? new Decor.HistoryCell.Places(List.of(r.placeNames().get(place)), place + 1) : "";
+                }
             }
             cells[7] = r.duration();
+            cells[MODE] = r.mode();
             model.addRow(cells);
         }
         levelFilter.setSelectedIndex(0);
         sortBy.setSelectedItem(Sort.NEWEST);
         applySort(Sort.NEWEST);
         applyFilter();
-        emptyCard.setVisible(records.games().isEmpty());
-        if (records.games().isEmpty()) {
+        emptyCard.setVisible(rows.isEmpty());
+        int unreadable = records.unreadableRows() + additional.unreadableRows();
+        if (rows.isEmpty()) {
             summary.setText(" ");
-        } else if (records.unreadableRows() > 0) {
+        } else if (unreadable > 0) {
             summary.setForeground(Theme.warning());
-            summary.setText(Assets.Texts.get("history.skipped", records.unreadableRows()));
+            summary.setText(Assets.Texts.get("history.skipped", unreadable));
         } else {
             summary.setText(" ");
         }
@@ -282,6 +382,16 @@ public final class HistoryPanel extends Widgets.Background {
         importFile.addActionListener(e -> listener.historyImportRequested());
         exportFile.addActionListener(e -> listener.historyExportRequested());
         emptyNewGame.addActionListener(e -> listener.historyNewGameRequested());
+    }
+
+    /**
+     * Shows a message card over the history, as EXPORTED! and ADDED! of Question Management.
+     *
+     * @param title the comic title
+     * @param line  the line under it
+     */
+    public void showMessage(String title, String line) {
+        MessageCard.show(this, title, line, null, () -> { });
     }
 
     /**
@@ -386,7 +496,10 @@ public final class HistoryPanel extends Widgets.Background {
      */
     private void styleTable() {
         table.setRowSorter(sorter);
-        sorter.setComparator(0, Comparator.comparingInt(o -> (Integer) o));
+        // The games of the course's file by their number, then the games of the additional modes (A1, A2…).
+        sorter.setComparator(0, Comparator.comparingInt(o -> o instanceof Integer id ? id
+                : 1_000_000 + Integer.parseInt(o.toString().substring(1))));
+        sorter.setComparator(MODE, Comparator.comparing(o -> (GameHistory.Mode) o));
         sorter.setComparator(1, Comparator.comparing(o -> (Game.Level) o));
         sorter.setComparator(2, Comparator.comparing(o -> (LocalDateTime) o));
         sorter.setComparator(7, Comparator.comparing(o -> (Duration) o));
@@ -408,10 +521,40 @@ public final class HistoryPanel extends Widgets.Background {
         table.setRowHeight(44);
         table.setFillsViewportHeight(true);
         table.setBackground(Decor.face());
-        int[] widths = {90, 110, 200, 140, 140, 140, 140, 110};
+        int[] widths = {90, 110, 200, 140, 140, 140, 140, 110, 130};
         for (int i = 0; i < widths.length; i++) {
             table.getColumnModel().getColumn(i).setPreferredWidth(widths[i]);
         }
+        modeColumn = table.getColumnModel().getColumn(MODE);
+        table.getColumnModel().removeColumn(modeColumn);
+        counter.setCounted(row -> includeAdditional.isSelected() || !rows.get(row).isAdditional());
+    }
+
+    /**
+     * Includes the games of the additional game modes, with the Mode column after the game number, or leaves them out.
+     *
+     * @param on {@code true} to include them
+     */
+    private void showModes(boolean on) {
+        javax.swing.table.TableColumnModel columns = table.getColumnModel();
+        boolean shown = false;
+        for (int i = 0; i < columns.getColumnCount(); i++) {
+            shown |= columns.getColumn(i) == modeColumn;
+        }
+        if (on && !shown) {
+            columns.addColumn(modeColumn);
+            columns.moveColumn(columns.getColumnCount() - 1, 1);
+        } else if (!on && shown) {
+            columns.removeColumn(modeColumn);
+        }
+        applyFilter();
+    }
+
+    /**
+     * @return {@code true} while the games of the additional game modes are included
+     */
+    boolean includesAdditional() {
+        return includeAdditional.isSelected();
     }
 
     /**
@@ -431,7 +574,9 @@ public final class HistoryPanel extends Widgets.Background {
         sorter.setRowFilter(new RowFilter<DefaultTableModel, Integer>() {
             @Override
             public boolean include(Entry<? extends DefaultTableModel, ? extends Integer> entry) {
-                return !(level instanceof Game.Level l) || rows.get(entry.getIdentifier()).level() == l;
+                GameHistory.GameRecord game = rows.get(entry.getIdentifier());
+                return (includeAdditional.isSelected() || !game.isAdditional())
+                        && (!(level instanceof Game.Level l) || game.level() == l);
             }
         });
         counter.repaint();
