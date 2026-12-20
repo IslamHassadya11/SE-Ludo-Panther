@@ -68,13 +68,25 @@ public final class AdminHomePanel extends Widgets.Background {
          * Export CSV was pressed.
          */
         void exportRequested();
+
+        /**
+         * Restore originals was pressed: put the questions the game came with back as they were.
+         */
+        default void restoreRequested() {
+        }
+
+        /**
+         * Statistics was pressed: show how well the players answer the questions.
+         */
+        default void statisticsRequested() {
+        }
     }
 
     /** How many questions are shown, with a bar of the bank by level. */
     private final StatsBar stats = new StatsBar();
     private final Widgets.TextField search = new Widgets.TextField(11, Assets.Texts.get("admin.search"));
-    private final JComboBox<Object> levelFilter = new FilterBox();
-    private final JComboBox<Object> topicFilter = new FilterBox();
+    private final JComboBox<Object> levelFilter = new FilterBox<>();
+    private final JComboBox<Object> topicFilter = new FilterBox<>();
     private final DefaultTableModel tableModel = new DefaultTableModel(new Object[]{Assets.Texts.get("admin.col.id"),
             Assets.Texts.get("admin.col.level"), Assets.Texts.get("admin.col.topic"), Assets.Texts.get("admin.col.question")}, 0) {
         @Override
@@ -87,7 +99,49 @@ public final class AdminHomePanel extends Widgets.Background {
             return column == 0 ? Integer.class : String.class;
         }
     };
-    private final JTable table = new JTable(tableModel);
+    /** The light green of ADDED!: its title and the rows of the questions an import just added. */
+    static final Color ADDED_GREEN = new Color(0x8DFACB);
+    /** The questions an import just added: green in the list while ADDED! is open (F28). */
+    private final java.util.Set<Integer> justAdded = new java.util.HashSet<>();
+    private final JTable table = new JTable(tableModel) {
+        @Override
+        public Component prepareRenderer(javax.swing.table.TableCellRenderer renderer, int row, int column) {
+            Component cell = super.prepareRenderer(renderer, row, column);
+            if (!justAdded.isEmpty() && !isRowSelected(row) && justAdded.contains(idAt(row))) {
+                // The light green of ADDED!, with ink letters in both looks.
+                cell.setBackground(ADDED_GREEN);
+                cell.setForeground(Theme.Brand.INK);
+            }
+            return cell;
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            super.paintComponent(g);
+            if (justAdded.isEmpty()) {
+                return;
+            }
+            // A green frame around each new row.
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setColor(new Color(0x16A34A));
+            g2.setStroke(new BasicStroke(2.5f));
+            for (int row = 0; row < getRowCount(); row++) {
+                if (justAdded.contains(idAt(row))) {
+                    Rectangle r = getCellRect(row, 0, true).union(getCellRect(row, getColumnCount() - 1, true));
+                    g2.drawRect(r.x + 1, r.y + 1, r.width - 3, r.height - 3);
+                }
+            }
+            g2.dispose();
+        }
+
+        /**
+         * @return the id of the question shown in a row of the table
+         */
+        private int idAt(int row) {
+            Object id = getValueAt(row, convertColumnIndexToView(0) < 0 ? 0 : convertColumnIndexToView(0));
+            return id instanceof Integer number ? number : -1;
+        }
+    };
     private final TableRowSorter<DefaultTableModel> sorter = new TableRowSorter<>(tableModel);
     /** The questions behind the table rows, in model order. */
     private final List<Question> shownQuestions = new ArrayList<>();
@@ -101,6 +155,11 @@ public final class AdminHomePanel extends Widgets.Background {
             Theme.Brand.BLUE, Theme.Brand.CYAN);
     private final Widgets.Button exportCsv = actionButton(Assets.Texts.get("admin.export"), "icon_stats",
             Theme.Brand.BLUE, Theme.Brand.PURPLE);
+    /** Puts the questions the game came with back as they were. */
+    private final Widgets.Button restore = actionButton(Assets.Texts.get("admin.restore"), "icon_history",
+            new Color(0xB45309), new Color(0xF59E0B));
+    private final Widgets.Button statistics = actionButton(Assets.Texts.get("admin.statistics"), "icon_stats",
+            Theme.Brand.DEEP_PURPLE, Theme.Brand.LIGHT_PURPLE);
     private final Widgets.Paragraph bankProblem = new Widgets.Paragraph(" ", Theme.Fonts.BASE, Theme.warning(), 640);
     private final JLabel message = createLabel(" ", Theme.text(), Theme.Fonts.BASE);
     private final JLabel userLabel = createLabel(" ", Theme.textMuted(), Theme.Fonts.BASE);
@@ -118,24 +177,46 @@ public final class AdminHomePanel extends Widgets.Background {
     /**
      * Builds the page: title, filters, the question table and the action buttons.
      */
+    /** The parts of the computer screen: the top, the table and the keys under it. */
+    private final JPanel north = new JPanel(new BorderLayout(0, 12));
+    private JScrollPane tableScroll;
+    /** Holds the table so that it always ends on a whole row. */
+    private JPanel tableHolder;
+    private final JPanel south = new JPanel(new BorderLayout());
+    private JComponent toolbar;
+    private JPanel actions;
+    private JPanel reports;
+    private JPanel tools;
+
     public AdminHomePanel() {
         super(new BorderLayout(0, 14));
         setBorder(BorderFactory.createEmptyBorder(26, 26, 20, 26));
 
-        JPanel north = new JPanel(new BorderLayout(0, 12));
         north.setOpaque(false);
         JPanel heading = new JPanel(new BorderLayout(0, 10));
         heading.setOpaque(false);
-        heading.add(Widgets.PageLayout.backRow(menu), BorderLayout.NORTH);
+        // Statistics and the activity log are about the whole bank and the admin, not about one question, so they stand
+        // in the top row; the row keeps room for the Settings gear that floats in its corner.
+        reports = new JPanel(new FlowLayout(FlowLayout.TRAILING, 10, 0));
+        reports.setOpaque(false);
+        statistics.setToolTipText(Assets.Texts.get("admin.statisticsTip"));
+        reports.add(statistics);
+        reports.add(Box.createHorizontalStrut(Widgets.CORNER_ROOM - 20));
+        JPanel topRow = new JPanel(new BorderLayout());
+        topRow.setOpaque(false);
+        topRow.add(Widgets.PageLayout.backRow(menu), BorderLayout.LINE_START);
+        topRow.add(reports, BorderLayout.LINE_END);
+        heading.add(topRow, BorderLayout.NORTH);
         logout.setIconName("icon_players");
         // The title and, under a stripe line, the search and the filters, in one card.
         JPanel card = new PageCard();
         card.add(new TitleBanner(Assets.Texts.get("admin.title"), Assets.Texts.get("admin.subtitle"), logout),
                 BorderLayout.NORTH);
-        JPanel tools = new JPanel(new BorderLayout());
+        tools = new JPanel(new BorderLayout());
         tools.setOpaque(false);
         tools.setBorder(BorderFactory.createEmptyBorder(26, 8, 4, 8));
-        tools.add(buildToolbar(), BorderLayout.CENTER);
+        toolbar = buildToolbar();
+        tools.add(toolbar, BorderLayout.CENTER);
         card.add(tools, BorderLayout.CENTER);
         heading.add(card, BorderLayout.CENTER);
         north.add(heading, BorderLayout.NORTH);
@@ -145,23 +226,31 @@ public final class AdminHomePanel extends Widgets.Background {
 
         styleTable();
         // The table in a thick dark frame (grey violet in the dark appearance), so it stands out from the background.
-        JScrollPane tableScroll = Widgets.PageLayout.scrollPane(table);
+        tableScroll = Widgets.PageLayout.scrollPane(table);
         tableScroll.setBorder(BorderFactory.createLineBorder(cardFrame(), 3));
-        add(tableScroll, BorderLayout.CENTER);
+        tableHolder = wholeRows(tableScroll, table);
+        add(tableHolder, BorderLayout.CENTER);
 
-        JPanel south = new JPanel(new BorderLayout());
         south.setOpaque(false);
-        JPanel actions = new JPanel(new FlowLayout(FlowLayout.LEADING, 10, 0));
+        actions = new JPanel(new FlowLayout(FlowLayout.LEADING, 10, 0));
         actions.setOpaque(false);
         importCsv.setToolTipText(Assets.Texts.get("admin.importTip"));
         exportCsv.setToolTipText(Assets.Texts.get("admin.exportTip"));
-        for (Widgets.Button button : new Widgets.Button[]{add, edit, delete, importCsv, exportCsv}) {
+        restore.setToolTipText(Assets.Texts.get("admin.restoreTip"));
+        for (Widgets.Button button : new Widgets.Button[]{add, edit, delete, importCsv, exportCsv, restore}) {
             actions.add(button);
         }
-        actions.add(Box.createHorizontalStrut(16));
-        actions.add(message);
-        south.add(actions, BorderLayout.LINE_START);
-        south.add(userLabel, BorderLayout.LINE_END);
+        south.add(actions, BorderLayout.NORTH);
+        // The status line and "Logged in as" one under the other below the keys, so a long one never covers the other.
+        JPanel status = new JPanel();
+        status.setLayout(new BoxLayout(status, BoxLayout.Y_AXIS));
+        status.setOpaque(false);
+        status.setBorder(BorderFactory.createEmptyBorder(6, 12, 0, 12));
+        message.setAlignmentX(Component.LEFT_ALIGNMENT);
+        userLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
+        status.add(message);
+        status.add(userLabel);
+        south.add(status, BorderLayout.CENTER);
         add(south, BorderLayout.SOUTH);
 
         add.addActionListener(e -> onAdd.run());
@@ -175,7 +264,9 @@ public final class AdminHomePanel extends Widgets.Background {
                 }
             }
         });
-        table.getSelectionModel().addListSelectionListener(e -> updateButtons());
+        table.getSelectionModel().addListSelectionListener(e -> {
+            updateButtons();
+        });
         updateButtons();
         Assets.Texts.applyOrientation(this);
     }
@@ -215,6 +306,7 @@ public final class AdminHomePanel extends Widgets.Background {
         add.setEnabled(true);
         importCsv.setEnabled(true);
         exportCsv.setEnabled(true);
+        restore.setEnabled(true);
         updateButtons();
     }
 
@@ -232,6 +324,7 @@ public final class AdminHomePanel extends Widgets.Background {
         add.setEnabled(false);
         importCsv.setEnabled(false);
         exportCsv.setEnabled(false);
+        restore.setEnabled(false);
         updateButtons();
     }
 
@@ -266,6 +359,8 @@ public final class AdminHomePanel extends Widgets.Background {
         setOnMenu(listener::menuRequested);
         importCsv.addActionListener(e -> listener.importRequested());
         exportCsv.addActionListener(e -> listener.exportRequested());
+        restore.addActionListener(e -> listener.restoreRequested());
+        statistics.addActionListener(e -> listener.statisticsRequested());
     }
 
     /**
@@ -680,6 +775,8 @@ public final class AdminHomePanel extends Widgets.Background {
 
         /** The title and the line under it. */
         private final JPanel texts;
+        /** The row of the buttons at the end. */
+        private final JPanel end;
 
         /**
          * @param title    the title
@@ -714,7 +811,7 @@ public final class AdminHomePanel extends Widgets.Background {
             middle.add(texts, c);
             left.add(middle, BorderLayout.CENTER);
             add(left, BorderLayout.LINE_START);
-            JPanel end = new JPanel(new FlowLayout(FlowLayout.TRAILING, 10, 0));
+            end = new JPanel(new FlowLayout(FlowLayout.TRAILING, 10, 0));
             end.setOpaque(false);
             for (JComponent button : buttons) {
                 end.add(button);
@@ -742,6 +839,45 @@ public final class AdminHomePanel extends Widgets.Background {
      * the title stripe (pink, orchid, purple, cyan), and dark lines between the headings like between the cells. In the
      * dark appearance the headings are light letters on a dark face, with the lines of the table between them.
      */
+    /**
+     * @param scroll the scroll area of a table
+     * @param table  the table
+     * @return a holder that makes the scroll area only as high as its whole rows: it ends on the last whole row that
+     *         fits (or on the last row of the table), never on a row cut in half
+     */
+    static JPanel wholeRows(JScrollPane scroll, JTable table) {
+        JPanel holder = new JPanel(null) {
+            @Override
+            public void doLayout() {
+                if (getComponentCount() == 0) {
+                    return;
+                }
+                Component inside = getComponent(0);
+                Insets frame = scroll.getInsets();
+                int header = table.getTableHeader() == null ? 0 : table.getTableHeader().getPreferredSize().height;
+                int row = Math.max(1, table.getRowHeight());
+                int fit = Math.max(1, (getHeight() - header - frame.top - frame.bottom) / row);
+                int rows = Math.max(1, Math.min(fit, table.getRowCount()));
+                int height = Math.min(getHeight(), header + frame.top + frame.bottom + rows * row);
+                inside.setBounds(0, 0, getWidth(), height);
+            }
+
+            @Override
+            public Dimension getPreferredSize() {
+                return getComponentCount() == 0 ? new Dimension(0, 0) : getComponent(0).getPreferredSize();
+            }
+
+            @Override
+            public Dimension getMinimumSize() {
+                return new Dimension(0, 0);
+            }
+        };
+        holder.setOpaque(false);
+        holder.add(scroll);
+        table.getModel().addTableModelListener(e -> holder.revalidate());
+        return holder;
+    }
+
     static final class HeaderCell implements javax.swing.table.TableCellRenderer {
 
         /** The line under each column, in the colors of the title stripe. */
@@ -844,7 +980,18 @@ public final class AdminHomePanel extends Widgets.Background {
      * A filter drop-down that paints its own face: white, rounded, with a dark outline and an arrow box in the color of
      * the filter on the side where reading ends.
      */
-    private static final class FilterBox extends JComboBox<Object> {
+    static final class FilterBox<T> extends JComboBox<T> {
+
+        FilterBox() {
+            super();
+        }
+
+        /**
+         * @param model the choices, shared with another drop-down that shows the same choice
+         */
+        FilterBox(ComboBoxModel<T> model) {
+            super(model);
+        }
 
         /**
          * Keeps the room for the text on the reading side and puts the arrow at the very edge of the other side, also
@@ -1174,5 +1321,154 @@ public final class AdminHomePanel extends Widgets.Background {
         label.setFont(font);
         label.setForeground(color);
         return label;
+    }
+
+    /**
+     * While an import file is read: its icon and name, "Reading the file..." and a bar over the question list (F28).
+     *
+     * @param fileName the name of the file
+     * @return closes the card once the file is read
+     */
+    public Runnable showReading(String fileName) {
+        JRootPane root = getRootPane();
+        if (root == null) {
+            return () -> { };
+        }
+        JPanel shade = new JPanel(new GridBagLayout()) {
+            @Override
+            protected void paintComponent(Graphics g) {
+                g.setColor(new Color(10, 8, 30, 110));
+                g.fillRect(0, 0, getWidth(), getHeight());
+            }
+        };
+        shade.setOpaque(false);
+        // Clicks wait while the file is read.
+        shade.addMouseListener(new MouseAdapter() {
+        });
+        Keys.StripedCard card = new Keys.StripedCard(new GridBagLayout(), true, false, new Insets(20, 34, 26, 34));
+        GridBagConstraints c = new GridBagConstraints();
+        c.gridx = 0;
+        c.gridy = 0;
+        JLabel name = new JLabel(fileName);
+        name.setFont(Theme.Fonts.baseFont(22, true));
+        name.setForeground(Theme.text());
+        name.setIcon(new ImportDialog.FileIcon(fileName.toLowerCase(java.util.Locale.ROOT).endsWith(".xlsx"), 1.35));
+        name.setIconTextGap(14);
+        card.add(name, c);
+        JLabel line = new JLabel(Assets.Texts.get("import.reading"));
+        line.setFont(Theme.Fonts.baseFont(19, true));
+        line.setForeground(Theme.text());
+        c.gridy = 1;
+        c.insets = new Insets(14, 0, 12, 0);
+        card.add(line, c);
+        double[] share = {0};
+        JComponent bar = new JComponent() {
+            @Override
+            protected void paintComponent(Graphics g) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                int w = getWidth() - 3;
+                int h = getHeight() - 3;
+                java.awt.geom.RoundRectangle2D track = new java.awt.geom.RoundRectangle2D.Double(1.5, 1.5, w, h, h, h);
+                g2.setColor(Keys.face());
+                g2.fill(track);
+                Shape before = g2.getClip();
+                g2.clip(track);
+                g2.setPaint(new GradientPaint(0, 0, Theme.Brand.BLUE, w, 0, Theme.Brand.PINK));
+                g2.fill(new java.awt.geom.Rectangle2D.Double(1.5, 1.5, w * share[0], h));
+                g2.setClip(before);
+                g2.setColor(Theme.Comic.inkColor());
+                g2.setStroke(new BasicStroke(2.2f));
+                g2.draw(track);
+                g2.dispose();
+            }
+        };
+        bar.setPreferredSize(new Dimension(620, 22));
+        c.gridy = 2;
+        c.insets = new Insets(0, 0, 0, 0);
+        card.add(bar, c);
+        shade.add(card);
+        Assets.Texts.applyOrientation(shade);
+        Component before = root.getGlassPane();
+        root.setGlassPane(shade);
+        shade.setVisible(true);
+        // The bar fills towards the end while the file is read, and is full when it is done.
+        javax.swing.Timer filling = new javax.swing.Timer(30, e -> {
+            share[0] += (0.92 - share[0]) * 0.06;
+            bar.repaint();
+        });
+        filling.start();
+        return () -> {
+            filling.stop();
+            share[0] = 1;
+            bar.paintImmediately(0, 0, bar.getWidth(), bar.getHeight());
+            if (root.getGlassPane() == shade) {
+                shade.setVisible(false);
+                root.setGlassPane(before);
+                before.setVisible(false);
+                root.repaint();
+            }
+        };
+    }
+
+    /**
+     * Right after an import: ADDED! over the question list, with a panther and how many questions came in. It stays
+     * until it is closed with the close circle, a click on it, or Escape (F28). The new questions are green in the
+     * list meanwhile.
+     *
+     * @param ids      the numbers of the questions that were added
+     * @param skipped  how many rows of the file had problems
+     * @param replaced {@code true} if the import replaced the whole bank
+     */
+    public void showAdded(List<Integer> ids, int skipped, boolean replaced) {
+        JRootPane root = getRootPane();
+        if (root == null) {
+            return;
+        }
+        int added = ids.size();
+        String line = replaced ? Assets.Texts.get("import.added.replaced", added) : added == 1
+                ? Assets.Texts.get("import.added.one", ids.get(0)) : Assets.Texts.get("import.added.many", added,
+                ids.isEmpty() ? 0 : ids.get(0), ids.isEmpty() ? 0 : ids.get(ids.size() - 1));
+        // The new questions are green in the list, and the list shows the first of them.
+        if (!replaced) {
+            justAdded.addAll(ids);
+            if (!ids.isEmpty()) {
+                int first = ids.get(0);
+                for (int row = 0; row < table.getRowCount(); row++) {
+                    if (Integer.valueOf(first).equals(table.getValueAt(row, 0))) {
+                        table.scrollRectToVisible(table.getCellRect(row, 0, true));
+                        break;
+                    }
+                }
+            }
+            table.repaint();
+        }
+        showCard(Assets.Texts.get("import.added.title"), line, skipped > 0 && !replaced ? skipped == 1
+                ? Assets.Texts.get("import.added.skippedOne") : Assets.Texts.get("import.added.skipped", skipped) : null);
+    }
+
+    /**
+     * Right after an export: EXPORTED! over the question list, with the panther and where the questions were saved.
+     * It closes like ADDED!.
+     *
+     * @param line how many questions were saved, and to which file
+     */
+    public void showExported(String line) {
+        showCard(Assets.Texts.get("export.exported"), line, null);
+    }
+
+    /**
+     * Shows a message card over the question list (see {@link MessageCard}); closing it takes the green off the
+     * questions an import just added.
+     *
+     * @param titleText the comic title
+     * @param line      the line under it
+     * @param smallLine a small grey line under that, or {@code null}
+     */
+    private void showCard(String titleText, String line, String smallLine) {
+        MessageCard.show(this, titleText, line, smallLine, () -> {
+            justAdded.clear();
+            table.repaint();
+        });
     }
 }
