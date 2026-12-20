@@ -22,6 +22,9 @@ import java.util.*;
  *         questions and detects any change to the file. The random key is created on the first run and kept in its own
  *         file that only the current user may read (S-03, TD-16), so no key is written in the program code; the key is
  *         itself encrypted, so the data folder alone cannot reveal the answers.</li>
+ *     <li><b>Encrypted game data</b>: the achievements, the history of the additional game modes and the master copy
+ *         of the course's history file are encrypted with AES-256-GCM, each with a key of its own made from the
+ *         program's secret. A file changed outside the game is never used; see {@link Repair}.</li>
  *     <li><b>Safe saving</b> (NFR-24): files are written to a temporary file first and then moved over the old one in
  *         one step, so a crash never leaves half a file.</li>
  * </ul>
@@ -53,6 +56,8 @@ public final class FileProtection {
      * so the data files alone are not enough to forge a seal or to read the question key.
      */
     private static final byte[] SEAL_SECRET = sealSecret();
+    /** Source of the nonces of the encrypted game data. */
+    private static final SecureRandom DATA_RANDOM = new SecureRandom();
 
     /**
      * @return the sealing secret, mixed from its parts
@@ -335,6 +340,64 @@ public final class FileProtection {
         } catch (IOException e) {
             throw new UncheckedIOException("Cannot save " + file.getFileName(), e);
         }
+    }
+
+    // ------------------------------------------------------------------ encrypted game data
+
+    /**
+     * What the game did with a protected file of the data folder that had been changed outside the game.
+     */
+    public enum Repair {
+        /** Nothing: the file was as the game left it. */
+        NONE,
+        /** The readable file was put back from the game's own encrypted copy. */
+        PUT_BACK,
+        /** The changed file was kept aside as a {@code .damaged} file, and a new one was started. */
+        STARTED_AGAIN
+    }
+
+    /**
+     * Reads a text file written by {@link #writeEncryptedText}.
+     *
+     * @param file    the file
+     * @param purpose the name its key is made from
+     * @param header  the expected header of the file
+     * @return the text, or empty if the file is not this game's or was changed outside the game
+     * @throws IOException if the file cannot be read
+     */
+    public static Optional<String> readEncryptedText(Path file, String purpose, byte[] header) throws IOException {
+        return decrypt(Files.readAllBytes(file), dataKey(purpose), header)
+                .map(plain -> new String(plain, StandardCharsets.UTF_8));
+    }
+
+    /**
+     * Saves a text encrypted with AES-256-GCM, replacing the file in one step.
+     *
+     * @param file    the file
+     * @param text    the text
+     * @param purpose the name its key is made from
+     * @param header  the header of the file
+     * @throws IOException if the file cannot be written
+     */
+    public static void writeEncryptedText(Path file, String text, String purpose, byte[] header) throws IOException {
+        writeBytes(file, encrypt(text.getBytes(StandardCharsets.UTF_8), dataKey(purpose), header, DATA_RANDOM));
+    }
+
+    /**
+     * Keeps a file that was changed outside the game aside, next to it, with {@code .damaged} added to its name.
+     *
+     * @param file the file
+     * @throws IOException if it cannot be moved
+     */
+    public static void keepAside(Path file) throws IOException {
+        Files.move(file, file.resolveSibling(file.getFileName() + ".damaged"), StandardCopyOption.REPLACE_EXISTING);
+    }
+
+    /**
+     * @return the AES key of one kind of game data, made from the program's own secret
+     */
+    private static SecretKey dataKey(String purpose) {
+        return new SecretKeySpec(sealKey(purpose), "AES");
     }
 
     /**
