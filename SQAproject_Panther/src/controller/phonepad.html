@@ -1,0 +1,567 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Panther Ludo</title>
+<style>
+/* The comic letters: Bangers, and for Hebrew, Arabic and Russian the comic font the game uses for them. */
+@font-face{font-family:PComic;src:url('/phone/font');font-display:swap}
+@font-face{font-family:PComic;src:url('/phone/font?l=he');unicode-range:U+0590-05FF,U+FB1D-FB4F;font-display:swap}
+@font-face{font-family:PComic;src:url('/phone/font?l=ar');unicode-range:U+0600-06FF,U+0750-077F,U+FB50-FDFF,U+FE70-FEFF;font-display:swap}
+@font-face{font-family:PComic;src:url('/phone/font?l=ru');unicode-range:U+0400-04FF;font-display:swap}
+html,body{margin:0;height:100%}
+body{background:linear-gradient(180deg,#DCEBFA 0%,#ECE7FA 48%,#F4E2F4 100%) fixed;font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;color:#24203A;-webkit-tap-highlight-color:transparent}
+button{font-family:inherit;cursor:pointer;color:inherit;touch-action:manipulation;transition:transform .07s ease-out,box-shadow .07s ease-out,filter .07s ease-out}
+button:active:not(:disabled){transform:translateY(3px) scale(.985);filter:brightness(.96)}
+.comic{font-family:PComic,"Arial Black",Impact,sans-serif}
+.ink{text-shadow:-1.5px -1.5px 0 #24203A,1.5px -1.5px 0 #24203A,-1.5px 1.5px 0 #24203A,1.5px 1.5px 0 #24203A,0 2.5px 0 #24203A}
+.ink2{text-shadow:-2.5px -2.5px 0 #24203A,2.5px -2.5px 0 #24203A,-2.5px 2.5px 0 #24203A,2.5px 2.5px 0 #24203A,0 4px 0 #24203A}
+/* Letters that join (Arabic) and Hebrew keep their own spacing. */
+[dir=rtl] .comic,[dir=rtl] .small,[dir=rtl] .die span,[dir=rtl] #code{letter-spacing:0!important}
+#page{max-width:460px;min-height:100%;margin:0 auto;box-sizing:border-box;padding:12px 12px 18px;display:flex;flex-direction:column;gap:10px}
+.top{display:flex;align-items:center;gap:8px;height:52px}
+.top img{width:52px;height:52px}
+.top .name{font-size:22px;letter-spacing:.8px;flex:1}
+.pill{display:flex;align-items:center;gap:6px;height:34px;box-sizing:border-box;padding:0 12px;border-radius:999px;background:#fff;border:2px solid #24203A;font-size:12px;font-weight:800;white-space:nowrap}
+.dot{width:9px;height:9px;border-radius:50%;background:#2BC862;flex:none}
+.dot.off{background:#E5484D}
+.you{display:flex;align-items:center;gap:10px;padding:8px 12px 8px 8px;background:#fff;border:3px solid #2EE66B;border-radius:18px;box-shadow:0 0 0 1.5px #24203A,0 4px 0 rgba(36,32,58,.18)}
+[dir=rtl] .you{padding:8px 8px 8px 12px}
+.you img.me{width:58px;height:58px;flex:none;border-radius:50%;background:#ECE9F6}
+.small{font-size:10px;font-weight:900;letter-spacing:.8px;color:#4A4466}
+.you .who{font-size:30px;line-height:1.1;letter-spacing:1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.others{display:flex;flex-direction:column;gap:3px;flex:none}
+.others div{display:flex;align-items:center;gap:5px;font-size:11px;font-weight:800}
+.others img{width:18px;height:18px;border-radius:50%;background:#ECE9F6}
+.chomp{color:#B0237A}
+#head{align-self:center;text-align:center;font-size:52px;letter-spacing:2px;line-height:1.05;color:#FFD23F;transform:rotate(-3deg);margin:4px 0 2px;transition:font-size .18s ease-out,color .18s ease-out}
+#head.calm{color:#fff;font-size:34px;transform:none}
+[dir=rtl] #head{font-size:44px}
+[dir=rtl] #head.calm{font-size:30px}
+#dice{display:flex;justify-content:center;gap:18px;min-height:96px;align-items:center;direction:ltr}
+.die{width:92px;height:92px;border-radius:20px;border:3px solid #24203A;background:#fff;box-shadow:inset 0 -7px 0 rgba(0,0,0,.1),0 5px 0 #24203A;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
+.die b{font-size:44px;line-height:1}
+.die.step b{color:#16A34A}.die.boost b{color:#B45309}
+.die span{font-size:10px;font-weight:900;letter-spacing:.8px;color:#4A4466}
+.die.pop{animation:pop .36s cubic-bezier(.2,1.5,.4,1)}
+.die.shake{animation:shake .5s linear infinite}
+.die.shake:nth-child(2){animation-delay:-.25s}
+@keyframes pop{0%{transform:scale(.55) rotate(-14deg);opacity:.2}100%{transform:none;opacity:1}}
+@keyframes shake{0%{transform:rotate(-9deg) translateY(0)}25%{transform:rotate(7deg) translateY(-7px)}50%{transform:rotate(-5deg) translateY(0)}75%{transform:rotate(9deg) translateY(-5px)}100%{transform:rotate(-9deg) translateY(0)}}
+#roll{white-space:nowrap;overflow:hidden;padding:0 10px;height:96px;flex:none;border-radius:22px;border:3px solid #24203A;background:linear-gradient(180deg,#86B4FF 0%,#4C7FE6 100%);box-shadow:inset 0 -7px 0 rgba(0,0,0,.16),0 5px 0 #24203A;color:#fff;font-size:46px;letter-spacing:2px;line-height:1}
+[dir=rtl] #roll{font-size:38px}
+#roll:disabled{background:#ECE9F6;color:#fff;border-style:dashed;border-color:#A9A3C6;box-shadow:none;opacity:.8}
+#roll.busy:disabled{background:linear-gradient(180deg,#B9D2FF 0%,#8FB0F2 100%);border-style:solid;border-color:#24203A;opacity:1}
+.pick{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.pick button{height:74px;border-radius:16px;border:2.5px dashed #A9A3C6;background:#ECE9F6;color:#6F6992;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;font-size:34px;line-height:1;padding:2px}
+.pick button small{font-family:Inter,system-ui,sans-serif;font-size:9.5px;font-weight:800;letter-spacing:.2px;line-height:1.15;text-align:center}
+.pick button.can{border:3px solid #24203A;background:#fff;color:#24203A;box-shadow:0 4px 0 #24203A}
+.pick button.chosen{background:#BBF7D0;border:3px solid #24203A;color:#24203A;box-shadow:0 1px 0 #24203A;transform:translateY(3px)}
+.box{background:#fff;border:2.5px solid #24203A;border-radius:16px;box-shadow:0 4px 0 rgba(36,32,58,.35);padding:12px}
+.ribbon{display:inline-block;padding:4px 16px 2px;border:2.5px solid #24203A;border-radius:8px;background:linear-gradient(90deg,#F053BC,#5CC8FF);color:#fff;font-size:24px;letter-spacing:1px;transform:rotate(-2deg);margin-bottom:8px}
+.level{display:inline-block;padding:3px 10px;border-radius:999px;background:#FEF3C7;border:1.5px solid #24203A;font-size:11px;font-weight:800;margin-bottom:8px}
+.qtext{font-size:16px;font-weight:800;line-height:1.35}
+.answers{display:flex;flex-direction:column;gap:9px}
+.answers button{min-height:50px;padding:8px 12px;border-radius:14px;border:2.5px solid #24203A;background:#fff;box-shadow:0 4px 0 #24203A;font-size:14px;font-weight:800;line-height:1.3;text-align:start}
+.answers button.gone{visibility:hidden}
+.answers button.right{background:#BBF7D0}
+.answers button.wrong{background:#FECACA}
+.answers button.chosen{background:#E0E7FF;box-shadow:0 1px 0 #24203A;transform:translateY(3px)}
+.answers button:disabled{color:#24203A;opacity:1}
+.go{height:64px;border-radius:18px;border:3px solid #24203A;background:linear-gradient(90deg,#905DF6,#F053BC);box-shadow:inset 0 -5px 0 rgba(0,0,0,.16),0 4px 0 #24203A;color:#fff;font-size:30px;letter-spacing:1.5px}
+.say{font-size:13px;font-weight:700;line-height:1.4;color:#3B3556;text-align:center}
+.keys{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.keys button{min-height:54px;padding:4px 8px 2px;border-radius:14px;border:2.5px solid #24203A;box-shadow:inset 0 -4px 0 rgba(0,0,0,.16),0 3px 0 #24203A;color:#fff;font-size:19px;letter-spacing:.6px;line-height:1.05}
+#boardKey{background:linear-gradient(90deg,#22C1A6 0%,#3B9BF5 100%)}
+#actionsKey{background:linear-gradient(90deg,#F053BC 0%,#905DF6 100%)}
+#actions{font-size:13px;font-weight:700;line-height:1.4;display:flex;flex-direction:column;gap:7px;max-height:42vh;overflow:auto}
+#actions .act{display:flex;align-items:flex-start;gap:8px;animation:slide .22s ease-out}
+#actions .tag{flex:none;min-width:58px;box-sizing:border-box;text-align:center;padding:3px 7px 1px;border-radius:7px;border:2px solid #24203A;color:#24203A;font-size:13px;letter-spacing:.4px;line-height:1.15;transform:rotate(-2deg)}
+@keyframes slide{0%{opacity:0;transform:translateY(-6px)}100%{opacity:1;transform:none}}
+#join input{width:100%;box-sizing:border-box;height:64px;border-radius:16px;border:3px solid #24203A;text-align:center;font-size:34px;letter-spacing:4px;text-transform:uppercase;font-family:PComic,"Arial Black",sans-serif;direction:ltr;outline:none}
+#join input:focus{border-color:#905DF6;box-shadow:0 0 0 3px rgba(144,93,246,.25)}
+#joinNote{margin-top:8px;font-size:13px;font-weight:700;color:#B91C1C;line-height:1.35}
+/* The board of the game, over the page. */
+#board{position:fixed;left:0;top:0;right:0;bottom:0;background:rgba(22,18,48,.72);display:flex;align-items:center;justify-content:center;padding:14px;box-sizing:border-box;z-index:5;animation:fade .16s ease-out}
+#board .sheet{width:100%;max-width:460px;max-height:100%;overflow:auto;background:#fff;border:3px solid #24203A;border-radius:20px;box-shadow:0 6px 0 #24203A;padding:14px;box-sizing:border-box;display:flex;flex-direction:column;gap:10px;align-items:center}
+#boardImg{width:100%;border-radius:14px;border:2.5px solid #24203A;box-sizing:border-box;display:block;background:#ECE9F6}
+#boardWait{font-size:13px;font-weight:700;color:#3B3556;text-align:center;padding:26px 6px}
+@keyframes fade{0%{opacity:0}100%{opacity:1}}
+/* A short phone: everything a little smaller, so the keys at the bottom stay on the screen. */
+@media (max-height:720px){
+#page{gap:7px;padding:8px 10px 12px}
+.top{height:44px}.top img{width:44px;height:44px}.top .name{font-size:19px}
+.you{padding:6px 10px 6px 6px}.you img.me{width:48px;height:48px}.you .who{font-size:25px}
+#head{font-size:40px;margin:0}#head.calm{font-size:28px}
+[dir=rtl] #head{font-size:36px}[dir=rtl] #head.calm{font-size:26px}
+#dice{min-height:74px;gap:14px}.die{width:70px;height:70px;border-radius:16px}.die b{font-size:34px}
+#roll{height:72px;font-size:38px}[dir=rtl] #roll{font-size:32px}
+.pick button{height:60px;font-size:28px}
+.keys button{min-height:46px;font-size:17px}
+.go{height:54px;font-size:26px}
+.say{font-size:12px;line-height:1.3}
+}
+.hide{display:none!important}
+</style>
+</head>
+<body>
+<div id="page">
+  <div class="top">
+    <img src="/phone/logo" alt="Panther Ludo">
+    <div class="name comic">PANTHER LUDO</div>
+    <div class="pill"><span id="dot" class="dot off"></span><span id="conn">Not connected</span></div>
+  </div>
+
+  <div id="join" class="box">
+    <div class="small" id="joinSay">TYPE THE CODE THE COMPUTER SHOWS</div>
+    <div style="height:8px"></div>
+    <input id="code" maxlength="7" autocomplete="off" autocapitalize="characters" inputmode="text" aria-label="Your phone code">
+    <div style="height:10px"></div>
+    <button id="joinKey" class="go comic ink" style="width:100%">CONNECT</button>
+    <div id="joinNote"></div>
+  </div>
+
+  <div id="game" class="hide" style="display:flex;flex-direction:column;gap:10px;flex:1">
+    <div class="you" id="youCard">
+      <img class="me" id="me" alt="">
+      <div style="flex:1;min-width:0">
+        <div class="small" id="youAre">YOU ARE</div>
+        <div class="who comic ink" id="who"></div>
+        <div style="font-size:12px;font-weight:700" id="walked"></div>
+      </div>
+      <div class="others" id="others"></div>
+    </div>
+
+    <div id="play" style="display:flex;flex-direction:column;gap:10px">
+      <div id="head" class="comic ink2"></div>
+      <div id="dice"></div>
+      <button id="roll" class="comic ink2">ROLL DICE</button>
+      <div style="display:flex;flex-direction:column;gap:6px;margin-top:4px">
+        <div class="small" id="pickSay">PICK A PANTHER AFTER THE ROLL</div>
+        <div class="pick" id="pick"></div>
+      </div>
+      <div id="line" style="font-size:14px;font-weight:800;text-align:center;min-height:20px;line-height:1.35"></div>
+    </div>
+
+    <div id="question" class="hide" style="display:flex;flex-direction:column;gap:10px">
+      <div class="box">
+        <div class="ribbon comic ink" id="qTitle">QUESTION</div><br>
+        <div class="level" id="qLevel"></div>
+        <div class="qtext" id="qText"></div>
+        <div style="margin-top:8px;font-size:12px;font-weight:700;color:#4A4466" id="qWho"></div>
+      </div>
+      <div class="answers" id="answers"></div>
+      <div class="box hide" id="why" style="font-size:13px;font-weight:700;line-height:1.4"></div>
+      <button id="continue" class="go comic ink hide">CONTINUE</button>
+    </div>
+
+    <div id="notice" class="hide" style="display:flex;flex-direction:column;gap:10px">
+      <div class="box"><div class="qtext" id="noticeText"></div></div>
+      <button id="ok" class="go comic ink">OK</button>
+    </div>
+
+    <div style="flex:1"></div>
+    <div id="actions" class="box hide"></div>
+    <div class="say" id="bigBoard">The big board is on the PC. Your phone rolls and moves.</div>
+    <div class="keys">
+      <button id="boardKey" class="comic ink">SEE THE BOARD</button>
+      <button id="actionsKey" class="comic ink">GAME ACTIONS</button>
+    </div>
+  </div>
+</div>
+
+<div id="board" class="hide" role="dialog" aria-modal="true">
+  <div class="sheet">
+    <div class="ribbon comic ink" id="boardTitle" style="margin-bottom:0">SEE THE BOARD</div>
+    <div id="boardWait">The board is on its way from the PC.</div>
+    <img id="boardImg" class="hide" alt="">
+    <button id="boardClose" class="go comic ink" style="width:100%">CLOSE</button>
+  </div>
+</div>
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var code = '', token = '', seen = -1, state = {}, stopped = false, misses = 0;
+  var picture = 0, shownPicture = 0, boardOpen = false;
+  var rolling = false, rollingSince = 0, lastDice = '', picked = '', answered = '', lastPhase = '';
+
+  // The words of the page before a game told its language: in the language of the phone.
+  var WORDS = {
+    en: {say: 'TYPE THE CODE THE COMPUTER SHOWS', go: 'CONNECT', off: 'Not connected', on: 'Connected',
+      notOpen: 'This code is not open on a computer now. Check the code and try again.',
+      noServer: 'The Panther server cannot be reached. Check the internet connection.',
+      closed: 'The game on the computer closed this code.'},
+    he: {say: 'הקלידו את הקוד שהמחשב מציג', go: 'התחברות', off: 'לא מחובר', on: 'מחובר',
+      notOpen: 'הקוד הזה לא פתוח עכשיו במחשב. בדקו את הקוד ונסו שוב.',
+      noServer: 'אי אפשר להגיע לשרת Panther. בדקו את החיבור לאינטרנט.',
+      closed: 'המשחק במחשב סגר את הקוד הזה.'},
+    ar: {say: 'اكتب الرمز الذي يعرضه الحاسوب', go: 'اتصال', off: 'غير متصل', on: 'متصل',
+      notOpen: 'هذا الرمز غير مفتوح على حاسوب الآن. تحقق من الرمز وحاول مرة أخرى.',
+      noServer: 'تعذّر الوصول إلى خادم Panther. تحقق من الاتصال بالإنترنت.',
+      closed: 'اللعبة على الحاسوب أغلقت هذا الرمز.'},
+    ru: {say: 'ВВЕДИТЕ КОД С ЭКРАНА КОМПЬЮТЕРА', go: 'ПОДКЛЮЧИТЬ', off: 'Нет связи', on: 'На связи',
+      notOpen: 'Этот код сейчас не открыт на компьютере. Проверьте код и попробуйте ещё раз.',
+      noServer: 'Сервер Panther недоступен. Проверьте подключение к интернету.',
+      closed: 'Игра на компьютере закрыла этот код.'},
+    es: {say: 'ESCRIBE EL CÓDIGO QUE MUESTRA EL ORDENADOR', go: 'CONECTAR', off: 'Sin conexión', on: 'Conectado',
+      notOpen: 'Este código no está abierto en un ordenador ahora. Comprueba el código e inténtalo de nuevo.',
+      noServer: 'No se puede llegar al servidor Panther. Comprueba la conexión a internet.',
+      closed: 'La partida del ordenador cerró este código.'}
+  };
+  var tongue = (navigator.language || 'en').slice(0, 2).toLowerCase();
+  if (tongue === 'iw') { tongue = 'he'; }
+  if (!WORDS[tongue]) { tongue = 'en'; }
+  function own(name) { return WORDS[tongue][name]; }
+
+  function direction(lang, dir) {
+    document.documentElement.lang = lang;
+    document.documentElement.dir = dir;
+  }
+
+  function post(path, values) {
+    return fetch(path, {method: 'POST', headers: {'Content-Type': 'application/x-www-form-urlencoded; charset=utf-8'},
+      body: new URLSearchParams(values).toString(), cache: 'no-store'}).then(function (answer) {
+      return answer.text().then(function (text) {
+        var read = {};
+        new URLSearchParams(text).forEach(function (value, name) { read[name] = value; });
+        read.status = answer.status;
+        return read;
+      });
+    });
+  }
+
+  function label(name, otherwise) { return state['t.' + name] || otherwise; }
+
+  // A label that is too long for its key on one line is written smaller until it fits.
+  function fit(key) {
+    key.style.fontSize = '';
+    var size = parseFloat(getComputedStyle(key).fontSize) || 30;
+    while (key.scrollWidth > key.clientWidth && size > 18) {
+      size -= 2;
+      key.style.fontSize = size + 'px';
+    }
+  }
+
+  function connected(on) {
+    $('dot').className = on ? 'dot' : 'dot off';
+    $('conn').textContent = on ? label('connected', own('on')) : label('notConnected', own('off'));
+  }
+
+  function showJoin(note) {
+    direction(tongue, tongue === 'he' || tongue === 'ar' ? 'rtl' : 'ltr');
+    state = {};
+    $('joinSay').textContent = own('say');
+    $('joinKey').textContent = own('go');
+    $('joinNote').textContent = note || '';
+    $('game').classList.add('hide');
+    $('board').classList.add('hide');
+    boardOpen = false;
+    $('join').classList.remove('hide');
+    connected(false);
+  }
+
+  function join() {
+    code = $('code').value.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+    if (!code) { return; }
+    $('joinNote').textContent = '';
+    post('/pad/join', {code: code}).then(function (answer) {
+      if (answer.status !== 200 || !answer.token) {
+        $('joinNote').textContent = own('notOpen');
+        return;
+      }
+      token = answer.token;
+      seen = -1;
+      stopped = false;
+      picture = 0;
+      shownPicture = 0;
+      $('join').classList.add('hide');
+      $('game').classList.remove('hide');
+      connected(true);
+      poll();
+    }).catch(function () {
+      $('joinNote').textContent = own('noServer');
+    });
+  }
+
+  function poll() {
+    if (stopped) { return; }
+    post('/pad/poll', {code: code, token: token, v: seen}).then(function (answer) {
+      if (answer.status === 410) {
+        // The computer closed the pad, or another phone took it over.
+        stopped = true;
+        showJoin(own('closed'));
+        return;
+      }
+      if (answer.status === 200 && answer.v !== undefined) {
+        misses = 0;
+        connected(true);
+        if (answer.b !== undefined) { picture = Number(answer.b) || 0; }
+        if (Number(answer.v) !== seen) {
+          seen = Number(answer.v);
+          state = {};
+          new URLSearchParams(answer.s || '').forEach(function (value, name) { state[name] = value; });
+          show();
+        }
+        showBoard();
+      }
+      poll();
+    }).catch(function () {
+      // One answer that did not arrive is tried again quietly; after the second the pill says so.
+      misses++;
+      if (misses > 1) { connected(false); }
+      setTimeout(poll, 2000);
+    });
+  }
+
+  function press(what) {
+    if (!token) { return; }
+    post('/pad/press', {code: code, token: token, p: what}).catch(function () { connected(false); });
+  }
+
+  function avatar(color) { return '/phone/avatar?c=' + (color || '2EE66B'); }
+
+  // The picture of the board: the newest one the computer sent is loaded first and shown when it is whole.
+  function showBoard() {
+    if (!boardOpen || picture === shownPicture || picture <= 0) { return; }
+    var wanted = picture;
+    var next = new Image();
+    next.onload = function () {
+      if (wanted < shownPicture) { return; }
+      shownPicture = wanted;
+      $('boardImg').src = next.src;
+      $('boardImg').classList.remove('hide');
+      $('boardWait').classList.add('hide');
+    };
+    next.src = '/phone/board?c=' + encodeURIComponent(code) + '&t=' + encodeURIComponent(token) + '&n=' + wanted;
+  }
+
+  function openBoard() {
+    boardOpen = true;
+    shownPicture = 0;
+    $('boardTitle').textContent = label('board', 'SEE THE BOARD');
+    $('boardWait').textContent = label('boardWait', 'The board is on its way from the PC.');
+    $('boardClose').textContent = label('close', 'CLOSE');
+    $('boardImg').classList.add('hide');
+    $('boardWait').classList.remove('hide');
+    $('board').classList.remove('hide');
+    press('board 1');
+    showBoard();
+  }
+
+  function closeBoard() {
+    boardOpen = false;
+    $('board').classList.add('hide');
+    press('board 0');
+  }
+
+  function showActions() {
+    var list = $('actions');
+    list.textContent = '';
+    var rows = [];
+    (state.acts || '').split('\n').forEach(function (entry) {
+      var parts = entry.split('\t');
+      if (parts.length === 3) { rows.push(parts); }
+    });
+    if (!rows.length) {
+      // A computer that does not send the tags yet: its plain lines.
+      (state.log || '').split('\n').forEach(function (entry) { if (entry) { rows.push(['', '', entry]); } });
+    }
+    if (!rows.length) {
+      list.textContent = label('noActions', 'Nothing happened yet.');
+      return;
+    }
+    // The newest action first.
+    rows.reverse().forEach(function (parts) {
+      var row = document.createElement('div');
+      row.className = 'act';
+      if (parts[0]) {
+        var tag = document.createElement('span');
+        tag.className = 'tag comic';
+        tag.textContent = parts[0];
+        tag.style.background = /^[0-9A-Fa-f]{6}$/.test(parts[1]) ? '#' + parts[1] : '#E0E7FF';
+        row.appendChild(tag);
+      }
+      var words = document.createElement('span');
+      words.textContent = parts[2];
+      row.appendChild(words);
+      list.appendChild(row);
+    });
+  }
+
+  function show() {
+    direction(state.lang || tongue, state.dir === 'rtl' ? 'rtl' : state.dir === 'ltr' ? 'ltr'
+        : (tongue === 'he' || tongue === 'ar' ? 'rtl' : 'ltr'));
+    var color = '#' + (state.color || '2EE66B');
+    if ($('me').getAttribute('data-c') !== state.color) {
+      $('me').setAttribute('data-c', state.color || '');
+      $('me').src = avatar(state.color);
+    }
+    $('youCard').style.borderColor = color;
+    $('who').textContent = (state.name || '').toUpperCase();
+    $('who').style.color = color;
+    $('youAre').textContent = label('youAre', 'YOU ARE');
+    $('walked').textContent = state.walked || '';
+    var others = $('others');
+    others.textContent = '';
+    (state.others || '').split(';').forEach(function (one) {
+      var parts = one.split(':');
+      if (parts.length < 4) { return; }
+      var row = document.createElement('div');
+      var face = document.createElement('img');
+      face.src = avatar(parts[1]);
+      face.alt = parts[0];
+      row.appendChild(face);
+      var home = document.createElement('span');
+      home.dir = 'ltr';
+      home.textContent = parts[2];
+      row.appendChild(home);
+      var chomp = document.createElement('span');
+      chomp.className = 'chomp';
+      chomp.dir = 'ltr';
+      chomp.textContent = '\u00d7' + parts[3];
+      row.appendChild(chomp);
+      others.appendChild(row);
+    });
+    var phase = state.phase || 'wait';
+    var onQuestion = phase === 'question' || phase === 'answered';
+    $('bigBoard').textContent = onQuestion
+        ? label('questionOnPc', 'The question shows on the PC too, so everyone sees the answer.')
+        : label('bigBoard', 'The big board is on the PC. Your phone rolls and moves.');
+    $('actionsKey').textContent = label('actions', 'GAME ACTIONS');
+    $('boardKey').textContent = label('board', 'SEE THE BOARD');
+    showActions();
+
+    var asking = onQuestion;
+    var telling = phase === 'surprise' || phase === 'notice';
+    $('play').classList.toggle('hide', asking || telling);
+    $('question').classList.toggle('hide', !asking);
+    $('notice').classList.toggle('hide', !telling);
+
+    // The turn: the headline, the dice, Roll Dice and the four panthers.
+    var mine = state.turn === '1';
+    var diceNow = state.dice || '';
+    if (rolling && (phase !== 'roll' || !mine || diceNow !== lastDice || Date.now() - rollingSince > 6000)) {
+      rolling = false;
+    }
+    if (phase !== 'pick') { picked = ''; }
+    if (phase !== 'question') { answered = ''; }
+    $('head').textContent = state.head || '';
+    $('head').className = 'comic ink2' + (mine ? '' : ' calm');
+    var dice = $('dice');
+    var fresh = diceNow !== lastDice || phase !== lastPhase;
+    dice.textContent = '';
+    (rolling ? (diceNow.indexOf(',') >= 0 ? '?,?' : '?') : diceNow).split(',').forEach(function (value, i) {
+      if (!value) { return; }
+      var die = document.createElement('div');
+      die.className = 'die ' + (i === 0 ? 'step' : 'boost') + (rolling ? ' shake' : fresh && diceNow !== lastDice ? ' pop' : '');
+      var number = document.createElement('b');
+      number.className = 'comic';
+      number.textContent = rolling ? '?' : (i === 0 ? '' : '\u00d7') + value;
+      var name = document.createElement('span');
+      name.textContent = i === 0 ? label('step', 'STEP') : label('boost', 'BOOST');
+      die.appendChild(number);
+      die.appendChild(name);
+      dice.appendChild(die);
+    });
+    if (!rolling) { lastDice = diceNow; }
+    lastPhase = phase;
+    $('roll').textContent = rolling ? label('rolling', 'ROLLING') : label('roll', 'ROLL DICE');
+    $('roll').disabled = rolling || !(mine && phase === 'roll');
+    $('roll').classList.toggle('busy', rolling);
+    fit($('roll'));
+    $('pickSay').textContent = label('pick', 'PICK A PANTHER AFTER THE ROLL');
+    var pick = $('pick');
+    pick.textContent = '';
+    (state.panthers || '').split(',').forEach(function (one) {
+      var parts = one.split(':');
+      if (parts.length < 3) { return; }
+      var key = document.createElement('button');
+      var can = mine && (phase === 'pick') && parts[1] === 'm' && !picked;
+      key.className = 'comic' + (picked === parts[0] ? ' chosen' : can ? ' can' : '');
+      key.disabled = !can;
+      key.appendChild(document.createTextNode(parts[0]));
+      var under = document.createElement('small');
+      under.textContent = parts[2];
+      key.appendChild(under);
+      key.onclick = function () {
+        // The press shows at once; the game answers a moment later.
+        picked = parts[0];
+        press('pick ' + parts[0]);
+        show();
+      };
+      pick.appendChild(key);
+    });
+    $('line').textContent = state.line || '';
+
+    // A question: everybody sees it; only the player who answers can press.
+    if (asking) {
+      $('qTitle').textContent = label('question', 'QUESTION');
+      $('qLevel').textContent = state.ql || '';
+      $('qText').textContent = state.q || '';
+      $('qWho').textContent = state.who || '';
+      var hidden = (state.hidden || '').split(',');
+      var answers = $('answers');
+      answers.textContent = '';
+      for (var i = 0; i < 4; i++) {
+        (function (index) {
+          var key = document.createElement('button');
+          key.textContent = 'ABCD'.charAt(index) + '. ' + (state['a' + index] || '');
+          if (hidden.indexOf(String(index)) >= 0) { key.className = 'gone'; }
+          if (phase === 'answered') {
+            if (String(index) === state.right) { key.className = 'right'; }
+            else if (String(index) === state.chosen) { key.className = 'wrong'; }
+          } else if (answered === String(index)) {
+            key.className = 'chosen';
+          }
+          key.disabled = !(state.mine === '1' && phase === 'question') || answered !== '';
+          key.onclick = function () {
+            answered = String(index);
+            press('answer ' + index);
+            show();
+          };
+          answers.appendChild(key);
+        })(i);
+      }
+      $('why').textContent = state.why || '';
+      $('why').classList.toggle('hide', !(phase === 'answered' && state.why));
+      $('continue').textContent = label('continue', 'CONTINUE');
+      $('continue').classList.toggle('hide', !(phase === 'answered' && state.mine === '1'));
+    }
+    if (telling) {
+      $('noticeText').textContent = state.line || '';
+      $('ok').textContent = label('ok', 'OK');
+      $('ok').classList.toggle('hide', state.mine !== '1');
+    }
+    if (boardOpen) {
+      $('boardTitle').textContent = label('board', 'SEE THE BOARD');
+      $('boardClose').textContent = label('close', 'CLOSE');
+    }
+  }
+
+  $('joinKey').onclick = join;
+  $('code').addEventListener('keydown', function (event) { if (event.key === 'Enter') { join(); } });
+  $('roll').onclick = function () {
+    // The dice shake at once; the numbers come from the game.
+    rolling = true;
+    rollingSince = Date.now();
+    press('roll');
+    show();
+    setTimeout(function () { if (rolling && Date.now() - rollingSince >= 6000) { rolling = false; show(); } }, 6100);
+  };
+  $('continue').onclick = function () { press('continue'); };
+  $('ok').onclick = function () { press('ok'); };
+  $('actionsKey').onclick = function () { $('actions').classList.toggle('hide'); };
+  $('boardKey').onclick = openBoard;
+  $('boardClose').onclick = closeBoard;
+  $('board').addEventListener('click', function (event) { if (event.target === $('board')) { closeBoard(); } });
+  showJoin('');
+  var asked = new URLSearchParams(location.search).get('c');
+  if (asked) {
+    $('code').value = asked;
+    join();
+  }
+})();
+</script>
+</body>
+</html>
