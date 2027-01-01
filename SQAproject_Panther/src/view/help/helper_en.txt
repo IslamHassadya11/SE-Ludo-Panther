@@ -1,0 +1,256 @@
+# The answers of the helper panther, in English.
+# One block for each answer:
+#   [name]     the name of the answer; a name is never shown
+#   keys:      words and short phrases a question may hold, separated by commas
+#   ready:     the question as it stands on a ready key (only a few answers have one)
+#   live: yes  the panther first says what is happening in the match right now
+#   answer:    what the panther says
+# Two blocks are special: [greeting] opens the talk, and [fallback] answers a question no block fits.
+# Change the words here freely; the game reads this file every time the helper opens.
+
+[greeting]
+answer: Hi! Ask me about the rules, the screens of the game, or what is happening in this match.
+
+[fallback]
+answer: I do not have a ready answer for that yet. Try other words, or press a ready question. If you still need help, write to islamhassadya11@gmail.com and we will answer you.
+
+[moves.cannot]
+keys: why can't i move, why cant i move, cannot move, can't move, cant move, no move, stuck, not moving, why not move
+ready: Why can't I move?
+live: yes
+answer: A panther in the castle needs a 6 to come out. A panther on the board must use the whole roll: it cannot pass a Double Block of an opponent, and it reaches the center only with the exact number. With Boost or UltraBoost, a 1 on that die means no move.
+
+[castle.leave]
+keys: leave the castle, out of the castle, get out, come out, start, enter the board, need a six, need a 6
+ready: How do I leave the castle?
+answer: Roll a 6 on the step die, then click a panther in your castle. It comes out on your start square (#). The 6 also gives you another roll.
+
+[star]
+keys: star, safe, safe square, protected, start square, hash
+ready: What does a star do?
+answer: A star is a protected square: nobody can be eaten there. Start squares (#), surprise squares and the home lanes are protected too.
+
+[boost]
+keys: boost, boost die, ultraboost, ultra boost, second die, two dice, multiply, x2, x3
+ready: What is the Boost die?
+answer: Medium has a Boost die (1 to 3) and Hard an UltraBoost die (1 to 6). Your steps are the step die times (the other die minus 1), so a 1 on it means no move. Inside your home lane only the step die counts.
+
+[goal]
+keys: goal, win, how to win, winner, finish, end of the game, ranking, place
+answer: Bring all four of your panthers around the board and into the golden center. Whoever brings the fourth panther home takes the next place; the game ends when only one player is left.
+
+[turn]
+keys: turn, whose turn, roll, roll dice, how to play, play, space, order
+answer: Press Roll Dice or the Space key. The panthers that can move glow: click one. You must use the whole roll with one panther. Then the turn passes clockwise.
+
+[six]
+keys: six, 6, rolled a six, another roll, roll again, three sixes, third six
+answer: A 6 brings a panther out of the castle or moves one on the board, and you roll again. A third 6 in a row is cancelled.
+
+[eat]
+keys: eat, eaten, chomp, capture, captured, kill, send back, attack
+answer: Land on a square where one opponent panther stands and it goes back to its castle. It needs a 6 to come out again. Nobody can be eaten on a protected square, and eating gives no extra roll.
+
+[block]
+keys: block, double block, two panthers, wall, pass
+answer: Two or more of your panthers on one square form a Double Block. Opponents cannot land on it or pass it. If a block is in the way, a panther stops right before it.
+
+[question]
+keys: question, question square, quiz, answer, right answer, wrong answer, question mark
+answer: In Medium and Hard, stop on a ? square and a question appears. Right: move forward 1, 2 or 3 squares for an easy, medium or hard question. Wrong: move back the same number. Green is easy, yellow medium, red hard.
+
+[surprise]
+keys: surprise, gift, pink square, present, surprise square, lose turn
+answer: In Medium and Hard, a pink gift square gives a random surprise: a jump to the center, an opponent pushed back, back to your castle, back 3 squares, a lost turn, or an extra roll with the UltraBoost die.
+
+[home]
+keys: home, home lane, arrow, center, exact, exact number, lane, inside
+answer: At the arrow in your color your panther turns inward, and on the inner track into your home lane. Only your panthers walk there. The center needs the exact number.
+
+[levels]
+keys: level, levels, easy, medium, hard, difficulty, difference, board size
+answer: Easy: one track of 52 squares and one die. Medium: two tracks, 116 squares, the Boost die, questions and surprises. Hard: three tracks, 188 squares, the UltraBoost die.
+
+[timer]
+keys: timer, time, seconds, clock, countdown, time ran out, 60 seconds
+answer: Each turn has 60 seconds. When the time runs out the computer plays the rest of that turn for you; press Play Myself to take it back. The timer can be switched off in Settings.
+
+[lifelines]
+keys: lifeline, lifelines, help in a question, fifty, hint
+answer: Lifelines help with a question. Switch them on under Additional content on the New Game screen; the profile counts how many you used.
+
+[standin]
+keys: stand-in, stand in, substitute, leave the game, have to go, replace
+answer: With Stand-in on, a player who has to go presses Quit Game and the computer plays on for that player. Switch it on under Additional content on the New Game screen.
+
+[modes]
+keys: mode, modes, 2 vs 2, teams, team, elimination, chaos, vs computer, computer, cpu, additional content
+answer: Additional content on the New Game screen opens more modes: 2 vs 2 in teams, Elimination, vs Computer with CPU Panthers of three skills, and Chaos. The classic game is always there.
+
+[tournament]
+keys: tournament, bracket, champion, cup
+answer: A tournament is a row of one against one games; the winner of each game moves on. Tournament on the New Game screen plays it at this computer, and Play Online has tournaments in rooms.
+
+[online]
+keys: online, room, rooms, code, join, create a room, internet, server
+answer: Play Online on the main menu creates a room or joins one with its code. Everybody in the room plays the same game from their own computer or phone.
+
+[friends]
+keys: friend, friends, add a friend, request, invite, invite to room
+answer: On your Profile, All friends lists your friends and adds new ones by their name. A friend request pops up for the other player. Invite to room calls a friend who is online into your room.
+
+[profile]
+keys: profile, log in, login, register, account, password, username, change password, log out
+answer: Log in on the first screen keeps your level, coins and friends on the Panther server. Register makes a profile: a name of up to 10 characters and a password of 8 or more. Edit on the Profile changes your color, picture and password.
+
+[coins]
+keys: coin, coins, xp, level up, experience, reward, shop, buy, panther shop, price
+answer: Finished games give XP and panther coins; the Daily Challenge and achievements give more. Spend coins in the Panther Shop on panthers, dice, worlds and emotes.
+
+[items]
+keys: item, items, my items, owned, use, skin, emote, emotes
+answer: My items on the Profile shows everything you own. Click a small thing to see it large, and use it from there.
+
+[daily]
+keys: daily, daily challenge, challenge, ghost, streak, today
+answer: The Daily Challenge is one ready board situation a day, the same for everybody. Finish it in as few rolls as you can; your best try walks beside you as a ghost.
+
+[practice]
+keys: practice, practice hub, my questions, topics, topic, train, study
+answer: Practice asks questions one after another with no board. Choose a topic and a level; My questions keeps what you met and what you answered wrong.
+
+[achievements]
+keys: achievement, achievements, leaderboard, awards, rank, top players
+answer: Achievements, the first tab of My progress on the main menu, shows what you unlocked and the leaderboards: the local one of this computer and the online one of the Panther server.
+
+[chat]
+keys: chat, chat with friends, game chat, message, messages, write to a friend, bad words, mute a friend
+answer: Chat with friends opens from the Friends box of your Profile: choose a friend and write. In an online match the Game chat key opens the chat of the table. The server stops a message with a bad word, and Mute and Report are in the chat.
+
+[screen.progress]
+keys: my progress, progress screens, four screens, tabs of my progress
+answer: My progress on the main menu holds four screens: Achievements, Game History, Daily Challenge and Practice. The tabs at the top move between them, and Back returns to the main menu.
+
+[history]
+keys: history, game history, recording, recordings, recap, replay, game log, saved games
+answer: Game History lists every finished game. My recordings plays a game again, and Game recap on the end screen shows its big moments.
+
+[settings]
+keys: setting, settings, language, dark, light, look, sound, music, volume, songs, voice, read aloud, color-blind
+answer: The gear opens Settings: dark or light look, the animated background, the language, sound and music with your songs, reading aloud, the turn timer and the color-blind mode.
+
+[view]
+keys: view, 2d, 3d, zoom, camera, world, worlds, weather, rain, snow, board look, minimap
+answer: The box beside the board switches between 2D and 3D and zooms. In 3D drag the board to look around. Worlds and weather are chosen in Settings.
+
+[phones]
+keys: phone, phones, controller, qr, scan, pad
+answer: Phones on the New Game screen lets each player roll from a phone: scan the code of your card, or open the address of the Panther server with /phone and type the code.
+
+[bug]
+keys: bug, report, problem, error, broken, does not work, report a bug
+answer: Report a bug beside the board sends us what went wrong with a picture of the screen. You can also write to islamhassadya11@gmail.com.
+
+[keys]
+keys: keyboard, keys, shortcut, shortcuts, space key, esc, f1, f12
+answer: Space rolls the dice, F1 opens the Rules, F12 shows the music bar, and Esc asks to quit the game.
+
+[admin]
+keys: admin, administrator, manage, question management, questions bank, test game
+answer: The admin logs in on the same form as the players. The admin manages the questions, sees the reports and the players, and can start a test game with the test panel and the board editor.
+
+[screen.welcome]
+keys: welcome screen, first screen, play as guest, guest, i'm a guest, i'm a player, i'm the admin
+answer: The welcome screen asks who is playing. I'm a Guest plays right away with no account, I'm a Player opens your profile with your level, coins and friends, and I'm the Admin logs the administrator in.
+
+[screen.menu]
+keys: main menu, menu, what is on the menu, where do i start
+answer: The main menu starts a game with New Game or Play Online and opens every other screen of the game. The gear in the corner opens Settings, and the round panther key opens me.
+
+[screen.newgame]
+keys: new game, new game screen, set up a game, start a game, choose a color, player names, number of players
+answer: New Game sets up a game at this computer: choose the level, 2 to 4 players, and a name and a color for each. More modes, Lifelines, Stand-in and Phones are on the same screen. Start Game begins.
+
+[screen.game]
+keys: game screen, side panel, turn order, now playing, game actions, what happened
+answer: On the game screen the board is in the middle. Beside it are the view and zoom keys, Record game, Game actions and Report a bug. The other side shows who plays now, the dice, Roll Dice and the turn order.
+
+[screen.rules]
+keys: rules, rule, rules window, open rules, rule book
+answer: Rules on the game screen, or the F1 key, opens the rules of the level you are playing. Settings also has Open Rules.
+
+[screen.victory]
+keys: victory screen, end screen, game over, rematch, play again, game recap, after the game
+answer: When a game ends, the victory screen shows the ranking, the time of the game and the statistics of each player. Rematch starts a new game with the same players, and Game recap replays the big moments.
+
+[screen.myreport]
+keys: my report, check my report, my results, weak topics, my statistics
+answer: My report opens from your profile page. It shows your games, your right and wrong answers by topic and your weak topics, with a key that opens Practice on them.
+
+[screen.recordings]
+keys: my recordings, record game, record a game, video, videos, cloud, upload a video
+answer: Record game on the game screen records the game as a video; click it again to stop. The videos wait in Game History, My recordings, and a logged-in player can upload them to the cloud.
+
+[screen.worlds]
+keys: board theme, board themes, choose a world, jungle, haifa, reef, lava, frozen, thunderstorm
+answer: Settings, Look, has Worlds: nine board themes beside the classic board, such as Jungle, Space, Haifa and Frozen. Weather adds rain, snow or a thunderstorm.
+
+[screen.songs]
+keys: choose songs, song, sound window, shuffle, repeat, music bar, soundtrack, next song
+answer: Settings, Choose songs, opens the Sound window: play our songs, the themes of the game, both or none, with Shuffle and Repeat. During a game the music bar shows the song and moves to the next or the last one.
+
+[screen.editprofile]
+keys: edit profile, profile picture, change my color, change my picture, my panther
+answer: Edit Profile changes the color of your panther, your profile picture and your password.
+
+[screen.tutorial]
+keys: tutorial, skip tutorial, guided game, learn the game, first time
+answer: How to Play on the main menu starts a short guided game. A card beside the board explains each part, and Skip tutorial leaves it at any time.
+
+[screen.reportplayer]
+keys: report a player, report player, mute, cheater, cheating, bad player
+answer: In an online game, Report a player sends a report about another player to the administrator, who can ban that player. The server also checks every move, so a changed game is caught.
+
+[screen.helper]
+keys: helper, helper panther, who are you, what can you do, chatbot, bot
+answer: I am the helper panther. Write a question about the rules or about a screen of the game, and I give you a ready answer. If I have none, write to islamhassadya11@gmail.com.
+
+[admin.tools]
+keys: admin tools, tools of the admin, manage card
+answer: Admin tools on the main menu of the administrator opens the screens of the administrator: the questions, the players, the reports and the files. Back to menu returns to the keys of the game.
+
+[admin.questions]
+keys: add a question, edit a question, delete a question, new question, question wizard, translate a question
+answer: Question Management lists the questions with a search. The administrator adds, edits and deletes a question, with its answers, its explanation and its languages.
+
+[admin.players]
+keys: player management, player directory, panther directory, players screen, list of players, ban a player, banned player, give coins
+answer: Player management, in Admin tools, holds the Player directory and the Admin inbox. The Player directory lists every player who has a profile, with search, Filter and Order. Open shows a player with their games and reports, and the administrator can ban the player or change their coins.
+
+[admin.inbox]
+keys: admin inbox, inbox, player reports, bug reports, checker, alerts from the checker
+answer: Admin inbox, a tab of Player management, has three boxes: reports of players about other players, bug reports sent from the game, and alerts of the checker about moves the rules do not allow. Review keeps a ban, makes it longer or lifts it.
+
+[admin.log]
+keys: activity log, log of the admin, admin actions, what did the admin do
+answer: Activity Log, the first tab of System monitoring in Admin tools, lists every action of the administrator on this computer, newest first, with a search, the kinds of action and the dates. The log is encrypted and cannot be changed outside the game.
+
+[admin.system]
+keys: system report, system monitoring, how the game is used, usage, busiest day
+answer: System report, a tab of System monitoring in Admin tools, shows how the game is used: games, players, right and wrong answers and the busiest days, for the last 30 days, the semester or all time. It is printed or saved as Excel, CSV or PDF.
+
+[admin.export]
+keys: export center, import center, export and import, export, import, csv, excel, pdf
+answer: Export and Import center is one screen for every file that goes out of the game or comes in: questions, boards, game history, player reports, the lecturer report and the system report. OPEN takes you to the screen of each.
+
+[admin.lecturer]
+keys: lecturer report, lecturer, hardest questions, class report, what players get wrong
+answer: The lecturer report shows which questions and topics the players get wrong most, with no player names. It is saved as PDF, Excel or CSV, or printed.
+
+[admin.editor]
+keys: board editor, build a board, custom board, my own board, share a board, board code
+answer: The board editor builds a board of your own: put question, surprise and star squares on it, save it and play on it. A board is shared as a file or with a short code.
+
+[admin.test]
+keys: test mode, debug, test and debug, test panel, set the dice, choose the dice
+answer: Test & Debug Game starts a game with a test panel: the administrator sets the dice and the situation on the board to check a rule quickly.

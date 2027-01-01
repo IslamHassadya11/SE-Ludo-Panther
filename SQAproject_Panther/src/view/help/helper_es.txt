@@ -1,0 +1,248 @@
+# Las respuestas de la pantera ayudante, en español. La forma del archivo se explica en helper_en.txt.
+
+[greeting]
+answer: ¡Hola! Pregúntame por las reglas, por las pantallas del juego o por lo que pasa ahora en esta partida.
+
+[fallback]
+answer: Todavía no tengo una respuesta preparada para eso. Prueba con otras palabras o pulsa una pregunta preparada. Si aún necesitas ayuda, escribe a islamhassadya11@gmail.com y te responderemos.
+
+[moves.cannot]
+keys: por qué no puedo mover, por que no puedo mover, no puedo mover, no puedo moverme, no se mueve, sin movimiento, atascado, bloqueado, no puedo jugar
+ready: ¿Por qué no puedo mover?
+live: yes
+answer: Una pantera en el castillo necesita un 6 para salir. Una pantera en el tablero debe usar toda la tirada: no puede pasar un Bloqueo Doble de un rival, y solo llega al centro con el número exacto. Con Boost o UltraBoost, un 1 en ese dado significa que no hay movimiento.
+
+[castle.leave]
+keys: salir del castillo, sacar una pantera, salir, sacar, empezar, entrar al tablero, necesito un seis, necesito un 6
+ready: ¿Cómo salgo del castillo?
+answer: Saca un 6 con el dado de pasos y haz clic en una pantera de tu castillo. Sale a tu casilla de salida (#). El 6 también te da otra tirada.
+
+[star]
+keys: estrella, segura, casilla segura, protegida, casilla de salida, almohadilla
+ready: ¿Qué hace una estrella?
+answer: Una estrella es una casilla protegida: allí no se puede comer a nadie. Las casillas de salida (#), las casillas de sorpresa y los pasillos de casa también están protegidos.
+
+[boost]
+keys: boost, dado boost, ultraboost, ultra boost, segundo dado, dos dados, multiplicar, x2, x3
+ready: ¿Qué es el dado Boost?
+answer: Medio tiene un dado Boost (1 a 3) y Difícil un dado UltraBoost (1 a 6). Tus pasos son el dado de pasos por (el otro dado menos 1), así que un 1 en él significa que no hay movimiento. Dentro de tu pasillo de casa solo cuenta el dado de pasos.
+
+[goal]
+keys: objetivo, ganar, cómo ganar, como ganar, ganador, terminar, fin de la partida, clasificación, puesto
+answer: Lleva tus cuatro panteras alrededor del tablero hasta el centro dorado. Quien lleva a casa la cuarta pantera ocupa el siguiente puesto; la partida termina cuando solo queda un jugador.
+
+[turn]
+keys: turno, de quién es el turno, tirar, tirar dados, cómo se juega, como se juega, jugar, espacio, orden
+answer: Pulsa Tirar dados o la barra espaciadora. Las panteras que pueden moverse brillan: haz clic en una. Debes usar toda la tirada con una sola pantera. Después el turno pasa en el sentido del reloj.
+
+[six]
+keys: seis, 6, saqué un seis, otra tirada, tirar otra vez, tres seises, tercer seis
+answer: Un 6 saca una pantera del castillo o mueve una del tablero, y vuelves a tirar. Un tercer 6 seguido se anula.
+
+[eat]
+keys: comer, comida, comido, chomp, capturar, capturada, matar, devolver, atacar
+answer: Cae en una casilla donde hay una sola pantera rival y esa pantera vuelve a su castillo. Necesita un 6 para salir de nuevo. No se puede comer a nadie en una casilla protegida, y comer no da otra tirada.
+
+[block]
+keys: bloqueo, bloqueo doble, dos panteras, muro, pasar
+answer: Dos o más de tus panteras en una casilla forman un Bloqueo Doble. Los rivales no pueden caer en él ni pasarlo. Si hay un bloqueo en el camino, la pantera se detiene justo antes.
+
+[question]
+keys: pregunta, casilla de pregunta, respuesta, respuesta correcta, respuesta incorrecta, signo de interrogación
+answer: En Medio y Difícil, al parar en una casilla ? aparece una pregunta. Acierto: avanzas 1, 2 o 3 casillas según la pregunta sea fácil, media o difícil. Fallo: retrocedes las mismas. Verde es fácil, amarillo medio, rojo difícil.
+
+[surprise]
+keys: sorpresa, regalo, casilla rosa, casilla de sorpresa, perder turno
+answer: En Medio y Difícil, una casilla rosa de regalo da una sorpresa al azar: un salto al centro, un rival empujado hacia atrás, vuelta a tu castillo, 3 casillas atrás, un turno perdido o una tirada extra con el dado UltraBoost.
+
+[home]
+keys: casa, pasillo de casa, flecha, centro, exacto, número exacto, pasillo, dentro
+answer: En la flecha de tu color tu pantera gira hacia dentro y, en la pista interior, entra en tu pasillo de casa. Solo tus panteras caminan por él. El centro pide el número exacto.
+
+[levels]
+keys: nivel, niveles, fácil, facil, medio, difícil, dificil, dificultad, diferencia, tamaño del tablero
+answer: Fácil: una pista de 52 casillas y un dado. Medio: dos pistas, 116 casillas, el dado Boost, preguntas y sorpresas. Difícil: tres pistas, 188 casillas, el dado UltraBoost.
+
+[timer]
+keys: temporizador, tiempo, segundos, reloj, cuenta atrás, se acabó el tiempo, 60 segundos
+answer: Cada turno tiene 60 segundos. Cuando se acaba el tiempo, el ordenador juega el resto de ese turno por ti; pulsa Jugar yo para recuperarlo. El temporizador se puede apagar en Ajustes.
+
+[lifelines]
+keys: comodín, comodin, comodines, ayuda en una pregunta, cincuenta, pista
+answer: Los comodines ayudan con una pregunta. Actívalos en Contenido adicional, en la pantalla Nueva partida; el perfil cuenta cuántos usaste.
+
+[standin]
+keys: suplente, sustituto, dejar la partida, tengo que irme, reemplazar
+answer: Con Suplente activado, un jugador que tiene que irse pulsa Abandonar partida y el ordenador sigue jugando por él. Actívalo en Contenido adicional, en la pantalla Nueva partida.
+
+[modes]
+keys: modo, modos, 2 contra 2, equipos, equipo, eliminación, eliminacion, caos, contra el ordenador, ordenador, cpu, contenido adicional
+answer: Contenido adicional, en la pantalla Nueva partida, abre más modos: 2 contra 2 por equipos, Eliminación, Contra el ordenador con Panteras CPU de tres niveles, y Caos. El juego clásico está siempre ahí.
+
+[tournament]
+keys: torneo, cuadro, campeón, campeon, copa
+answer: Un torneo es una serie de partidas de uno contra uno; el ganador de cada partida sigue adelante. Torneo, en la pantalla Nueva partida, lo juega en este ordenador, y Jugar en línea tiene torneos en salas.
+
+[online]
+keys: en línea, en linea, online, sala, salas, código, codigo, unirse, crear una sala, internet, servidor
+answer: Jugar en línea, en el menú principal, crea una sala o entra en una con su código. Todos los de la sala juegan la misma partida desde su propio ordenador o teléfono.
+
+[friends]
+keys: amigo, amigos, añadir un amigo, solicitud, invitar, invitar a la sala
+answer: En tu Perfil, Todos los amigos muestra tus amigos y añade nuevos por su nombre. La solicitud de amistad le aparece al otro jugador. Invitar a la sala llama a tu sala a un amigo que está en línea.
+
+[profile]
+keys: perfil, entrar, iniciar sesión, registrarse, cuenta, contraseña, nombre de usuario, cambiar contraseña, cerrar sesión
+answer: Entrar, en la primera pantalla, guarda tu nivel, tus monedas y tus amigos en el servidor Pantera. Registrarse crea un perfil: un nombre de hasta 10 caracteres y una contraseña de 8 o más. Editar, en el Perfil, cambia tu color, tu imagen y tu contraseña.
+
+[coins]
+keys: moneda, monedas, xp, subir de nivel, experiencia, recompensa, tienda, comprar, tienda pantera, precio
+answer: Las partidas terminadas dan XP y monedas pantera; el Reto diario y los logros dan más. Gasta las monedas en la Tienda Pantera en panteras, dados, mundos y emotes.
+
+[items]
+keys: objeto, objetos, mis objetos, tengo, usar, aspecto, emote, emotes
+answer: Mis objetos, en el Perfil, muestra todo lo que tienes. Haz clic en una cosa pequeña para verla en grande y úsala desde ahí.
+
+[daily]
+keys: diario, reto diario, reto, fantasma, racha, hoy
+answer: El Reto diario es una situación de tablero preparada cada día, la misma para todos. Termínala con las menos tiradas posibles; tu mejor intento camina a tu lado como un fantasma.
+
+[practice]
+keys: práctica, practica, mis preguntas, temas, tema, entrenar, estudiar
+answer: Práctica hace preguntas una tras otra, sin tablero. Elige un tema y un nivel; Mis preguntas guarda las que viste y las que fallaste.
+
+[achievements]
+keys: logro, logros, clasificación, clasificacion, premios, rango, mejores jugadores
+answer: Logros, la primera pestaña de Mi progreso en el menú principal, muestra lo que has desbloqueado y las clasificaciones: la local de este ordenador y la en línea del servidor Pantera.
+
+[chat]
+keys: chat, chat con amigos, chat de la partida, mensaje, mensajes, escribir a un amigo, palabrotas, silenciar a un amigo
+answer: Chat con amigos se abre desde el cuadro Amigos de tu perfil: elige un amigo y escribe. En una partida en línea la tecla Chat de la partida abre el chat de la mesa. El servidor detiene un mensaje con una palabrota, y Silenciar y Denunciar están en el chat.
+
+[screen.progress]
+keys: mi progreso, pantallas de progreso, cuatro pantallas
+answer: Mi progreso, en el menú principal, contiene cuatro pantallas: Logros, Historial de partidas, Reto diario y Práctica. Las pestañas de arriba pasan de una a otra, y Atrás vuelve al menú principal.
+
+[history]
+keys: historial, historial de partidas, grabación, grabacion, grabaciones, resumen, repetición, registro de la partida, partidas guardadas
+answer: Historial de partidas muestra cada partida terminada. Mis grabaciones reproduce una partida de nuevo, y Resumen, en la pantalla final, muestra sus grandes momentos.
+
+[settings]
+keys: ajuste, ajustes, idioma, oscuro, claro, aspecto, sonido, música, musica, volumen, canciones, voz, leer en voz alta, daltónico
+answer: El engranaje abre Ajustes: aspecto oscuro o claro, el fondo animado, el idioma, el sonido y la música con tus canciones, la lectura en voz alta, el temporizador del turno y el modo para daltónicos.
+
+[view]
+keys: vista, 2d, 3d, zoom, cámara, camara, mundo, mundos, clima, lluvia, nieve, aspecto del tablero, minimapa
+answer: El cuadro junto al tablero cambia entre 2D y 3D y acerca la vista. En 3D arrastra el tablero para mirar alrededor. Los mundos y el clima se eligen en Ajustes.
+
+[phones]
+keys: teléfono, telefono, teléfonos, telefonos, mando, qr, escanear
+answer: Teléfonos, en la pantalla Nueva partida, deja que cada jugador tire desde un teléfono: escanea el código de tu tarjeta, o abre la dirección del servidor Pantera con /phone y escribe el código.
+
+[bug]
+keys: error, informar, problema, fallo, roto, no funciona, informar de un error
+answer: Informar de un error, junto al tablero, nos envía lo que salió mal con una imagen de la pantalla. También puedes escribir a islamhassadya11@gmail.com.
+
+[keys]
+keys: teclado, teclas, atajo, atajos, barra espaciadora, esc, f1, f12
+answer: La barra espaciadora tira los dados, F1 abre las Reglas, F12 muestra la barra de música y Esc pregunta si quieres abandonar la partida.
+
+[admin]
+keys: admin, administrador, gestionar, gestión de preguntas, banco de preguntas, partida de prueba
+answer: El administrador entra con el mismo formulario que los jugadores. Gestiona las preguntas, ve los informes y los jugadores, y puede empezar una partida de prueba con el panel de pruebas y el editor del tablero.
+
+[screen.welcome]
+keys: pantalla de bienvenida, primera pantalla, jugar como invitado, invitado, soy un invitado, soy jugador, soy el administrador
+answer: La pantalla de bienvenida pregunta quién juega. Soy un invitado juega enseguida sin cuenta, Soy jugador abre tu perfil con tu nivel, tus monedas y tus amigos, y Soy el administrador deja entrar al administrador.
+
+[screen.menu]
+keys: menú principal, menu principal, menú, qué hay en el menú, por dónde empiezo
+answer: El menú principal empieza una partida con Nueva partida o Jugar en línea y abre todas las demás pantallas del juego. El engranaje de la esquina abre Ajustes, y la tecla redonda de la pantera me abre a mí.
+
+[screen.newgame]
+keys: nueva partida, pantalla de nueva partida, preparar una partida, empezar una partida, elegir un color, nombres de los jugadores, número de jugadores
+answer: Nueva partida prepara una partida en este ordenador: elige el nivel, de 2 a 4 jugadores, y un nombre y un color para cada uno. Más modos, Comodines, Suplente y Teléfonos están en la misma pantalla. Empezar partida la inicia.
+
+[screen.game]
+keys: pantalla de juego, panel lateral, orden de turnos, juega ahora, acciones de la partida, qué pasó
+answer: En la pantalla de juego el tablero está en el centro. A su lado están las teclas de vista y zoom, Grabar partida, Acciones de la partida e Informar de un error. Al otro lado se ve quién juega ahora, los dados, Tirar dados y el orden de turnos.
+
+[screen.rules]
+keys: reglas, regla, ventana de reglas, abrir reglas, libro de reglas
+answer: Reglas en la pantalla de juego, o la tecla F1, abre las reglas del nivel que juegas. En Ajustes también está Abrir reglas.
+
+[screen.victory]
+keys: pantalla de victoria, pantalla final, fin de la partida, revancha, jugar otra vez, resumen de la partida, después de la partida
+answer: Cuando termina una partida, la pantalla de victoria muestra la clasificación, el tiempo de la partida y las estadísticas de cada jugador. Revancha empieza una partida nueva con los mismos jugadores, y Resumen repite los grandes momentos.
+
+[screen.myreport]
+keys: mi informe, ver mi informe, mis resultados, temas flojos, mis estadísticas
+answer: Mi informe se abre desde la página de tu perfil. Muestra tus partidas, tus respuestas correctas e incorrectas por tema y tus temas flojos, con una tecla que abre Práctica sobre ellos.
+
+[screen.recordings]
+keys: mis grabaciones, grabar partida, grabar una partida, vídeo, video, nube, subir un vídeo
+answer: Grabar partida en la pantalla de juego graba la partida como vídeo; un segundo clic la detiene. Los vídeos esperan en Historial de partidas, Mis grabaciones, y un jugador con sesión puede subirlos a la nube.
+
+[screen.worlds]
+keys: tema del tablero, temas del tablero, elegir un mundo, jungla, haifa, arrecife, lava, helado, tormenta
+answer: En Ajustes, Aspecto, están los Mundos: nueve temas de tablero junto al tablero clásico, como Jungla, Espacio, Haifa y Helado. Clima añade lluvia, nieve o una tormenta.
+
+[screen.songs]
+keys: elegir canciones, canción, ventana de sonido, aleatorio, repetir, barra de música, banda sonora, canción siguiente
+answer: En Ajustes, Elegir canciones abre la ventana Sonido: suenan nuestras canciones, los temas del juego, ambos o nada, con Aleatorio y Repetir. Durante una partida la barra de música muestra la canción y pasa a la siguiente o a la anterior.
+
+[screen.editprofile]
+keys: editar perfil, foto de perfil, cambiar mi color, cambiar mi imagen, mi pantera
+answer: Editar perfil cambia el color de tu pantera, tu imagen de perfil y tu contraseña.
+
+[screen.tutorial]
+keys: tutorial, saltar tutorial, partida guiada, aprender el juego, primera vez
+answer: Cómo se juega en el menú principal empieza una partida guiada corta. Una tarjeta junto al tablero explica cada parte, y Saltar tutorial sale de ella en cualquier momento.
+
+[screen.reportplayer]
+keys: denunciar a un jugador, denunciar jugador, silenciar, tramposo, trampa, mal jugador
+answer: En una partida en línea, Denunciar a un jugador envía una denuncia sobre otro jugador al administrador, que puede bloquearlo. El servidor también comprueba cada jugada, así que un juego modificado se descubre.
+
+[screen.helper]
+keys: ayudante, pantera ayudante, quién eres, qué puedes hacer, chatbot, bot
+answer: Soy la pantera ayudante. Escribe una pregunta sobre las reglas o sobre una pantalla del juego y te doy una respuesta preparada. Si no tengo ninguna, escribe a islamhassadya11@gmail.com.
+
+[admin.tools]
+keys: herramientas de administración, herramientas del administrador, tarjeta de gestión
+answer: Herramientas de administración en el menú principal del administrador abre sus pantallas: las preguntas, los jugadores, los informes y los archivos. Volver al menú regresa a las teclas del juego.
+
+[admin.questions]
+keys: añadir una pregunta, editar una pregunta, borrar una pregunta, pregunta nueva, asistente de preguntas, traducir una pregunta
+answer: Gestión de preguntas muestra las preguntas con un buscador. El administrador añade, edita y borra una pregunta, con sus respuestas, su explicación y sus idiomas.
+
+[admin.players]
+keys: gestión de jugadores, pantalla de jugadores, lista de jugadores, bloquear a un jugador, jugador bloqueado, dar monedas
+answer: Gestión de jugadores, en Herramientas de administración, contiene el Directorio de jugadores y la Bandeja del administrador. El Directorio de jugadores muestra cada jugador con perfil, con buscador, filtro y orden. Abrir muestra al jugador con sus partidas y sus denuncias, y el administrador puede bloquearlo o cambiar sus monedas.
+
+[admin.inbox]
+keys: bandeja del administrador, bandeja, denuncias de jugadores, informes de errores, verificador, avisos del verificador
+answer: La Bandeja del administrador, una pestaña de Gestión de jugadores, tiene tres cajas: denuncias de jugadores sobre otros jugadores, informes de errores enviados desde el juego y avisos del verificador sobre jugadas que las reglas no permiten. Revisar mantiene un bloqueo, lo alarga o lo quita.
+
+[admin.log]
+keys: registro de actividad, registro del administrador, acciones del administrador, qué hizo el administrador
+answer: Registro de actividad, la primera pestaña de Supervisión del sistema en Herramientas de administración, muestra cada acción del administrador en este ordenador, de la más nueva a la más antigua, con un buscador, los tipos de acción y las fechas. El registro está cifrado y no se puede cambiar fuera del juego.
+
+[admin.system]
+keys: informe del sistema, supervisión del sistema, cómo se usa el juego, uso, día más activo
+answer: Informe del sistema, una pestaña de Supervisión del sistema en Herramientas de administración, muestra cómo se usa el juego: partidas, jugadores, respuestas correctas e incorrectas y los días más activos, de los últimos 30 días, del semestre o de todo el tiempo. Se imprime o se guarda como Excel, CSV o PDF.
+
+[admin.export]
+keys: centro de exportación, centro de importación, exportación e importación, exportar, importar, csv, excel, pdf
+answer: El Centro de exportación e importación es una sola pantalla para cada archivo que sale del juego o entra en él: preguntas, tableros, historial de partidas, informes de jugadores, el informe del profesor y el informe del sistema. Abrir te lleva a la pantalla de cada uno.
+
+[admin.lecturer]
+keys: informe del profesor, profesor, preguntas más difíciles, informe de la clase, en qué fallan los jugadores
+answer: El informe del profesor muestra en qué preguntas y temas fallan más los jugadores, sin nombres de jugadores. Se guarda como PDF, Excel o CSV, o se imprime.
+
+[admin.editor]
+keys: editor de tableros, construir un tablero, tablero propio, mi propio tablero, compartir un tablero, código del tablero
+answer: El Editor de tableros construye un tablero propio: pon en él casillas de pregunta, de sorpresa y de estrella, guárdalo y juega en él. Un tablero se comparte como archivo o con un código corto.
+
+[admin.test]
+keys: modo de prueba, depuración, prueba y depuración, panel de prueba, fijar los dados, elegir los dados
+answer: Partida de prueba y depuración empieza una partida con un panel de prueba: el administrador fija los dados y la situación del tablero para comprobar una regla rápidamente.
